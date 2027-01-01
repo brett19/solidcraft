@@ -1625,6 +1625,23 @@ fn continues_side(body: &Body, was: usize, long: &Body, edge: usize, on: f64) ->
     Ok(false)
 }
 
+/// Whether edge `e` of `long`, `body` extended, is one of `body`'s edges moved so far round a closed
+/// surface that it lies on the sheet again (`middle`, its own): up to a target that the surface
+/// crosses only in part, the search for a length goes on to just short of the whole turn (main's #41326).
+fn came_round(body: &Body, long: &Body, e: usize, middle: Vec3, tol: f64) -> Result<bool> {
+    let was = long.history().and_then(|h| h.edges.get(e)).and_then(|e| {
+        e.origins.iter().find_map(|o| match o {
+            EdgeOrigin::Edge { operand: 0, edge } => Some(*edge),
+            _ => None,
+        })
+    });
+    let Some(was) = was else { return Ok(false) };
+    if body.faces_within(middle, tol)?.is_empty() {
+        return Ok(false);
+    }
+    Ok(body.closest_to_point(&[], &[was], [middle.x, middle.y, middle.z])?.is_some_and(|c| c.distance > tol))
+}
+
 /// Whether `cut`, the extension `long` of `body` past its edges `picked` (each with its face), or a law strip
 /// (none), cut at a target (its history over `[long]`), still holds part of the far edge: the target missed it there. A wave can cut away both
 /// ends and the middle of a far edge and leave short pieces between them, so every boundary edge
@@ -1636,6 +1653,7 @@ fn continues_side(body: &Body, was: usize, long: &Body, edge: usize, on: f64) ->
 /// beside it, so on the face: it is a far edge where its middle is off the face and no end of it on
 /// the face is an end of a picked edge (one that turns about a cone's apex keeps that very end: one a
 /// little short of the next picked edge's end, where the search for its length stopped, does not).
+/// A moved edge that came round to the sheet is one too ([`came_round`]).
 fn keeps_far_edge(body: &Body, long: &Body, picked: Option<&[(usize, usize)]>, cut: &Body, tol: f64) -> Result<bool> {
     let face_was = |f: usize| {
         picked?;
@@ -1654,6 +1672,10 @@ fn keeps_far_edge(body: &Body, long: &Body, picked: Option<&[(usize, usize)]>, c
     let mut far: BTreeSet<usize> = BTreeSet::new();
     for e in open_edges(long)? {
         let Some((ends, middle)) = edge_marks(long, e)? else { continue };
+        if picked.is_some() && came_round(body, long, e, middle, tol)? {
+            far.insert(e);
+            continue;
+        }
         let was = long.topology().edge_faces(e).first().and_then(|f| face_was(*f));
         let on_sheet = |p: Vec3| -> Result<bool> { Ok(body.faces_within(p, tol)?.iter().any(|(f, _)| was.is_none_or(|face| face == *f))) };
         let on = [on_sheet(ends[0])?, on_sheet(ends[1])?];

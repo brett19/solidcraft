@@ -147,6 +147,84 @@ fn an_extension_of_an_arc_beside_a_wall_does_not_close_on_itself() {
     }
 }
 
+/// A quarter of a cylinder of radius 10, 20 high, alone and with a flat wall 15 long before it, its
+/// free end extended. Up to a plane that crosses the cylinder at 250° and 300° it goes on past half
+/// a turn to the first of them, 10 · 250π/180 · 20 of arc. Up to one that leans away and crosses only
+/// the lower two thirds of the cylinder it is refused: it went round to just short of its own start,
+/// 1094.2 and 1394.2 of area, and nothing was said.
+#[test]
+fn an_arc_goes_past_half_a_turn_and_never_all_the_way_round_to_its_own_start() {
+    let wall = Seg2::Line { a: Vec2::new(10.0, -15.0), b: Vec2::new(10.0, 0.0) };
+    let arc = Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: 10.0, start: 0.0, sweep: FRAC_PI_2 };
+    for (chain, before) in [(vec![arc.clone()], 0.0), (vec![wall, arc], 300.0)] {
+        let sheet = crate::extrude_sheet(&Plane::XY, &[chain], 0.0, 20.0).unwrap();
+        for mode in [ExtendMode::Natural, ExtendMode::Curvature] {
+            let to = |at: Vec3, normal: Vec3| {
+                let tool = SplitTool::Plane(Plane::from_normal(at, normal).unwrap());
+                extend_surface(&sheet, &[Vec3::new(0.0, 10.0, 10.0)], &with(mode, ExtendLimit::UpTo(&tool), true))
+            };
+            let (between, half) = (275f64.to_radians(), 25f64.to_radians());
+            let out = Vec3::new(between.det_cos(), between.det_sin(), 0.0);
+            let got = to(out * (10.0 * half.det_cos()), out).unwrap_or_else(|e| panic!("{mode:?}, {before}: {e}"));
+            let want = before + 200.0 * 250f64.to_radians();
+            assert!(rel(area(&got), want) < 1e-6, "{mode:?}: {} vs {want}", area(&got));
+            if let Ok(got) = to(Vec3::new(-6.0, 0.0, 0.0), Vec3::new(-1.0, 0.0, -0.3)) {
+                panic!("{mode:?}, up to the leaning plane: built, area {}", area(&got));
+            }
+        }
+    }
+}
+
+/// The same whole turn by the other ways to the target: the leaning plane as a sheet, up to its face,
+/// up to the whole of it, and trimmed by each other with Extend on; and a quarter of a cone, radius
+/// 10 at z = 0 and 6 at z = 20, up to x = −7, which the cone leaves at z = 15. Up to x = −3 it
+/// builds: along each ruling's slant √416 / 20, r from 6 to 10, the turn is π/2 + asin(3 / r).
+/// And a quarter of a torus, its tube of radius 10 about a ring of 30, the upper outer quarter of
+/// the tube, up to x = −35, which only the part with ρ = 30 + 10 cos φ over 35 reaches. Up to
+/// x = −20 it is ∫ 10 ρ (π/2 + asin(20 / ρ)) dφ over φ from 0 to π/2, 1230.6011.
+#[test]
+fn a_surface_is_never_run_all_the_way_round_by_any_way_to_a_target_it_crosses_in_part() {
+    let arc = Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: 10.0, start: 0.0, sweep: FRAC_PI_2 };
+    let sheet = crate::extrude_sheet(&Plane::XY, &[vec![arc]], 0.0, 20.0).unwrap();
+    let at = [Vec3::new(0.0, 10.0, 10.0)];
+    let up = Vec3::new(-0.3, 0.0, 1.0);
+    let leaning = Plane { origin: Vec3::new(-6.0, 0.0, 0.0), x: Vec3::Y, y: up * (1.0 / up.length()) };
+    let outer = Loop2::polygon(&[Vec2::new(-20.0, -5.0), Vec2::new(20.0, -5.0), Vec2::new(20.0, 30.0), Vec2::new(-20.0, 30.0)]);
+    let wall = patch_region(&leaning, &Region2 { outer, holes: vec![] }).unwrap();
+    let face = SplitTool::Face { body: &wall, face: 0 };
+    for (what, limit) in [("its face", ExtendLimit::UpTo(&face)), ("all of it", ExtendLimit::UpToBody(&wall))] {
+        if let Ok(got) = extend_surface(&sheet, &at, &with(ExtendMode::Natural, limit, true)) {
+            panic!("{what}: built, area {}", area(&got));
+        }
+    }
+    let (inside, above) = (TrimKeep::Side(Vec3::new(50f64.sqrt(), 50f64.sqrt(), 10.0)), TrimKeep::Side(Vec3::new(-6.0, 15.0, 0.0)));
+    if let Ok((got, _)) = crate::mutual_trim(&sheet, &wall, inside, above, true) {
+        panic!("trimmed: built, area {}", area(&got));
+    }
+
+    let xz = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
+    let side = Seg2::Line { a: Vec2::new(10.0, 0.0), b: Vec2::new(6.0, 20.0) };
+    let tube = Seg2::Arc { center: Vec2::new(30.0, 0.0), radius: 10.0, start: 0.0, sweep: FRAC_PI_2 };
+    let eighth = 10.0 * 0.5f64.sqrt();
+    for (what, section, [r, z], whole, want, part) in
+        [("cone", side, [8.0, 10.0], -3.0, 319.1486, -7.0), ("torus", tube, [30.0 + eighth, eighth], -20.0, 1230.6011, -35.0)]
+    {
+        let round = crate::revolve_sheet(&xz, &[vec![section]], Vec2::ZERO, Vec2::Y, 0.0, FRAC_PI_2).unwrap();
+        // The free end over y, whichever way the quarter was turned.
+        let free: Vec<Vec3> = [-r, r].map(|y| Vec3::new(0.0, y, z)).into_iter().filter(|p| round.face_at(*p, 1e-6).is_some()).collect();
+        assert_eq!(free.len(), 1, "{what}");
+        let to = |x: f64| {
+            let tool = SplitTool::Plane(Plane::from_normal(Vec3::new(x, 0.0, 0.0), -Vec3::X).unwrap());
+            extend_surface(&round, &free, &with(ExtendMode::Natural, ExtendLimit::UpTo(&tool), true))
+        };
+        let got = to(whole).unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert!((area(&got) - want).abs() < 1e-3, "{what}: {}", area(&got));
+        if let Ok(got) = to(part) {
+            panic!("{what}: built, area {}", area(&got));
+        }
+    }
+}
+
 /// #41326 on a tube trimmed to its half x > 0, whose length is named a hair short of the turn.
 /// Up to the plane x = -6 it ends at the first crossing, π / 2 and π - acos 0.6 round from
 /// y = -10, at any height; up to a plane that leans away and crosses only the lower two thirds
