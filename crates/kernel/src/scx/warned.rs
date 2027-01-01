@@ -372,6 +372,11 @@ fn not_honoured(what: &str, on: Option<&Body>, entity: Entity, why: NotHonoured,
             "the {what} at {}: whether it ends straight on from the face there, or on that face carried on, could not be checked",
             corner(on, vertex, sites)
         ),
+        NotHonoured::EndPlaneDropped { vertex, joint, .. } => format!(
+            "the {what} ends flat at {}, but only as far as the turn at {}: past it a little more is taken than on a straight edge",
+            corner(on, vertex, sites),
+            corner(on, joint, sites)
+        ),
         NotHonoured::RoundsNotOnChamfer => {
             let place = match entity {
                 Entity::Vertex(v) => corner(on, v, sites),
