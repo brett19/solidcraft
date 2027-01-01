@@ -554,6 +554,8 @@ fn missing_words(what: &str, e: &InsertError, name: &str) -> String {
 fn open_words(what: &str, e: &InsertError, name: &str) -> String {
     let reason = match e {
         InsertError::Plan(PlanError::Trace { cause, .. }) => cause.to_string(),
+        // Without scx's "the overflow is not built: ".
+        InsertError::Unrolled { why, .. } => why.to_string(),
         e => e.to_string(),
     };
     format!("the {what}: {} ({name})", without_row_codes(&reason))
