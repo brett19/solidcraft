@@ -2640,3 +2640,15 @@ Each entry says:
 - **Why:** the solid is sound: no two walls cross in 59 slices of its mesh, and its parts add up to it wherever it is cut.
 - **Decided:** scx, 2026-12-31 (0.10.0).
 - **Tests:** engine `a_solid_that_misses_its_sections_is_not_taken_instead` (main's own again), `a_solid_that_passes_through_itself_is_not_taken_instead`, `a_loft_whose_walls_cross_however_they_are_made_is_refused`.
+
+### 312. A chamfer wider than its floor ends at the wall's foot, and the feature says so
+- **The case:** a chamfer, or a round, on the edge of a step's floor or beside a boss, wider than the floor between the edge and the wall. Decision 179 covers the same case with "keep edges"; this one is for the usual setting and for "roll past".
+- **On solidcore (0.79.0):** a chamfer is cut on under the wall, so the wall above it overhangs. A round stops at the wall.
+- **On scx:** both stop on the wall, carried straight down through the floor. What stands above the wall's foot keeps the material under it.
+- **By hand, a step:** a block 10 x 20 x 30 with its upper corner cut away, which leaves a floor 4 wide and 20 long at height 20 (5200 mm³). A chamfer of 7 on the floor's outer edge takes 7²/2 x 20 = 490 mm³ less the 3²/2 x 20 = 90 mm³ under the wall: 4800 mm³ stays. solidcore gives 4710 mm³. A chamfer of 5 gives 4960 mm³ against 4950 mm³.
+- **By hand, a boss:** a cube of 20 with a boss 12 x 4 x 10 on it, 4 from the edge (8480 mm³). A chamfer of 7 takes 490 mm³ less the 3²/2 x 4 = 18 mm³ under the boss: 8008 mm³ stays. solidcore gives 7990 mm³.
+- **Saved designs:** the same rule holds when a design is opened again and rebuilt, so one saved by solidcore with such a chamfer keeps the material under the wall from then on.
+- **The note:** the feature is to say that the chamfer or round ended at the foot of a wall, since its size there isn't the one asked for. Today it says nothing, on either kernel.
+- **Why:** a wall isn't left standing over a hollow nobody asked for, and rounds and chamfers go by one rule.
+- **Decided:** Brett, 2026-12-18 (ruling D69), for rounds and chamfers and for saved designs too; the note by the port coordinator, 2026-12-31.
+- **Status:** the shape is built. The note, its words and the tests for both parts above are still to be written, and it is open how SolidCraft learns that a wall stopped the chamfer.

@@ -497,6 +497,7 @@ The groups are those of section 1. The figures above don't count these rows.
 | Offset Curve | A saved side is seen from the face's front, as on solidcore, also in a hole; an offset runs across a tube's seam. | C | 297 |
 | Dome | A dome with Reverse is cut into the body as a hollow; solidcore says "not supported yet". | C | 302 |
 | Loft | A loft whose walls would cross is made again between its sections' sizes, also for an arc closed by its chord, which solidcore refuses. | C | 304 |
+| Chamfers | A chamfer wider than the floor it is on ends at the wall's foot, as a round does; solidcore cuts on under the wall. The feature is to say so; that note isn't built yet. | C | 312 |
 | Extend | Extend up to a whole body stops the extended face alone: the sheet's other faces stay whole, and a body narrower than the edge stops it with its side carried on. | C | 298 |
 | Chamfers | At an upright edge the first distance is on the face it is on in SolidCraft 0.77.0, and the chamfer keeps it there; a few edges where a tool lay flush differ. | C | 288 |
 | Forms | Pull moves Form points onto a body on scx: where they land, the proof that the Form keeps its offset and the raises are scx's (`scx-forms`, `scx-forms-clearance`). Main's command and its answers are unchanged. By bherbruck. | B | – |
