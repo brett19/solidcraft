@@ -300,6 +300,25 @@ fn a_large_design_has_its_offset_curves_sides_marked_by_who_saved_it() {
     }
 }
 
+/// So has it the rules its lofts were made by (`loft-angle-by-normals` and `loft-skin-rules`, behaviour decision 299):
+/// one saved on solidcore, where it has a spacing and an end angle of its own, and one saved on scx, where it has neither.
+#[test]
+fn a_large_design_has_its_lofts_told_their_rules() {
+    for (by, want) in [(By::EarlyScx, false), (By::Release, true)] {
+        let mut file = saved(&design(vec![ball()]), by);
+        file["features"].as_array_mut().unwrap().push(json!({"id": 50, "name": "Loft", "suppressed": false, "type": "loft", "operation": "new_body",
+            "sections": [{"sketch": 100, "profiles": {"type": "all"}}, {"sketch": 101, "profiles": {"type": "all"}}],
+            "leave": [null, {"angle": 30.0, "strength": 1.0}], "measured_spacing": true}));
+        file["format_pending"].as_array_mut().unwrap().retain(|n| n != "loft-angle-by-normals" && n != "loft-skin-rules");
+        let large = with_large_sketches(&file);
+        assert!(crate::json_budget::from_str_bounded(&large, crate::json_budget::MAX_VALUE_MEMORY_BYTES).is_err(), "too large to hold");
+        let opened = Document::from_json(&large).unwrap();
+        let crate::FeatureKind::Loft { angle_by_normals, skin_rules, .. } = &opened.features[1].kind else { panic!("{:?}", opened.features[1].kind) };
+        let rules = solidcraft_kernel::LoftSkinRules { curve_spacing: want, cubic_ends: want, ..solidcraft_kernel::LoftSkinRules::default() };
+        assert_eq!((*angle_by_normals, *skin_rules), (want, rules));
+    }
+}
+
 /// A rib with a draft and a pull across its sides has another shape since behaviour decision 262 where a build on scx
 /// saved it before: opening it says so by name, whether the file has its saved bodies or not. Nothing is said of one
 /// whose sides stand along the pull, of one without a pull, a draft or an angle, of one saved on solidcore, or once
