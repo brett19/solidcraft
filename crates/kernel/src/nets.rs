@@ -124,10 +124,10 @@ pub enum NetRefused {
     /// The surface's knots or points are not a surface the kernel reads.
     #[error("the face's surface could not be read")]
     Unreadable,
-    /// The kernel cannot do this yet (a gap of the scx port, named in `why`).
+    /// The kernel cannot do this yet (`why` says what).
     #[error("{why}")]
-    Unported {
-        /// The refusal, with the gap's tag.
+    Unsupported {
+        /// The refusal's words.
         why: String,
     },
 }
@@ -144,7 +144,7 @@ impl NetRefused {
             NetRefused::TooLarge { .. } => "too_large",
             NetRefused::NoRecord => "no_record",
             NetRefused::Unreadable => "unreadable",
-            NetRefused::Unported { .. } => "unported",
+            NetRefused::Unsupported { .. } => "unsupported",
         }
     }
 }

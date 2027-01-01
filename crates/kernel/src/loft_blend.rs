@@ -137,8 +137,7 @@ pub fn section_frames(body: &Body, edges: &[Vec3], leave: Vec3, stations: usize)
     }
     let Some((score, face)) = best else {
         // Main makes the loft in strips there, one along each face (its #41717).
-        return Err(crate::route::unported(
-            crate::scx::gaps::Gap::CurveSheetTools,
+        return Err(crate::route::not_yet(
             "a loft that leaves picked edges smoothly where they run along several faces: pick edges along one face, or use g0 continuity",
         ));
     };

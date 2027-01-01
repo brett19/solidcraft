@@ -6424,7 +6424,7 @@ fn a_coil_of_more_spans_than_a_screw_takes_names_its_revolutions() {
     let coil = json!({"diameter": 1_000_000, "section_size": 2000, "revolutions": 1500, "pitch": 5000});
     let e = s.execute("solid.coil", &coil).unwrap_err().to_string();
     assert!(e.contains("a coil of 1500 revolutions is more than the sweep can build at this size") && e.contains("give fewer revolutions"), "{e}");
-    assert!(!e.contains("scx") && !e.contains("unported"), "{e}");
+    assert!(!e.contains("scx") && !e.contains("supported yet"), "{e}");
     assert!(s.doc.features.is_empty());
 }
 

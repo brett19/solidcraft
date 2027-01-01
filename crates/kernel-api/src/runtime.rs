@@ -34,20 +34,20 @@ pub enum ErrorClass {
     Refusal,
     /// The kernel's fault: report it.
     Defect,
-    /// A part of the kernel not there yet, or a preparation the caller skipped.
-    PortFailure,
+    /// What the kernel doesn't do yet.
+    Unsupported,
     /// None of the classes, claiming nothing.
     Unclassed,
 }
 
 impl ErrorClass {
-    /// The class's stable name: `refusal`, `defect`, `port_failure` or `unclassed`.
+    /// The class's stable name: `refusal`, `defect`, `unsupported` or `unclassed`.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Refusal => "refusal",
             Self::Defect => "defect",
-            Self::PortFailure => "port_failure",
+            Self::Unsupported => "unsupported",
             Self::Unclassed => "unclassed",
         }
     }

@@ -19,6 +19,8 @@ mod site;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use refusal::without_row_codes;
+
 use scx_blend::{BlendAsk, BlendOptions, Chamfer, EdgeLaw, InsertError, SetBack, Size, TurnChoice};
 use scx_brep::{EdgeId, FaceId, VertexId};
 use scx_num::units::Length;
@@ -28,7 +30,6 @@ use solidcraft_values::Vec3;
 use crate::blend_variable::RadiusSpline;
 use crate::body::Body;
 use crate::scx::ScxBody;
-use crate::scx::gaps::{Gap, unported};
 use crate::{FilletTurn, KernelError, Result};
 use kept_alone::blend_by_rule;
 use solidcraft_kernel_api::modelling::{ChamferCorner, ChamfersMeet, FilletOverflow, RoundEnd};

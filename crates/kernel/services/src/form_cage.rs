@@ -18,15 +18,15 @@ pub const MAX_BRIDGE_SEGMENTS: usize = 64;
 
 /// A cage service scx does not have yet, in words for the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CageUnported(pub &'static str);
+pub struct CageUnsupported(pub &'static str);
 
-impl std::fmt::Display for CageUnported {
+impl std::fmt::Display for CageUnsupported {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "not supported yet: {}", self.0)
     }
 }
 
-impl std::error::Error for CageUnported {}
+impl std::error::Error for CageUnsupported {}
 
 /// Where interpolated points end.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,12 +42,12 @@ pub struct Interpolated {
 /// no such solve, so it is refused by name.
 ///
 /// # Errors
-/// [`CageUnported`], always.
-pub fn interpolate<F>(_points: &[Vec3], _targets: &[(usize, Vec3)], _tolerance: f64, _limits: F) -> Result<Interpolated, CageUnported>
+/// [`CageUnsupported`], always.
+pub fn interpolate<F>(_points: &[Vec3], _targets: &[(usize, Vec3)], _tolerance: f64, _limits: F) -> Result<Interpolated, CageUnsupported>
 where
     F: FnMut(&[Vec3]) -> Option<Vec<Vec3>>,
 {
-    Err(CageUnported("moving a Form's control points until its surface passes through where they were"))
+    Err(CageUnsupported("moving a Form's control points until its surface passes through where they were"))
 }
 
 /// The points between the two ends of each strand of a bridge, ring by ring (main's
@@ -55,15 +55,15 @@ where
 /// place the rings of more, so those are refused by name.
 ///
 /// # Errors
-/// [`CageUnported`] for more than one segment.
+/// [`CageUnsupported`] for more than one segment.
 pub fn bridge_rings(
     _points: &[Vec3],
     _faces: &[Vec<usize>],
     _strands: &[[usize; 2]],
     segments: usize,
     _blend: f64,
-) -> Result<Vec<Vec3>, CageUnported> {
-    if segments == 1 { Ok(Vec::new()) } else { Err(CageUnported("a Form bridge of more than one segment. Choose one segment.")) }
+) -> Result<Vec<Vec3>, CageUnsupported> {
+    if segments == 1 { Ok(Vec::new()) } else { Err(CageUnsupported("a Form bridge of more than one segment. Choose one segment.")) }
 }
 
 /// Whether the corners of a face lie on one line, so that the face has no area: every corner within
@@ -73,7 +73,7 @@ pub fn bridge_rings(
 ///
 /// # Errors
 /// None: main's signature.
-pub fn on_one_line(corners: &[Vec3]) -> Result<bool, CageUnported> {
+pub fn on_one_line(corners: &[Vec3]) -> Result<bool, CageUnsupported> {
     let order = |p: &Vec3, q: &Vec3| p.x.total_cmp(&q.x).then(p.y.total_cmp(&q.y)).then(p.z.total_cmp(&q.z));
     let Some(low) = corners.iter().copied().min_by(order) else { return Ok(true) };
     let away = |from: Vec3, p: Vec3| [p.x - from.x, p.y - from.y, p.z - from.z];

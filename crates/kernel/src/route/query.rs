@@ -672,13 +672,11 @@ impl crate::Body {
 ///
 /// # Errors
 ///
-/// Always, not ported: scx holds no parameter form apart from a face's surface, so the
+/// Always: scx holds no parameter form apart from a face's surface, so the
 /// question has no scx answer; a caller asking it wants what the form turns, which scx would
 /// give as the face's sense on its surface.
 pub fn face_form_turns(_body: &Brep, _face: usize) -> Result<Option<bool>, QueryRefused> {
-    Err(QueryRefused(
-        super::unported(crate::scx::gaps::Gap::Helper, "face_form_turns: scx holds no parameter form apart from a face's surface").to_string(),
-    ))
+    Err(QueryRefused(super::not_yet("whether a face's parameter form turns its normal").to_string()))
 }
 
 #[cfg(test)]

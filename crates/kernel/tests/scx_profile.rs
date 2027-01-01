@@ -50,7 +50,7 @@ fn compare(what: &str, make: impl Fn() -> Vec<Body>, volumes: &[f64]) {
     let ours = held_kernel::with(Arc::new(ScxKernel), &make);
     assert_eq!(ours.len(), theirs.len(), "{what}: bodies");
     for (i, (a, b)) in ours.iter().zip(&theirs).enumerate() {
-        assert!(on_scx(a), "{what}: scx made body {i} (fallbacks {:?})", held_kernel::unported_counts());
+        assert!(on_scx(a), "{what}: scx made body {i} (fallbacks {:?})", held_kernel::not_made_counts());
         let (va, vb) = (a.volume_at(1e-9).unwrap(), b.volume_at(1e-9).unwrap());
         assert!(close(va, vb), "{what}: volume {va} on scx, {vb} on solidcore");
         if let Some(v) = volumes.get(i) {
@@ -118,7 +118,7 @@ fn extrusions_match_solidcore() {
         holes: vec![],
     };
     compare("ellipse", || solidcraft_kernel::extrude(&plane, std::slice::from_ref(&ellipse), 0.0, 2.0).unwrap(), &[PI * a * b * 2.0]);
-    println!("fallbacks: {:?}", held_kernel::unported_counts());
+    println!("fallbacks: {:?}", held_kernel::not_made_counts());
 }
 
 trait Reversed {
@@ -174,7 +174,7 @@ fn revolutions_match_solidcore() {
         || solidcraft_kernel::revolve(&plane, std::slice::from_ref(&half), p(0.0, 0.0), p(0.0, 1.0), TAU).unwrap(),
         &[4.0 / 3.0 * PI * 27.0],
     );
-    println!("fallbacks: {:?}", held_kernel::unported_counts());
+    println!("fallbacks: {:?}", held_kernel::not_made_counts());
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn tapered_extrusions_match_solidcore() {
     let ours = held_kernel::with(Arc::new(ScxKernel), || {
         solidcraft_kernel::extrude_tapered(&plane, &sq, 4.0, 1.0, -t, solidcraft_kernel_api::DraftCorner::PreserveCurvature).unwrap()
     });
-    assert!(on_scx(&ours), "scx made it (fallbacks {:?})", held_kernel::unported_counts());
+    assert!(on_scx(&ours), "scx made it (fallbacks {:?})", held_kernel::not_made_counts());
     let s = 10.0 - 2.0 * 4.0 * t.det_tan();
     let frustum = 4.0 / 3.0 * (100.0 + s * s + 10.0 * s);
     assert!(close(ours.volume_at(1e-9).unwrap(), frustum), "{} vs {frustum}", ours.volume_at(1e-9).unwrap());
@@ -208,7 +208,7 @@ fn a_footed_taper_matches_solidcore() {
     };
     let theirs = make();
     let ours = held_kernel::with(Arc::new(ScxKernel), make);
-    assert!(on_scx(&ours), "scx made it (unported {:?})", held_kernel::unported_counts());
+    assert!(on_scx(&ours), "scx made it (not made {:?})", held_kernel::not_made_counts());
     let s = 10.0 - 2.0 * 6.0 * t.det_tan();
     let truth = 2.0 * 100.0 + 4.0 / 3.0 * (100.0 + s * s + 10.0 * s);
     let (v_ours, v_theirs) = (ours.volume_at(1e-9).unwrap(), theirs.volume_at(1e-9).unwrap());
@@ -231,7 +231,7 @@ fn circles_keep_their_seams() {
     let make = || solidcraft_kernel::extrude(&plane, std::slice::from_ref(&ring), 0.0, 5.0).unwrap().remove(0);
     let theirs = make();
     let ours = held_kernel::with(Arc::new(ScxKernel), make);
-    assert!(on_scx(&ours), "scx made it (unported {:?})", held_kernel::unported_counts());
+    assert!(on_scx(&ours), "scx made it (not made {:?})", held_kernel::not_made_counts());
     let truth = PI * (100.0 - 16.0) * 5.0;
     assert!(close(ours.volume_at(1e-9).unwrap(), truth));
     assert_eq!(signature(&ours), signature(&theirs));
@@ -260,7 +260,7 @@ fn conics_and_high_beziers_extrude() {
         let make = || solidcraft_kernel::extrude(&plane, std::slice::from_ref(&region), 0.0, 5.0).unwrap().remove(0);
         let theirs = make();
         let ours = held_kernel::with(Arc::new(ScxKernel), make);
-        assert!(on_scx(&ours), "{what}: scx made it (unported {:?})", held_kernel::unported_counts());
+        assert!(on_scx(&ours), "{what}: scx made it (not made {:?})", held_kernel::not_made_counts());
         let (a, b) = (
             held_kernel::with(Arc::new(ScxKernel), || solidcraft_kernel::measure_mass(&ours).map(|m| m.volume)),
             solidcraft_kernel::measure_mass(&theirs).map(|m| m.volume).unwrap_or_else(|e| panic!("{what}: solidcore volume: {e}")),
@@ -302,7 +302,7 @@ fn runs_join_as_solidcore_joins_them() {
     let run = |what: &str, make: &dyn Fn() -> Body| {
         let theirs = make();
         let ours = held_kernel::with(Arc::new(ScxKernel), make);
-        assert!(on_scx(&ours), "{what}: scx made it (unported {:?})", held_kernel::unported_counts());
+        assert!(on_scx(&ours), "{what}: scx made it (not made {:?})", held_kernel::not_made_counts());
         let a = held_kernel::with(Arc::new(ScxKernel), || solidcraft_kernel::measure_mass(&ours).map(|m| m.volume))
             .unwrap_or_else(|e| panic!("{what}: scx volume: {e}"));
         let b = solidcraft_kernel::measure_mass(&theirs).map(|m| m.volume).unwrap_or_else(|e| panic!("{what}: solidcore volume: {e}"));

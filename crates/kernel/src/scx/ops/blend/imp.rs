@@ -186,7 +186,7 @@ pub(super) fn refusal(brep: &scx_brep::Brep, what: &str, chamfer_scale: bool, e:
         Refusal::TooLarge { why, .. } => KernelError::TooLarge(why.into()).at(super::refusal::edge_place(brep, e)),
         Refusal::TooSmall(why) => KernelError::Invalid(why),
         Refusal::Refused(why) => KernelError::Refused(why),
-        Refusal::Unported(why) => KernelError::from(unported(Gap::ScxRefuses, why)),
+        Refusal::Unsupported(why) => KernelError::Unsupported(why),
         Refusal::Cancelled => crate::watch::cancelled_error(what),
         Refusal::Exhausted(why) | Refusal::Failed(why) => KernelError::Failed(why),
     }
@@ -268,7 +268,7 @@ fn refusal_on(brep: &scx_brep::Brep, what: &str, chamfer_scale: bool, e: &Insert
 pub(super) fn held_result(body: &Body, brep: scx_brep::Brep, changes: &scx_brep::Changes) -> Result<Body> {
     let before = body.scx_held()?;
     let mut out = ScxBody::hold_with(brep, None);
-    out.history = Some(crate::scx::history::of(&out, changes, &[before]));
+    out.history = Some(crate::scx::history::of(&out, changes, &[before])?);
     Ok(Body::of_scx(out))
 }
 

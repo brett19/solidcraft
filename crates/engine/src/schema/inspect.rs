@@ -1099,8 +1099,8 @@ pub struct ErrorCodeReply {
     /// error.
     pub operation: String,
     /// The kernel's class of the error: `refusal` (a fact of the geometry: change the input),
-    /// `defect` (the kernel's fault), `port_failure` (a part of the kernel not ported, or a
-    /// preparation it needs), or `unclassed` (none of them, and every failure of kind 0).
+    /// `defect` (the kernel's fault), `unsupported` (what the kernel doesn't do yet;
+    /// solidcore says `port_failure`), or `unclassed` (none of them, and every failure of kind 0).
     pub class: String,
 }
 

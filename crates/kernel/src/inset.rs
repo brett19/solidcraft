@@ -16,7 +16,7 @@ use solidcraft_geom::prelude::*;
 use solidcraft_values::{Region2, Seg2, Vec3};
 
 use crate::body::Body;
-use crate::scx::gaps::{Gap, unported};
+use crate::scx::told::not_yet;
 use crate::{BoolOp, KernelError, Result, TrimKeep};
 
 const NAME: &str = "inset surface";
@@ -61,14 +61,14 @@ fn inset_unless_stopped(body: &Body, face: usize, distance: f64, keep: &[Vec3], 
     if body.face_count() == 0 {
         return Err(KernelError::Invalid(format!("{NAME}: the body has no face")));
     }
-    let curved = || KernelError::from(unported(Gap::SheetsAndWires, "an inset of a surface that is not flat"));
+    let curved = || KernelError::from(not_yet("an inset of a surface that is not flat"));
     let plane = body.planar_face(0).ok_or_else(curved)?;
     let faces = crate::prism::face_regions_on(body, &plane)?;
     if faces.len() != body.face_count() {
         return Err(curved());
     }
     if faces.iter().flat_map(Region2::loops).flat_map(|l| &l.segs).any(|s| !matches!(s, Seg2::Line { .. } | Seg2::Arc { .. })) {
-        return Err(unported(Gap::SheetsAndWires, "an inset of a surface whose outline has curves other than lines and arcs").into());
+        return Err(not_yet("an inset of a surface whose outline has curves other than lines and arcs").into());
     }
     let inside = crate::planar_openings::offset_planar_regions(&faces, -distance)?;
     // The regions the points pick, each once. A point outside every one of them lies nearer than

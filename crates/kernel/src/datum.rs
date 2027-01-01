@@ -259,7 +259,7 @@ fn record_curve(seg: &PathSeg) -> Result<(Curve, [f64; 2])> {
             sketch_record_curve(plane, seg).ok_or_else(|| KernelError::Invalid("a sketch segment has numbers that are not finite".into()))
         }
         PathSeg::Arc { .. } => Err(KernelError::Invalid("an arc segment: give the arc to arc_curve, which takes its radius".into())),
-        PathSeg::Helix { .. } => Err(crate::route::unported(crate::scx::gaps::Gap::Helper, format!("a helix segment as a curve: {NOEXACT}"))),
+        PathSeg::Helix { .. } => Err(crate::route::not_yet(format!("a helix as an exact curve: {NOEXACT}"))),
     }
 }
 

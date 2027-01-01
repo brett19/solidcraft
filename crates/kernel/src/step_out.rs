@@ -116,7 +116,7 @@ pub(crate) fn no_curves(sets: &[CurveSet], what: &str) -> Result<()> {
     if sets.iter().all(|s| s.curves.is_empty()) {
         return Ok(());
     }
-    Err(crate::scx::gaps::unported(crate::scx::gaps::Gap::Helper, format!("writing a sketch's curves to {what}")).into())
+    Err(crate::scx::told::not_yet(format!("writing a sketch's curves to {what}")).into())
 }
 
 /// The FILE_NAME preprocessor version of a STEP file SolidCraft writes: the reader knows our own
@@ -237,7 +237,7 @@ pub fn step_export_products(products: &[ExportProduct], root: usize, header: &St
 /// coordinates and in the order of `products`.
 ///
 /// # Errors
-/// As [`step_export_products`]; the unported refusal for any curve ([`no_curves`]).
+/// As [`step_export_products`]; not supported yet for any curve ([`no_curves`]).
 pub fn step_export_products_with_curves(products: &[ExportProduct], curves: &[Vec<CurveSet>], root: usize, header: &StepHeader) -> Result<String> {
     for sets in curves {
         no_curves(sets, "a STEP file")?;
@@ -312,7 +312,7 @@ pub fn step_export_bodies_with_pmi(
 /// the bodies.
 ///
 /// # Errors
-/// As [`step_export_bodies_with_pmi`]; the unported refusal for any curve ([`no_curves`]).
+/// As [`step_export_bodies_with_pmi`]; not supported yet for any curve ([`no_curves`]).
 pub fn step_export_bodies_with_curves(
     bodies: &[ExportBody],
     curves: &[CurveSet],

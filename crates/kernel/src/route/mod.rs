@@ -74,7 +74,6 @@ impl From<KernelError> for BackendError {
             KernelError::Failed(m) => BackendError::Failed(m),
             KernelError::Refused(m) => BackendError::Refused(m),
             KernelError::Unsupported(m) => BackendError::Unsupported(m),
-            KernelError::Unported { gap, why } => BackendError::Unported { gap, why },
             e @ KernelError::HalfSpaceOutOfRange => BackendError::Invalid(e.to_string()),
             // The interface's `Cancelled` names an operation, not these words: a stop crossing
             // back keeps its words as a failure (main's).
@@ -110,7 +109,6 @@ impl From<BackendError> for KernelError {
             // Each its own kind, so its words carry one prefix (decision 38).
             BackendError::Refused(m) => KernelError::Refused(m),
             BackendError::Unsupported(m) => KernelError::Unsupported(m),
-            BackendError::Unported { gap, why } => KernelError::Unported { gap, why },
             BackendError::ContactUndecided(m) => KernelError::ContactUndecided(m),
             e @ BackendError::Cancelled(_) => KernelError::Failed(e.to_string()),
             BackendError::NoRoom { why: m, .. }
@@ -127,9 +125,9 @@ impl From<BackendError> for KernelError {
     }
 }
 
-/// The error for a router entry point scx has no counterpart for yet (`gap`), `why` saying what.
-pub(crate) fn unported(gap: crate::scx::gaps::Gap, why: impl std::fmt::Display) -> KernelError {
-    KernelError::from(crate::scx::gaps::unported(gap, why))
+/// The error for what a router entry point doesn't make yet, `what` in the user's words.
+pub(crate) fn not_yet(what: impl std::fmt::Display) -> KernelError {
+    KernelError::from(crate::scx::told::not_yet(what))
 }
 
 #[cfg(test)]
@@ -152,19 +150,16 @@ mod tests {
             KernelError::Internal("caught a panic".into()),
             KernelError::Refused("the edge is a knife edge".into()),
             KernelError::Unsupported("swept corners".into()),
-            KernelError::Unported { gap: "refused by scx".into(), why: "a roll-on piece".into() },
         ] {
             assert_eq!(KernelError::from(BackendError::from(e.clone())), e);
         }
     }
 
-    /// Decision 38: a missing feature, an unported step and a refusal of the geometry each carry
+    /// Decision 38: a missing feature and a refusal of the geometry each carry
     /// one prefix of their own, never "the operation failed: " before it.
     #[test]
     fn unsupported_reads_as_not_supported_yet() {
         assert_eq!(KernelError::from(BackendError::Unsupported("swept corners".into())).to_string(), "not supported yet: swept corners");
-        let unported = BackendError::Unported { gap: "refused by scx".into(), why: "a roll-on piece".into() };
-        assert_eq!(KernelError::from(unported).to_string(), "unported (refused by scx): a roll-on piece");
         assert_eq!(KernelError::from(BackendError::Refused("the edge is a knife edge".into())).to_string(), "refused: the edge is a knife edge");
         assert_eq!(
             KernelError::TooLarge("the fillet is larger than the faces beside its edges allow".into()).to_string(),

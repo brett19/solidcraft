@@ -12,7 +12,7 @@ use solidcraft_values::Vec3;
 
 use crate::body::Body;
 use crate::failure::location::{Placed as Spot, Site, place};
-use crate::scx::gaps::{Gap, unported};
+use crate::scx::told::not_yet;
 use crate::{BeadFit, KernelError, Oversize, Result, guard};
 
 const WHAT: &str = "a weld bead";
@@ -174,10 +174,10 @@ pub fn angle(body: &Body, edge: usize, faces: Option<[usize; 2]>) -> Result<f64>
 /// at stations along the edge, #24180 W20).
 ///
 /// # Errors
-/// Unported: scx's weld joints (`scx_weld::pair_angle`) read the angle at the edge's middle only.
+/// Not supported yet: scx's weld joints (`scx_weld::pair_angle`) read the angle at the edge's middle only.
 pub fn angle_range(body: &Body, edge: usize, faces: Option<[usize; 2]>) -> Result<AngleRange> {
     let _ = (body, edge, faces);
-    Err(unported(Gap::Helper, format!("{WHAT}: the least and greatest angle along a joint (scx_weld reads it at the middle only)")).into())
+    Err(not_yet(format!("{WHAT}: the least and greatest angle along a joint")).into())
 }
 
 /// The stretches of `run`'s edge of `body` a bead of the run's size and profile `face` builds
@@ -185,10 +185,10 @@ pub fn angle_range(body: &Body, edge: usize, faces: Option<[usize; 2]>) -> Resul
 /// runs off its face (main: a fillet weld round a tube on a tube stops there, #24180 W20).
 ///
 /// # Errors
-/// Unported: scx's weld has no stretches a bead stops at.
+/// Not supported yet: scx's weld has no stretches a bead stops at.
 pub fn run_stretches(body: &Body, run: &Run, face: BeadFace, max_angle: f64) -> Result<Vec<BeadStretch>> {
     let _ = (body, run, face, max_angle);
-    Err(unported(Gap::Helper, format!("{WHAT}: where a bead stops past an angle or where a toe leaves its face (scx_weld has no stops)")).into())
+    Err(not_yet(format!("{WHAT}: where a bead stops past an angle or where a toe leaves its face")).into())
 }
 
 /// What a bead's refusal says where its convex or concave face can't be proved clear of a face beside the
@@ -229,9 +229,9 @@ fn beads_error(e: &scx_weld::BeadsError) -> KernelError {
                 Some(ErrorKind::Unsupported)
                     if all.iter().any(|f| matches!(f.error, BeadError::Unsupported(BeadUnsupported::ArcOnSupport { .. }))) =>
                 {
-                    KernelError::from(unported(Gap::ScxRefuses, format!("{WHAT}: {ARC_NOT_PROVED}: {e}")))
+                    KernelError::from(not_yet(format!("{WHAT}: {ARC_NOT_PROVED}: {e}")))
                 }
-                Some(ErrorKind::Unsupported) => KernelError::from(unported(Gap::ScxRefuses, format!("{WHAT}: {e}"))),
+                Some(ErrorKind::Unsupported) => KernelError::from(not_yet(format!("{WHAT}: {e}"))),
                 Some(ErrorKind::Cancelled) => crate::watch::cancelled_error(WHAT),
                 _ => KernelError::Failed(format!("{WHAT}: {e}")),
             }
@@ -322,7 +322,7 @@ fn without_fit(cause: &scx_weld::BeadError) -> (String, Spot) {
 /// [`CornerRead`]s is empty, whatever [`OutsideCorners::read`] asks.
 ///
 /// # Errors
-/// Unported for a run with stretches in `within` (scx_weld has no stops), and for single
+/// Not supported yet for a run with stretches in `within`, and for single
 /// outside corners in `corner.at` (PF6260);
 /// [`KernelError::Invalid`] for runs, sizes or spans the bead cannot take;
 /// [`KernelError::TooLarge`] for a size past its faces, naming the size that fits only where no
@@ -339,7 +339,7 @@ pub fn weld(
 ) -> Result<(Body, Vec<CornerRead>)> {
     let outside = corner.every()?;
     if within.iter().any(Option::is_some) {
-        return Err(unported(Gap::Helper, format!("{WHAT}: a bead within stretches of its edge (scx_weld has no stops)")).into());
+        return Err(not_yet(format!("{WHAT}: a bead within stretches of its edge")).into());
     }
     let brep = brep_of(body)?;
     let crown = crown_of(face);
@@ -502,13 +502,9 @@ impl From<OutsideCorner> for OutsideCorners {
 
 impl OutsideCorners {
     /// How every corner meets, for scx's beads: `all`. Single corners picked in `at` are
-    /// unported (scx_weld takes one choice for every corner, scx row PF6260).
+    /// not supported yet (scx_weld takes one choice for every corner, scx row PF6260).
     fn every(&self) -> Result<OutsideCorner> {
-        if self.at.is_empty() {
-            Ok(self.all)
-        } else {
-            Err(unported(Gap::Helper, format!("{WHAT}: single outside corners met their own way (scx_weld takes one choice for all)")).into())
-        }
+        if self.at.is_empty() { Ok(self.all) } else { Err(not_yet(format!("{WHAT}: single outside corners met their own way")).into()) }
     }
 }
 
@@ -774,7 +770,7 @@ fn crown_of(face: impl Into<BeadFace>) -> scx_weld::Crown {
 /// no stops are given. Every part is left as it was.
 ///
 /// # Errors
-/// As [`weld`]'s, for each joint; a mesh part; a meet whose faces meet along no edge; unported
+/// As [`weld`]'s, for each joint; a mesh part; a meet whose faces meet along no edge; not supported yet
 /// for a joint with a limit in `stops` or stretches in `along` (PF6257).
 pub fn weld_among(
     parts: &[&Body],
@@ -787,10 +783,10 @@ pub fn weld_among(
     corner: &OutsideCorners,
 ) -> Result<(Body, Vec<PlacedStop>, Vec<CornerRead>)> {
     if stops.iter().any(Option::is_some) {
-        return Err(unported(Gap::Helper, format!("{WHAT}: joints that stop past an angle (scx_weld has no stops)")).into());
+        return Err(not_yet(format!("{WHAT}: joints that stop past an angle")).into());
     }
     if along.iter().any(Option::is_some) {
-        return Err(unported(Gap::Helper, format!("{WHAT}: joints built only within stretches (scx_weld has no weld_among_along)")).into());
+        return Err(not_yet(format!("{WHAT}: joints built only within stretches")).into());
     }
     let outside = corner.every()?;
     let breps = breps_of(parts)?;

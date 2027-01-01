@@ -652,13 +652,8 @@ pub fn project_past_face(body: &Body, face_at: Vec3, plane: &Plane, segs: &[soli
     let along = direction.normalized().ok_or_else(bad)?;
     let face = crate::surfaces::nearest_face(body, face_at)?;
     let Some(floor) = body.face_plane(face) else {
-        return whole_on_face(body, face_at, plane, segs, direction)?.ok_or_else(|| {
-            crate::scx::gaps::unported(
-                crate::scx::gaps::Gap::CurveSheetTools,
-                "continuing a projected curve past the edge of a face that is not flat",
-            )
-            .into()
-        });
+        return whole_on_face(body, face_at, plane, segs, direction)?
+            .ok_or_else(|| crate::scx::told::not_yet("continuing a projected curve past the edge of a face that is not flat").into());
     };
     let on = segs.iter().map(|seg| pieces_on_face(body, face_at, plane, std::slice::from_ref(seg), direction)).collect::<Result<Vec<_>>>()?;
     // Segments that run on one into the next are one curve (a spline's spans): a span wholly past

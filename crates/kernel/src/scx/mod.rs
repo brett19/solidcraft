@@ -14,7 +14,6 @@
 use solidcraft_math::det::DetMath as _;
 pub(crate) mod bends;
 pub(crate) mod findings;
-pub(crate) mod gaps;
 pub mod handover;
 pub(crate) mod history;
 pub(crate) mod many_faces;
@@ -23,6 +22,7 @@ pub(crate) mod picks;
 pub(crate) mod pipe;
 pub(crate) mod queries;
 mod saved_trims;
+pub(crate) mod told;
 pub(crate) mod warned;
 
 use std::sync::Arc;
@@ -460,7 +460,7 @@ pub(crate) fn held(body: ScxBody) -> Arc<dyn HeldBody> {
 /// the operation edited) from scx's `changes`: what every operation returns.
 pub(crate) fn made(body: scx_brep::Brep, changes: &scx_brep::Changes, operands: &[&ScxBody]) -> Result<Arc<dyn HeldBody>, BackendError> {
     let mut b = ScxBody::hold(body);
-    b.history = Some(history::of(&b, changes, operands));
+    b.history = Some(history::of(&b, changes, operands)?);
     Ok(held(b))
 }
 
@@ -598,7 +598,7 @@ impl HeldKernel for ScxKernel {
                 }
                 let (body, changes, creases_read) = split_crease_turns(done.body, done.changes, a.creases_read.then_some(&a.body));
                 let mut made = ScxBody { creases_read, ..ScxBody::hold(body) };
-                made.history = Some(history::of(&made, &changes, &[a, b]));
+                made.history = Some(history::of(&made, &changes, &[a, b])?);
                 return Ok(Some(held(made)));
             }
             let (done, whole) = with_cx(|cx| {
@@ -621,7 +621,7 @@ impl HeldKernel for ScxKernel {
             }
             let (body, changes, creases_read) = split_crease_turns(done.body, done.changes, (whole && a.creases_read).then_some(&a.body));
             let mut made = ScxBody { creases_read, ..ScxBody::hold(body) };
-            made.history = Some(history::of(&made, &changes, &[a, b]));
+            made.history = Some(history::of(&made, &changes, &[a, b])?);
             Ok(Some(held(made)))
         })())
     }

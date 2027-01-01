@@ -606,7 +606,7 @@ fn to_next(prism: &Body, bodies: &[&Body], along: Vec3, mixed: scx_prismatic::Mi
     // The history over `[prism, bodies…]`: scx names `bodies[given[k]]` as operand k + 1.
     let mut kept = crate::scx::ScxBody::hold(next.kept.body.into_body());
     let ops: Vec<&crate::scx::ScxBody> = std::iter::once(from).chain(held.iter().copied()).collect();
-    let mut history = crate::scx::history::of(&kept, &next.kept.changes, &ops);
+    let mut history = crate::scx::history::of(&kept, &next.kept.changes, &ops)?;
     let renumber = |operand: &mut usize| {
         if let Some(&j) = operand.checked_sub(1).and_then(|k| given.get(k)) {
             *operand = j + 1;
@@ -642,16 +642,13 @@ fn to_next(prism: &Body, bodies: &[&Body], along: Vec3, mixed: scx_prismatic::Mi
 /// Returns the wall before it is cut, what each of its faces is, and what it found.
 ///
 /// # Errors
-/// Always [`KernelError::Unported`] until scx takes the prism's ends as faces (row PF11633).
+/// Always [`KernelError::Unsupported`] until scx takes the prism's ends as faces (row PF11633).
 pub fn wall_to_next(
     _wall: &solidcraft_math::plane_geom::WallPlanes,
     _draft: Option<(&Plane, Vec3, f64)>,
     _bodies: &[&Body],
 ) -> Result<(Body, Vec<solidcraft_math::plane_geom::WallFace>, ToNextEnd)> {
-    Err(crate::route::unported(
-        crate::scx::gaps::Gap::Helper,
-        "a rib or web along a picked direction to the next face: give it a depth, or a direction the sketch gives",
-    ))
+    Err(crate::route::not_yet("a rib or web along a picked direction to the next face: give it a depth, or a direction the sketch gives"))
 }
 
 /// `o` with its operands renumbered by `renumber` (a face's or an edge's, and both sides' of a

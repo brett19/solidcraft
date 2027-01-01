@@ -620,7 +620,7 @@ fn a_chamfer_picks_the_rim_it_is_given_not_a_cavity_rim() {
 /// The words no refusal of the input's geometry may carry (decision 38): those of a missing
 /// feature, or the operation's failure said twice.
 fn reads_as_missing(words: &str) -> bool {
-    words.contains("unported") || words.contains("not supported") || words.matches("the operation failed").count() > 1
+    words.contains("not supported") || words.matches("the operation failed").count() > 1
 }
 
 /// A 14 x 6 x 10 bar and a point on each of its four upright edges: rounds of radius r on two
@@ -664,7 +664,7 @@ fn slot() -> (Body, [Vec3; 2]) {
 /// B: the two concave rounds of a 6 mm slot's floor ([`slot`]), whose balls do not fit in the
 /// slot past r = 3 (the half width), so 3.5 is refused naming 3.
 #[test]
-fn a_fillet_too_large_for_its_faces_is_refused_as_too_large_not_unported() {
+fn a_fillet_too_large_for_its_faces_is_refused_as_too_large_not_as_unsupported() {
     let (b, ups) = slot();
     assert!(fillet(&b, &ups, 2.5, FilletTurn::Mitre).is_ok(), "2.5 mm rounds fit the 6 mm slot");
     let e = fillet(&b, &ups, 3.5, FilletTurn::Mitre).unwrap_err();
@@ -680,7 +680,7 @@ fn a_fillet_too_large_for_its_faces_is_refused_as_too_large_not_unported() {
 }
 
 /// Decision 38: a round beside a face that narrows to a point is refused for that, in scx's
-/// words and with its name for the cause, never as unported or as the operation failing.
+/// words and with its name for the cause, never as not supported yet or as the operation failing.
 #[test]
 fn a_round_beside_a_face_narrowing_to_a_point_is_refused_in_scxs_words() {
     let (b, at) = boss_touching_its_block();
@@ -696,9 +696,7 @@ fn a_round_beside_a_face_narrowing_to_a_point_is_refused_in_scxs_words() {
 /// every path that runs scx: both build, or both refuse with the same kind, and never as a
 /// missing feature where the geometry refuses. A chamfer by two sides is asked of the bar's two
 /// long top edges (3.5 mm along the 6 mm top face from each side: too large), whose faces lean
-/// apart along the chooser's direction, as the held kernel asks. (A set-back round runs on
-/// solidcore until scx's corners agree, `SETBACK_CORNERS_AGREE`, so it has no scx refusal to
-/// sort.)
+/// apart along the chooser's direction, as the held kernel asks.
 #[test]
 fn every_held_blend_path_classifies_refusals_as_the_kernel_does() {
     use solidcraft_kernel_api::{BackendError, HeldBody};
@@ -740,6 +738,22 @@ fn every_held_blend_path_classifies_refusals_as_the_kernel_does() {
         }
     }
     assert!(refused >= 4, "both bodies' rounds are refused on each round path: {refused}");
+}
+
+/// A set-back corner asked of the held kernel is the one the application builds: three rounds of 4
+/// at a corner of the cube, set back 8.
+#[test]
+fn a_held_set_back_corner_is_the_kernels_own() {
+    let k = crate::scx::ScxKernel;
+    let body = cube();
+    let picks = [Vec3::new(10.0, 20.0, 20.0), Vec3::new(20.0, 10.0, 20.0), Vec3::new(20.0, 20.0, 10.0)];
+    let corner = [(Vec3::new(20.0, 20.0, 20.0), 8.0)];
+    let own = crate::fillet_setback(&body, &picks, 4.0, &corner).unwrap();
+    let held = held::fillet_setback(&k, body.scx_held().unwrap(), &picks, 4.0, &corner).expect("scx takes the blend").unwrap();
+    let volume_of = |h: &dyn solidcraft_kernel_api::HeldBody| h.mass().unwrap().unwrap().volume;
+    let own_held = own.scx_held().unwrap();
+    assert!((volume_of(held.as_ref()) - volume_of(own_held)).abs() <= 1e-9 * volume_of(own_held));
+    assert!(volume_of(own_held) < 8000.0);
 }
 
 /// Rounds of 1 and 1.2 on the two edges of a narrow face (a 0.1 chamfer along a cube's edge)
