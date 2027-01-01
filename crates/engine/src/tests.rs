@@ -15475,18 +15475,27 @@ fn a_chamfer_wider_than_its_step_keeps_the_foot_only_when_asked() {
 /// #36645: a chamfer asked to keep edges that cuts past one all the same is built as `roll_past`
 /// builds it, and says so. Each chamfer cuts past:
 /// - a rail 8 wide and 1 high, 60 long, on a 60 x 60 x 19 block (68880 in all), chamfered 9, both
-///   faces narrower: the whole rail (8 x 1) and, the plane passing 8 under the floor's level at
-///   the rail's side, a triangle 8 x 8 / 2 of the floor, 40 x 60 = 2400 taken;
+///   faces narrower: the whole rail, 8 x 1 x 60 = 480 taken, and nothing of the floor;
 /// - a plate 25 x 20 x 4 chamfered 5, the side face ending on the plate's bottom: the triangle
 ///   5 x 5 / 2 less the 1 x 1 / 2 under the bottom, 12 x 20 = 240 of 2000;
 /// - a rail 4 wide and 30 high, 20 long, chamfered 5: 12 x 20 = 240 of 2400;
 /// - two such plates in one chamfer (blended apart): 240 each, and said once;
 /// - a step 25 wide and 1.082 high on a 50 x 30 x 10 block, with a pin of radius 0.806 and height
-///   4 on it at x = 22.584, chamfered 1.837: the chamfer starts at x = 23.163, under the pin. The
-///   whole triangle 1.837^2 / 2 x 30 comes off below the step's top, and the pin stays.
+///   4 on it at x = 22.584, chamfered 1.837: the chamfer starts at x = 23.163, under the pin. Of the
+///   triangle 1.837^2 / 2 x 30 the part below the floor, 0.755^2 / 2 x 30, stays. So does what
+///   stands straight under the pin past x = 23.163: with r = 0.806, a = 23.163 - 22.584 = 0.579 and
+///   s = sqrt(r^2 - a^2), int_a^r 2 (u - a) sqrt(r^2 - u^2) du =
+///   (2 / 3) s^3 - a (r^2 acos(a / r) - a s) = 0.016112 mm^3. Keeping the foot, the chamfer falls
+///   1.082 over 1.837: it takes 1.837 x 1.082 / 2 x 30, and 1.082 / 1.837 of that volume stays
+///   under the pin.
 ///
 /// A chamfer that fits its faces says nothing, also one exactly as wide as a face: the plate
 /// chamfered 4 (4 x 4 / 2 x 20 = 160) and the rail's edge chamfered 1 (1 x 1 / 2 x 60 = 30).
+///
+/// Test change (round 61, behaviour decision 179): a chamfer that cuts past a step's foot stops at the
+/// floor beside it, where main cuts on into the floor: the rail keeps 68400, not 66480, and the step
+/// with the pin the triangle below its floor. That step's foot can be kept here, so with Keep Edges it
+/// is, and nothing is said.
 #[test]
 fn a_chamfer_that_cuts_past_an_edge_it_was_to_keep_says_so() {
     let past = "Couldn't keep the edge here, so the chamfer cuts past it.";
@@ -15502,17 +15511,23 @@ fn a_chamfer_that_cuts_past_an_edge_it_was_to_keep_says_so() {
         bx([0.0, 0.0, 10.0], [25.0, 30.0, 1.082], "join"),
         ("solid.cylinder", json!({"radius": 0.806, "height": 4, "base": [22.584, 15, 11.082], "operation": "join"})),
     ];
-    let pin_left = 15_811.5 + PI * 0.806 * 0.806 * 4.0 - 1.837 * 1.837 / 2.0 * 30.0;
+    let (r, a) = (0.806_f64, 23.163 - 22.584);
+    let s = (r * r - a * a).sqrt();
+    let under_pin = (2.0 / 3.0) * s * s * s - a * (r * r * (a / r).det_acos() - a * s);
+    let pinned_whole = 15_811.5 + PI * r * r * 4.0;
+    let pin_left = pinned_whole - (1.837 * 1.837 - 0.755 * 0.755) / 2.0 * 30.0 + under_pin;
+    let pin_kept = pinned_whole - 1.837 * 1.082 / 2.0 * 30.0 + under_pin * 1.082 / 1.837;
     for (what, part, edges, distance, want, warns) in [
-        ("both faces narrower", &rail, json!([[30, 28, 20]]), 9.0, 66_480.0, true),
+        ("both faces narrower", &rail, json!([[30, 28, 20]]), 9.0, 68_400.0, true),
         ("plate", &plate, json!([[25, 10, 4]]), 5.0, 1760.0, true),
         ("tall rail", &tall, json!([[10, 4, 30]]), 5.0, 2160.0, true),
         ("two plates", &plates, json!([[25, 10, 4], [65, 10, 4]]), 5.0, 3520.0, true),
-        ("pin across the start", &pinned, json!([[25, 15, 11.082]]), 1.837, pin_left, true),
+        ("pin across the start", &pinned, json!([[25, 15, 11.082]]), 1.837, pin_left, false),
         ("plate, as wide as its side", &plate, json!([[25, 10, 4]]), 4.0, 1840.0, false),
         ("rail, as wide as its side", &rail, json!([[30, 28, 20]]), 1.0, 68_850.0, false),
     ] {
         for overflow in ["keep_edges", "roll_past"] {
+            let want = if what == "pin across the start" && overflow == "keep_edges" { pin_kept } else { want };
             let mut s = Session::default();
             for (command, params) in part {
                 run(&mut s, command, params.clone());

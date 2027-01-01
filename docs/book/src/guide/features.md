@@ -641,8 +641,9 @@ with a flat face through the ends of the chamfers. A chamfered corner is made fo
 chamfers only, so the row is greyed out for a chamfer with two distances or an angle.
 
 **Keep edges** in the Chamfer dialog is for a chamfer larger than a face beside its edge, such as a
-10 mm chamfer on a 6 mm step. Off, the default, the chamfer cuts past that face at its full size and
-into what stands beyond it. On, it ends on the face's far edge, and what lies beyond stays as it is.
+10 mm chamfer on a 6 mm step. Off, the default, the chamfer keeps its angle and cuts past that
+edge. At a step it stops at the floor, which stays whole, so the step's foot moves in. On, it ends on
+the face's far edge, and what lies beyond stays as it is.
 It works for one edge with equal distances so far and is greyed out otherwise.
 
 To round only the edge where two faces meet, pick those two faces in **Fillet** and turn on

@@ -1546,10 +1546,13 @@ Each entry says:
 - **The case:** a step 0.2 high on a block, and a round of 1 on its top edge, with "keep edges" (`overflow: keep_edges`, a new fillet's default). The step's side ends at its foot before the round does.
 - **Before:** every build on scx up to round 42 rolled past the foot whatever the setting, and said nothing. Main's solidcore does so for the design below too.
 - **Now:** the round is fitted to the foot. It leaves the step's top 0.6 in and ends on the foot. A chamfer runs from its distance on the top to the foot. "Roll past" still goes past it, as before.
+- **A chamfer that rolls past stops at the floor:** it keeps its angle, the step's foot moves in, and the floor beside the step stays whole. SolidCraft main carries the chamfer's plane on into the floor, which leaves a groove along the old foot. That is the known difference we keep.
+  - A boss of radius 5 and 0.2 high on a plate, its top edge chamfered 1: what stays of the boss is a cone from radius 4 to 4.2, 0.2 π / 3 · (4² + 4 · 4.2 + 4.2²) = 10.564 mm³. Keeping the foot it goes from 4 to 5, 12.776 mm³.
+  - A rib 6 wide, 2 high and 40 long on a block 40 x 40 x 10 (16480 mm³), a top edge chamfered 2.4: rolling past takes (2.4 + 0.4) / 2 · 2 · 40 = 112 mm³ and leaves 16368 mm³, with both edges 16256 mm³. Keeping the foot takes 2.4 · 2 / 2 · 40 = 96 mm³ an edge: 16384 and 16288 mm³. Main (0.80.0) also takes 0.4² / 2 · 40 = 3.2 mm³ an edge out of the block: 16364.8 and 16249.6 mm³, and with two edges it rolls past whatever is chosen.
 - **Saved designs:** every saved round or chamfer with `keep_edges` that rolled past a foot in silence changes when it is rebuilt. Opened, the design is shown as saved and says that it came out differently, as for any changed body.
 - **Where the foot can't be kept** (it runs at a slant, or shares a corner with another pick) the blend goes past it and the feature says so: "Couldn't keep the edge here, so the round rolls past it.", or for a chamfer "so the chamfer cuts past it.". With "roll past" chosen nothing is said.
 - **Truth:** with D(u) = u − (u√(1 − u²) + asin u)/2, the round on a 10 mm edge takes 10·D(0.6) = 0.382495 mm³ keeping the foot, and 10·(D(0.6) + 0.08) = 1.182495 past it. The chamfer of 1 keeping the foot takes 1 · 0.2 / 2 · 10 = 1.
-- **Decided:** Brett (D134 to D136); scx's coordinator confirmed 2026-12-25 that it covers saved designs with `keep_edges`.
+- **Decided:** Brett (D134 to D136, 2026-12-24; the floor beside the step is D134); scx's coordinator confirmed 2026-12-25 that it covers saved designs with `keep_edges`.
 - **Tests:** engine `a_wide_round_or_chamfer_on_a_low_step_does_as_its_overflow_says`, `a_foot_that_cannot_be_kept_is_said_unless_the_user_chose_to_go_past`, `a_pin_left_floating_by_a_round_saved_by_0_69_0_is_said_and_rebuilds_joined`.
 
 ### 180. A body kept as saved is there once when its feature builds again (APP-102, main #38762, #40408)

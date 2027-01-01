@@ -499,6 +499,7 @@ The groups are those of section 1. The figures above don't count these rows.
 | Dome | A dome with Reverse is cut into the body as a hollow; solidcore says "not supported yet". | C | 302 |
 | Messages | A stop says "not supported yet" only for what the kernel doesn't do; an input it can't take is refused with the reason, and a fault is a failure. Nothing says "unported". | C | 303 |
 | Loft | A loft whose walls would cross is made again between its sections' sizes, also for an arc closed by its chord, which solidcore refuses. | C | 304 |
+| Chamfers | A chamfer larger than its step is high, set to cut past the step's foot, stops at the floor; main cuts a groove into the floor. | C | 179 |
 | Chamfers | A chamfer wider than the floor it is on ends at the wall's foot, as a round does; solidcore cuts on under the wall. The feature is to say so; that note isn't built yet. | C | 312 |
 | Import | A new STEP import takes its bodies by their places in the file; designs saved before keep the order of scx 0.8.0. | B | 317 |
 | Combine | A result may have edges as wide as an imported part's, up to twice; the feature says how far they lie off their faces, which main doesn't. | C | 321 |
