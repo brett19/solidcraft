@@ -2264,7 +2264,7 @@ Each entry says:
 - **SolidCraft's main:** leaves it at that. Its order changed twice, and it follows no pick saved before: 0.62.0 sums the areas about another point (#29898), and 0.64.0 has its own `sin`, `cos`, `atan2` and `hypot` where the C library of the system gave the last digits of a region with arcs until then.
 - **Before, on scx** (PF5292, test builds since 2026-12-17): regions of one area were listed in the order their outlines are found. Picks saved up to 0.61.0 were followed; those saved by 0.62.0 or later were not, and took another lobe without a word.
 - **Now:** the order is main's. To compare regions of one area, and for nothing else, their corners and areas are found a second time with main's four functions (the `libm` crate and main's own `atan2`; `det::rounding_as_main`). A design picks by the place this gives, and only the same last digits give the same place. What is built keeps scx's correctly rounded functions. The region a pick stands for is the one it was when the design was saved:
-  - saved up to 0.61.0 (format 88): renumbered from the order of that time (`tied-profile-order`);
+  - saved up to 0.61.0 (format 88): renumbered from the order of that time. Since round 61 by main's own reading (#16276), which also says at the opening which steps to check; our step `tied-profile-order` is a mark alone since then, because both together undid each other;
   - saved by 0.62.0 or 0.63.0 (formats 89 and 90): renumbered from the areas correctly rounded (`tied-profiles-largest-first`);
   - saved by 0.64.0 or later, or by main: left as it is;
   - saved by a test build on scx that lists `tied-profile-order`: renumbered once from that build's order (`tied-profiles-largest-first`).

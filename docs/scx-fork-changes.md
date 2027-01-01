@@ -202,7 +202,7 @@ The list also holds decisions that are not built yet, such as 216. This table do
 | 181 | File format | `ruled-surface-side`: a Ruled Surface saves the side it faces. | D | 231 | `a18e04a02e2` | not started | no |
 | 197 | File format | `boundary-surface-side`: a Boundary Surface through a curve network saves the side it faces, and an older one takes it from the saved model. | D | 287 | round 57 | follows main's #45066 (Midsurface); own pull request after it | no |
 | 182 | File format | `split-face-attachment`: a feature saves which targets and faces stand for a whole that a cut may split. | D | 94 | `a4a78772fa7` | not started | no |
-| 183 | File format | `tied-profile-order`: picks of profiles with equal areas saved up to 0.61.0 are rewritten to main's order. `tied-profiles-largest-first`: the same for picks saved by 0.62.0 and 0.63.0 and by the port's own test builds, whose bodies of one size also keep their names. | D | 258 | `ffb3bdd277c`, `4b4b66b186e` | not started | no |
+| 183 | File format | `tied-profile-order`: a mark alone since round 61; main itself reads the picks of profiles with equal areas saved up to 0.61.0 (#16276). `tied-profiles-largest-first`: the same for picks saved by 0.62.0 and 0.63.0 and by the port's own test builds, whose bodies of one size also keep their names. | D | 258 | `ffb3bdd277c`, `4b4b66b186e` | not started | no |
 | 184 | File format | `torus-side-face-name`: a torus's face saves its role as its name. | D | 104 | `b3c7d9fee89` | not started | no |
 | 196 | File format | `draft-from-pull`: a Draft saved by the port's earlier builds keeps measuring its angle from the pull direction. | D | 262 | round 55 | not started | no |
 | 198 | File format | `offset-side-by-face-front`: an offset curve's saved side is marked with the kernel that saved it, and read on the body by that kernel's rule: in a hole, and on a whole ball or ring. | D | 297 | round 58 | not started | no |
@@ -253,7 +253,7 @@ Two lines in the plan also need correcting:
 | 179 | D | **File format:** `midsurface-saved-pair-order`: a Midsurface's saved pair says which way its sheet faces. |
 | 181 | D | **File format:** `ruled-surface-side`: a Ruled Surface saves the side it faces. |
 | 182 | D | **File format:** `split-face-attachment`: a feature saves which targets and faces stand for a whole that a cut may split. |
-| 183 | D | **File format:** `tied-profile-order`, `tied-profiles-largest-first`: picks of profiles with equal areas saved up to 0.63.0, or by the port's test builds, are rewritten to main's order. |
+| 183 | D | **File format:** `tied-profile-order`, `tied-profiles-largest-first`: picks of profiles with equal areas saved by 0.62.0 or 0.63.0 (older ones are main's #16276), or by the port's test builds, are rewritten to main's order. |
 | 184 | D | **File format:** `torus-side-face-name`: a torus's face saves its role as its name. |
 | 196 | D | **File format:** `draft-from-pull`: a Draft saved by the port's earlier builds keeps measuring its angle from the pull direction. |
 | 198 | D | **File format:** `offset-side-by-face-front`: an offset curve's saved side is marked with the kernel that saved it, and read on the body by that kernel's rule: in a hole, and on a whole ball or ring. |

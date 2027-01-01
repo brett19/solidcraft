@@ -18,14 +18,14 @@
 //! its own, or the feature says to check them ([`keep_body_names`]). A release's design is left as
 //! main reads it.
 //!
-//! Up to format 88 `tied-profile-order.rs` does it. Every other design was saved in today's order.
+//! Up to format 88 `old_profile_places.rs` does it. Every other design was saved in today's order.
 use crate::profile_places::{Former, follow, keep_body_names};
 use solidcraft_sketch::{AreaSums, ListOrder};
 
 /// The change the builds with the loops' order list.
 const LISTED_BY_LOOPS: &str = "tied-profile-order";
 
-/// The last format `tied-profile-order` rewrites.
+/// The last format that `format::renumber_profiles` reads the picks of.
 const LAST_REWRITTEN_BEFORE: u32 = 88;
 
 /// The last format saved with the areas of the system's C library.

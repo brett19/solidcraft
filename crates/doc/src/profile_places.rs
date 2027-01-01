@@ -1,6 +1,6 @@
 //! Picks of sketch profiles by their place in the sketch's list, followed when the order of that
-//! list has changed since the design was saved (`format/pending/tied-profile-order.rs` and
-//! `format/pending/tied-profiles-largest-first.rs`).
+//! list has changed since the design was saved (`format/pending/tied-profiles-largest-first.rs`;
+//! for designs up to format 88 `old_profile_places.rs`).
 use crate::design_text::DesignText;
 use crate::kernel::FailureLocation;
 use crate::kernel::failure::location::Site;

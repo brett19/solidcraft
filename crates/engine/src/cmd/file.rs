@@ -13611,7 +13611,7 @@ Shape { geometry Box { size 2 2 2 } }",
     /// lobes in an order the rounding of their areas decided, which changed with where they were
     /// drawn (recorded from such a build): about (0, 0) lens, +y, -x, -y, +x; about (100, 70)
     /// lens, +x, -y, -x, +y. An older design picking them by place takes the same lobes now
-    /// (`format/pending/tied-profile-order.rs`).
+    /// (`solidcraft_doc::old_profile_places`).
     #[test]
     fn an_older_design_picking_lobes_by_place_takes_the_lobes_it_was_saved_with() {
         let (a, b) = (40.0_f64, 20.0_f64);
@@ -13658,7 +13658,7 @@ Shape { geometry Box { size 2 2 2 } }",
     }
 
     /// A design saved from 0.62.0 on (format 89 and later) saved its picks by place in the order
-    /// after #29898, so they are kept as saved (`format/pending/tied-profile-order.rs`): two
+    /// after #29898, so they are kept as saved (`solidcraft_doc::old_profile_places`): two
     /// crossed ellipses about (100, 70), the picks [0, 1] and [2] as 0.62.0 saved them.
     #[test]
     fn a_design_saved_after_the_lobe_order_changed_keeps_its_picks_by_place() {
