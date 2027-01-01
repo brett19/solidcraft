@@ -575,6 +575,7 @@ crates/kernel/src/issue_1080_tests.rs::open_pocket_chamfer D99+PF5783 the foot o
 crates/kernel/src/issue_32240_tests.rs::a_rim_cut_by_a_ball_blends_past_the_points_the_balls_rim_is_split_at D99+PF5783 a chamfer's foot on a ball was the chord d, not d round the ball
 crates/kernel/src/issue_32240_tests.rs::blended D99+PF5783 a chamfer's foot on a ball was the chord d, not d round the ball
 crates/kernel/src/issue_851_tests.rs::a_ball_as_wide_as_the_round_it_rolls_on_is_refused_saying_why D181 a refusal names a size that builds, not the largest that fits
+crates/kernel/src/loft_centerline_tests.rs::equal_circles_along_a_spline_like_a_quarter_circle_make_a_quarter_torus D303 a spline centerline is passed on to scx now, before it was refused
 crates/kernel/src/loft_rails_tests.rs::sections_alike_within_a_millionth_share_their_knots_and_build PF4876 the outcome, not the count of knot lines (an internal of how the joint is held)
 crates/kernel/src/loft_rails_tests.rs::sections_of_an_arc_and_a_line_take_rails D6+PF8785 the rail is held to the tolerance ordered, 1e-4 of the sections' diagonal (0.006 mm); main asked 0.001
 crates/kernel/src/match_sheet_tests.rs::a_face_that_crosses_the_one_it_is_sewn_to_says_so D271 scx finds two faces that cross, so the words name that alone

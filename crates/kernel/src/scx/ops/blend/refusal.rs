@@ -85,9 +85,9 @@ fn no_room(what: &str, e: &InsertError) -> Option<String> {
 /// stations' planes that fold, setbacks not shown to stay in their wedge, and a rail that
 /// leaves its face where no boundary edge is crossed cleanly or that grazes one. scx files the
 /// other geometric causes (a knife edge, osculating faces, a wedge that turns over, ...) as
-/// [`ErrorKind::Refused`] itself since PF3727. The rest (a roll-on piece, a crease on a closed
-/// chain, a procedural face, a station or rail span not certified, a march that stalls, ...)
-/// stay not supported yet.
+/// [`ErrorKind::Refused`] itself since PF3727. Those scx only couldn't tell are [`not_worked_out`].
+/// The rest (a roll-on piece, a crease on a closed chain, a procedural face, ...) stay not supported
+/// yet.
 fn geometric(cause: &TraceError) -> bool {
     matches!(
         cause,
@@ -99,6 +99,50 @@ fn geometric(cause: &TraceError) -> bool {
             | TraceError::LeavesWedge { .. }
             | TraceError::NoCrossing { .. }
             | TraceError::Grazing { .. }
+    )
+}
+
+/// Whether scx files `e` as not built ([`ErrorKind::Unsupported`]) where it only couldn't tell: what it
+/// asked of the part was not decided, not proved or not read. That is a failure to work it out, and
+/// nothing scx doesn't do. By the variant, never by its words. A variant that stands for both (as
+/// [`InsertError::SeamUndecided`], also a seam cut that would part the face) stays as scx files it.
+fn not_worked_out(e: &InsertError) -> bool {
+    let traced = trace_cause(e).is_some_and(|cause| {
+        matches!(
+            cause,
+            TraceError::ClosingUndecided { .. }
+                | TraceError::RegionUnproved { .. }
+                | TraceError::Station { .. }
+                | TraceError::EndBall { .. }
+                | TraceError::Rail { .. }
+                | TraceError::Stalled { .. }
+                | TraceError::WedgeUnbounded { .. }
+                | TraceError::Undecided { .. }
+        )
+    });
+    traced
+        || match e {
+            InsertError::PastSeamEndUndecided { .. }
+            | InsertError::StepFace { .. }
+            | InsertError::BallCorner { .. }
+            | InsertError::OneCurve { .. }
+            | InsertError::Side { .. }
+            | InsertError::Geom { cause: GeomError::HoldUndecided { .. }, .. } => true,
+            InsertError::Unrolled { why, .. } => roll_not_worked_out(why),
+            _ => false,
+        }
+}
+
+/// [`not_worked_out`] of a blend that runs on past a face.
+fn roll_not_worked_out(why: &scx_blend::RollWhy) -> bool {
+    use scx_blend::{RollWhy, SeamsHeld};
+    matches!(
+        why,
+        RollWhy::ReachUndecided { .. }
+            | RollWhy::BesideUndecided { .. }
+            | RollWhy::WallFoot { .. }
+            | RollWhy::Level { .. }
+            | RollWhy::AcrossSeams { held: SeamsHeld::Unsettled }
     )
 }
 
@@ -365,6 +409,7 @@ fn sorted(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e: &InsertErro
             match e.kind() {
                 ErrorKind::Refused => Refusal::Refused(refused_words(what, e, name)),
                 ErrorKind::Unsupported if cause.is_some_and(geometric) => Refusal::Refused(refused_words(what, e, name)),
+                ErrorKind::Unsupported if not_worked_out(e) => Refusal::Failed(open_words(what, e, name)),
                 ErrorKind::Unsupported => Refusal::Unsupported(missing_words(what, e, name)),
                 ErrorKind::Cancelled => Refusal::Cancelled,
                 ErrorKind::Exhausted => Refusal::Exhausted(failed_words(what, e, name)),
@@ -465,6 +510,15 @@ fn missing_words(what: &str, e: &InsertError, name: &str) -> String {
     format!("this {what}: {} ({name})", without_row_codes(&e.to_string()))
 }
 
+/// What scx couldn't tell, and its name for it, as said after "the operation failed: ".
+fn open_words(what: &str, e: &InsertError, name: &str) -> String {
+    let reason = match e {
+        InsertError::Plan(PlanError::Trace { cause, .. }) => cause.to_string(),
+        e => e.to_string(),
+    };
+    format!("the {what}: {} ({name})", without_row_codes(&reason))
+}
+
 /// What scx failed at, and its name. The plan row that builds it is for
 /// scx and the log (and the failure's code, [`crate::failure::record_blend`]), not the user's
 /// words.
@@ -554,6 +608,26 @@ mod tests {
         for cause in [TraceError::RollOn { edge, boundary: edge, face }, TraceError::Procedural { face }] {
             assert!(matches!(sort("fillet", false, &traced(cause)), Refusal::Unsupported(_)), "{cause:?}");
         }
+    }
+
+    /// What scx couldn't tell is a failure, though scx files it as not built: "not supported yet" is for
+    /// what scx knows it doesn't do.
+    #[test]
+    fn what_scx_could_not_tell_is_a_failure() {
+        let edge = an_edge();
+        let cube = crate::box_solid(solidcraft_values::Vec3::new(0.0, 0.0, 0.0), solidcraft_values::Vec3::new(1.0, 1.0, 1.0)).unwrap();
+        let face = cube.scx().unwrap().faces().next().unwrap().id();
+        for cause in [TraceError::Undecided { edge, boundary: edge }, TraceError::RegionUnproved { face }] {
+            let e = traced(cause);
+            assert_eq!(e.kind(), ErrorKind::Unsupported, "{e}");
+            let Refusal::Failed(words) = sort("fillet", false, &e) else { panic!("{e}: {:?}", sort("fillet", false, &e)) };
+            assert!(words.contains(cause.name()) && !words.contains("not supported") && !words.contains("ask 0"), "{words}");
+        }
+        use scx_blend::RollWhy;
+        for why in [RollWhy::Level { face }, RollWhy::WallFoot { edge }] {
+            assert!(roll_not_worked_out(&why) && !why.refuses(), "{why}");
+        }
+        assert!(!roll_not_worked_out(&RollWhy::NotLine { edge }));
     }
 
     /// A chamfer that can't run on past its edge's end (PF7133) is a refusal of the part's shape in
