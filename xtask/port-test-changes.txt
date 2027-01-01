@@ -555,6 +555,7 @@ crates/kernel/src/blend.rs::a_distance_and_angle_chamfer_by_a_wall_runs_on_past_
 crates/kernel/src/blend.rs::a_distance_and_angle_chamfer_reaching_past_the_carried_on_slab_keeps_the_plain_refusal unknown the plain chamfer builds at 88.7 degrees, held to the closed form
 crates/kernel/src/blend.rs::a_distance_and_angle_chamfer_runs_on_past_where_its_face_turns_into_a_round unknown one face from the edge alone, not two
 crates/kernel/src/blend.rs::a_distance_angle_chamfer_a_little_too_large_is_refused unknown main also counts the work of solidcore's sampling, which scx has not.
+crates/kernel/src/blend.rs::a_foot_round_that_passes_a_smooth_top_by_less_than_a_ledge_builds unknown scx's ruling: the foot rolls on onto the top's round, where main leaves a ledge or refuses; volumes by integration
 crates/kernel/src/blend.rs::a_round_cutting_through_a_thin_wall_into_the_hollow_is_refused_naming_the_largest_that_fits PF5315 the refusal is the TooLarge kind, read from the typed error
 crates/kernel/src/blend.rs::a_shallow_angle_on_the_sphere_that_folds_on_its_curve_names_a_distance_that_builds D99 two of the three chamfers main's kernel refuses build here, and the distance is measured along the sphere
 crates/kernel/src/blend.rs::a_slanted_post_s_rim_is_chamfered_up_to_its_bound D99 the distance is measured along the slant, so the bound is the rim ellipse's least radius, 1.45664
@@ -568,6 +569,7 @@ crates/kernel/src/blend.rs::a_two_sided_chamfer_that_is_not_carried_on_is_the_pl
 crates/kernel/src/blend.rs::boss_chamfer_sides_section D99+PF5783 the foot on the boss's circle was the chord from the edge, not the distance round it
 crates/kernel/src/blend.rs::scx_overflow_gap D56 row codes are kept out of the user's words, in the log and the code alone)
 crates/kernel/src/blend.rs::the_largest_chamfer_of_a_bored_ball_s_rims_is_found D99 the distance is measured along the wall, so the rims' chamfers meet at half of it, 9.798
+crates/kernel/src/blend.rs::two_low_ribs_in_one_fillet_are_rounded_past_their_far_edges D80 main keeps the far edge for a round alone in its fillet only; scx's ruling: KeepEdges keeps it for several too, section 5.680457 by hand
 crates/kernel/src/blend.rs::wall_blends_run_on_past_the_tops_end unknown the plain chamfer builds past the top's end too, held to the same closed form
 crates/kernel/src/blend_corner.rs::corners_refuse_what_they_cannot_build D18 b's pick is carried, not dropped, so its R2 round is cut too where it lies inside what R25 leaves
 crates/kernel/src/blend_variable.rs::fine_volume D30+PF3378 this was the volume of a 5e-4 mm chord mesh, from when measure took a coarser mesh at a blend closed to a...
@@ -605,6 +607,7 @@ crates/kernel/src/fillet_setback_tests.rs::a_setback_off_the_rounded_corner_is_r
 crates/kernel/src/helix.rs::a_lead_screw_coil_of_281_turns_builds unknown main has a wall each half turn; scx has three whole walls, the same volume
 crates/kernel/src/inset_tests.rs::a_curved_or_bent_surface_is_refused_by_name PF9935 the refusal is in the port's words
 crates/kernel/src/inset_tests.rs::an_inset_that_would_reach_the_edges_and_bad_inputs_are_refused PF9935 the refusal is in the port's words
+crates/kernel/src/intersection_curve_tests.rs::a_tube_reaching_past_a_box_side_keeps_its_rim_in_either_order unknown scx's ruling: no shape depends on a meeting edge's direction, so an upright line may run up or down
 crates/kernel/src/issue_1080_tests.rs::a_chamfer_past_a_ball_pocket_s_opening_leaves_no_wall_in_it D99+PF5783 the foot on the ball was the chord d, not d along its meridian
 crates/kernel/src/issue_1080_tests.rs::a_chamfer_short_of_a_ring_s_top_builds_to_its_feet_and_past_it_names_the_one_that_fits D99+PF4599+PF4822+PF5476+PF5488+PF5783 4 mm builds to its feet
 crates/kernel/src/issue_1080_tests.rs::a_round_that_would_open_a_cavity_kept_closed_names_the_radius_that_stays_clear unknown the refusal is the TooLarge kind, read from the typed error
@@ -742,6 +745,7 @@ crates/kernel/src/thread_tests.rs::a_ring_past_the_sweeps_limits_is_refused_past
 crates/kernel/src/thread_tests.rs::material_past_the_ends_of_a_shaft_face unknown main also reads solidcore's call trace for whether a probe solid was made; only the answers are read here
 crates/kernel/src/tspline.rs::sculpted_open_subdivision_charts_sew_into_one_sheet D57+PF5388 a pole is not an edge: it counted eight of them
 crates/kernel/src/unrouted_tests.rs::closed_lofts_give_solidcores_shapes D217 main samples the sections and may round the square's corners; here each corner is kept and nothing is said
+crates/kernel/src/validation.rs::a_detached_check_keeps_the_stitchs_verdict_on_a_flat_gap unknown scx's ruling: a stitch joins edges, not lone corners, so two squares meeting at a corner are two shells
 crates/kernel/tests/boolean_after_measuring.rs::a_part_with_bowed_edges_combines_whether_or_not_it_was_measured_before unknown main also let the part's kernel form go first; a body here holds its scx B-rep as long as it lives
 crates/kernel/tests/boolean_after_measuring.rs::cutting_away_a_lids_local_edge_gap_remeasures_both_surviving_pieces unknown main also widens an edge in the record; the port has none to edit, the mirror image is cut as read
 crates/kernel/tests/chamfer_curved_holder.rs::expected_removed PF2094 the feet were the contacts of a rolling ball (solidcore's wedge offsets)

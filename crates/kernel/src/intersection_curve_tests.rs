@@ -244,6 +244,10 @@ fn length(e: &crate::MeetingEdge) -> f64 {
 /// #43348: a tube of radius 28 centred at (10, 0) on a 60 x 60 x 10 box reaches past
 /// the box's side at x = 30. Both pick orders give the same arcs at z = 0 and z = 10,
 /// and the two upright lines at x = 30.
+///
+/// Test change: an upright line may run up or down. Main's test looks for both of them running up; with scx
+/// one runs down. scx's ruling: no shape depends on a meeting edge's direction. Both lines are asked for
+/// at x = 30 from z = 0 to z = 10, one on each side of the tube's axis.
 #[test]
 fn a_tube_reaching_past_a_box_side_keeps_its_rim_in_either_order() {
     use solidcraft_math::det::DetMath;
@@ -270,8 +274,18 @@ fn a_tube_reaching_past_a_box_side_keeps_its_rim_in_either_order() {
                 edges.iter().find(|e| e.points.iter().all(|p| (p.z - z).abs() < 1e-8)).unwrap_or_else(|| panic!("{case}: missing arc at z = {z}"));
             assert_eq!(edge.on_own_edge, tube_first && z == 0.0, "{case}, z = {z}");
         }
-        let lines: Vec<_> = edges.iter().filter(|e| (e.points[0].z).abs() < 1e-8 && (e.points.last().unwrap().z - 10.0).abs() < 1e-8).collect();
+        let ends = |e: &crate::MeetingEdge| (e.points[0], *e.points.last().unwrap());
+        let upright = |e: &&crate::MeetingEdge| {
+            let (p, q) = ends(e);
+            p.z.min(q.z).abs() < 1e-8 && (p.z.max(q.z) - 10.0).abs() < 1e-8
+        };
+        let lines: Vec<_> = edges.iter().filter(upright).collect();
         assert_eq!(lines.len(), 2, "{case}: {edges:?}");
-        assert!(lines.iter().all(|e| (e.points[0].x - 30.0).abs() < 1e-8 && (e.points.last().unwrap().x - 30.0).abs() < 1e-8), "{case}");
+        // the tube's circle is at y = ±sqrt(28² - 20²) there
+        let side = 384.0_f64.sqrt();
+        for y in [-side, side] {
+            let here = |p: Vec3| (p.x - 30.0).abs() < 1e-8 && (p.y - y).abs() < 1e-7;
+            assert!(lines.iter().any(|e| here(ends(e).0) && here(ends(e).1)), "{case}: no upright line at y = {y}");
+        }
     }
 }

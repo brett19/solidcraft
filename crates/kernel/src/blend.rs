@@ -8430,8 +8430,10 @@ mod tests {
             let (from, to) = (centre(y), touch(t).1);
             let mut section = 0.0;
             for (u, across) in places(120) {
-                // before the wall, and over the top round, whose height starts with a root at the wall
-                section -= from * across * lowest_ball(from * (1.0 - u), y);
+                // before the wall, by the angle round the ball, which may stand upright at the wall, and
+                // over the top round, whose height starts with a root at the wall
+                let turn = (-from / r).det_asin();
+                section += r * turn * (turn * u).det_cos() * across * lowest_ball(from + r * (turn * u).det_sin(), y);
                 let x = to * u * u;
                 let under = axis(y) + q * (top * top - (top - x) * (top - x)).sqrt();
                 section += 2.0 * to * u * across * (lowest_ball(x, y) - under);
@@ -8510,10 +8512,13 @@ mod tests {
 
     /// #42288: a step whose top rises by 0.012 mm only, from 7.717 mm. Its wall ends 1.776 to 1.788 mm up,
     /// where it turns smoothly into the top's round, so a 1.8 mm foot runs past the end all along, by
-    /// 0.024 mm at most, where it stands `0.024² / (2*1.8) = 1.6e-4` mm off the wall: less than the 0.0001 of
-    /// the radius under which a ledge counts as none. So it builds and adds `30*1.8²*(1-π/4)`; what it
-    /// lacks of touching the round is under `30*0.024*1.6e-4 = 1.2e-4` mm³. 1.85 mm stands 1.5e-3 mm off the
-    /// wall and is refused.
+    /// 0.024 mm at most.
+    ///
+    /// Test change: the foot round rolls on onto the top's round and touches that, at 1.8 mm and at 1.85 mm.
+    /// Main's kernel leaves the ball on the wall's plane at 1.8, a ledge of `0.024² / (2*1.8) = 1.6e-4` mm
+    /// (`30*1.8²*(1-π/4)` = 20.859281 mm³), and refuses 1.85, where the ledge would be 1.5e-3 mm. scx's ruling:
+    /// the round rolls on. The volume is the integral over the floor of the ball that rests on the floor
+    /// and on the top's round (`foot_on_a_round`): 20.858132 mm³ at 1.8 and 22.017982 at 1.85.
     #[test]
     fn a_foot_round_that_passes_a_smooth_top_by_less_than_a_ledge_builds() {
         let radius = 5.941_f64;
@@ -8524,12 +8529,15 @@ mod tests {
         let (part, _) = fillet_removing(&raw, &[Vec3::new(0.0, 5.0, 17.719)], radius, FilletTurn::Auto).unwrap();
         let before = crate::measure(&part).unwrap().volume;
         let foot = [Vec3::new(0.0, 5.0, 10.0)];
-        let (round, _) = fillet_removing(&part, &foot, 1.8, FilletTurn::Auto).unwrap();
-        assert!(round.validity().is_empty(), "{:?}", round.validity());
-        let added = crate::measure(&round).unwrap().volume - before;
-        assert!((added - 30.0 * 1.8 * 1.8 * (1.0 - PI / 4.0)).abs() < 1.2e-4, "{added}");
-        let refused = fillet_removing(&part, &foot, 1.85, FilletTurn::Auto).err().unwrap();
-        assert!(matches!(refused.peeled(), KernelError::TooLarge(_)), "{refused}");
+        for (r, integral) in [(1.8, 20.858_132), (1.85, 22.017_982)] {
+            let (want, area) = foot_on_a_round(7.717, 0.012 / 30.0, radius, r);
+            assert!((want - integral).abs() < 2e-6, "the integral at {r}: {want}");
+            let (round, _) = fillet_removing(&part, &foot, r, FilletTurn::Auto).unwrap();
+            assert!(round.validity().is_empty(), "{:?}", round.validity());
+            assert_eq!(round.material_region_count(), 1);
+            let added = crate::measure(&round).unwrap().volume - before;
+            assert!((added - want).abs() < solidcraft_geom::LINEAR_TOL * area, "{r}: {added}, not {want}");
+        }
     }
 
     /// tangency-labs/solidcraft#42206: a block 12 high whose upright edge at `e` lies in an inside
@@ -8918,16 +8926,26 @@ mod tests {
         }
     }
 
-    /// #43194: two such ribs apart from each other, all four edges in one fillet. Only a round alone
-    /// in its fillet keeps the rib's far edge. These two roll past it, as in a fillet of the two top
-    /// edges, and the rounds at the feet start on the lower edges they leave.
+    /// #43194: two such ribs apart from each other, all four edges in one fillet, or the two top edges.
+    ///
+    /// Test change: each round keeps its rib's far edge, as it does alone. Main's kernel keeps it for a
+    /// round alone in its fillet only, and its test asks for the sections of rounds that roll past it
+    /// (5.575557 and 7.506102 mm²). scx's ruling: `KeepEdges` keeps the far edge, for one edge or several.
+    /// By hand, the ball of radius `r` touches the rib's side and its far edge, `w` from that side: its
+    /// centre is `r - w` past that edge and `s = sqrt(r² - (r - w)²)` under the top, so the round leaves
+    /// under it `w(h - s)` and the integral of `sqrt(r² - (r - x)²)` for x from 0 to `w`, 5.680457 mm².
+    /// With the foot's round it is the section of the test above, 7.611874 mm².
     #[test]
     fn two_low_ribs_in_one_fillet_are_rounded_past_their_far_edges() {
         let _overflow = crate::fillet_overflow_scope(crate::FilletOverflow::KeepEdges);
         let (r, w, h) = (3.0, 2.5, 3.0);
-        // the section of one rib over the plate by hand, with its foot and without; with the edge
-        // kept they are 7.611874 and 5.680457 mm²
-        for (feet, section) in [(false, 5.575_557), (true, 7.506_102)] {
+        // the integral: a quarter disc less the piece of it from `w` to `r`
+        let past = r - w;
+        let s = (r * r - past * past).sqrt();
+        let under = PI * r * r / 4.0 - 0.5 * (past * s + r * r * (past / r).det_asin());
+        let kept = w * (h - s) + under;
+        assert!((kept - 5.680_457).abs() < 1e-6, "{kept}");
+        for (feet, section) in [(false, kept), (true, 7.611_874)] {
             let mut part = crate::build::box_solid(Vec3::ZERO, Vec3::new(60.0, 60.0, 8.0)).unwrap();
             let mut picks = Vec::new();
             for y in [4.0, 30.0] {
