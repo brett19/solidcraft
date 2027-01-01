@@ -13908,6 +13908,13 @@ fn proofs_cannot_change(_kind: &FeatureKind, _error: &DocError) -> bool {
     true
 }
 
+/// Whether a feature that fails with "Certify geometry" off is run once more certified. Not on scx
+/// (behaviour decision 315): its fast run takes every branch the certified one does
+/// ([`proofs_cannot_change`]), and where the kernel's check refuses what the fast run made, or the
+/// kernel panicked, that is a fault of the kernel, which the feature says at once. A second run made
+/// the same body again and doubled the wait. The code for it stays, switched off here, as in main.
+const RUNS_AGAIN_CERTIFIED: bool = false;
+
 /// The error `error` of a feature whose tools a boolean failed on: where one of them is a sweep
 /// whose own check refuses it as wider than a bend of its path allows (`folds`), the reason it has
 /// as a new body, else `error`. A fast run's failure that its certified run may still build stays
@@ -14111,9 +14118,9 @@ impl Model {
     }
 
     /// Whether a refusal by a feature's check gets a second, certified try: with "Certify
-    /// geometry" off, outside a preview.
+    /// geometry" off, outside a preview, where there are such tries ([`RUNS_AGAIN_CERTIFIED`]).
     fn retries_refusals(&self, doc: &Document) -> bool {
-        self.preview == PreviewRigor::Off && kernel::rigor::for_design(doc.certify_geometry) == kernel::rigor::Rigor::Fast
+        RUNS_AGAIN_CERTIFIED && self.preview == PreviewRigor::Off && kernel::rigor::for_design(doc.certify_geometry) == kernel::rigor::Rigor::Fast
     }
 
     /// Make the evaluation of `doc` that [`Model::settle_feature_checks`] says is owed to a refused
@@ -16002,7 +16009,8 @@ impl Model {
                 // A detached refusal rewinds to the original inputs. Give it the same
                 // single certified retry as an inline refusal. Check the retry here
                 // so even a second refusal cannot rewind this feature again.
-                let retry_refused = was_refused
+                let retry_refused = RUNS_AGAIN_CERTIFIED
+                    && was_refused
                     && self.preview == PreviewRigor::Off
                     && feature_rigor(doc, f) == kernel::rigor::Rigor::Fast
                     && !kernel::watch::cancelled()
@@ -16043,20 +16051,20 @@ impl Model {
                     }
                     None => {
                         // With "Certify geometry" off, a feature that fails is run once more
-                        // certified, from the state it started from: what the sampled bounds let
-                        // through, the proofs may refine (kernel::rigor).
+                        // certified, from the state it started from, where there are such runs
+                        // ([`RUNS_AGAIN_CERTIFIED`]).
                         let first = if retry_refused { kernel::rigor::Rigor::Certified } else { feature_rigor(doc, f) };
                         // The notes it starts with: the state it starts from is made again only
                         // for a retry, not copied ahead of every feature.
                         // A fast preview shows the fast run's refusal ([`Model::set_preview`]);
                         // a certified preview skips the failed fast pass ([`Model::set_preview_certified`]).
                         let (retry, start_at) = match (first, self.preview) {
-                            (kernel::rigor::Rigor::Fast, PreviewRigor::Off) => (Some(warning.clone()), first),
+                            (kernel::rigor::Rigor::Fast, PreviewRigor::Off) => (RUNS_AGAIN_CERTIFIED.then(|| warning.clone()), first),
                             (kernel::rigor::Rigor::Fast, PreviewRigor::FastOnly) => (None, first),
                             (kernel::rigor::Rigor::Fast, PreviewRigor::CertifiedDirect) => (None, kernel::rigor::Rigor::Certified),
                             (rigor, _) => (None, rigor),
                         };
-                        unretried = first == kernel::rigor::Rigor::Fast && self.preview == PreviewRigor::FastOnly;
+                        unretried = RUNS_AGAIN_CERTIFIED && first == kernel::rigor::Rigor::Fast && self.preview == PreviewRigor::FastOnly;
                         // The fast run's refusal that listed faces, its error and its code: given
                         // in place of a certified run that fails without a list of its own.
                         let mut fast_refusal = None;

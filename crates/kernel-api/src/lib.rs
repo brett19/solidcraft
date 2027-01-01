@@ -297,6 +297,10 @@ pub enum BackendError {
         /// The largest size that builds, where the kernel names one.
         largest: Option<f64>,
     },
+    /// The kernel stopped this step because it needed more work than one step may take, in the
+    /// user's words. Neither a refusal of the geometry nor a fault.
+    #[error("too much work: {0}")]
+    TooMuchWork(String),
     /// A numerical step failed: no convergence, a singular system.
     #[error("{0}")]
     Numerical(String),

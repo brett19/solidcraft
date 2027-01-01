@@ -2751,3 +2751,27 @@ fn a_shell_stopped_while_the_rest_of_a_flat_end_is_tried_is_a_stop() {
         }
     }
 }
+
+/// The thinner walls a refused shell tries share the work of one step with the wall asked for
+/// (behaviour decision 305): each call takes its units from what is left, and one that needs more than
+/// that stops and leaves nothing.
+#[test]
+fn a_refused_shells_thinner_walls_share_the_work_of_one_step() {
+    let block = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
+    let shelled = |left: &std::cell::Cell<u64>, wall: f64| {
+        let brep = block.scx().unwrap();
+        crate::scx::with_cx_sharing(left, |cx| {
+            scx_offset::shell(brep, &[], scx_num::units::Length::from_mm(-wall), scx_offset::Join::Extend, cx).is_ok()
+        })
+    };
+    let whole = crate::scx::work_budget();
+    let left = std::cell::Cell::new(whole);
+    assert!(!shelled(&left, 6.0), "a wall over half the block leaves no room");
+    let refused = whole - left.get();
+    assert!(shelled(&left, 2.0));
+    let both = whole - left.get();
+    assert!(both > refused, "the second call's work comes on top: {both} after {refused}");
+    let little = std::cell::Cell::new((both - refused) / 2);
+    assert!(!shelled(&little, 2.0), "it needs twice that");
+    assert_eq!(little.get(), 0);
+}
