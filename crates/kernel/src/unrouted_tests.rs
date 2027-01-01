@@ -177,10 +177,14 @@ fn refused_of_routed(of: impl Fn(Body) -> Body) -> Vec<(&'static str, String)> {
 
 /// The operations made of routed ones refuse the same on another kernel's bodies as on scx's, in the
 /// same words.
+///
+/// Test change: main's kernel refuses a block's top and bottom offset onto the plane half way between
+/// them. scx gives each its own sheet there, as it does a hair before and after that plane.
 #[test]
 fn operations_made_of_routed_ones_refuse_the_same_on_another_kernels_bodies() {
     let want = refused_of_routed(|b| b);
-    assert!(want.iter().all(|(_, said)| said != "made"), "{want:?}");
+    let made: Vec<&str> = want.iter().filter(|(_, said)| said == "made").map(|(what, _)| *what).collect();
+    assert_eq!(made, ["two faces offset onto each other"], "{want:?}");
     let said = |what: &str| want.iter().find(|(w, _)| *w == what).map(|(_, said)| said.as_str()).expect("a case of that name");
     assert!(said("two sheets apart joined").contains("shares no edge"), "{want:?}");
     assert_eq!(refused_of_routed(in_the_model), want);
@@ -195,15 +199,16 @@ fn stopped_work_is_not_told_as_another_refusal() {
     stop.stop();
     let sheet = flat([0.0, 0.0], [10.0, 10.0], 0.0);
     let tool = crate::box_solid(v(-1.0, -1.0, -1.0), v(4.0, 11.0, 1.0)).expect("a box");
-    let block = || in_the_model(crate::box_solid(Vec3::ZERO, v(10.0, 20.0, 30.0)).expect("a box"));
+    // (each handed over for the first time under the stop)
+    let [block, other] = [(); 2].map(|()| in_the_model(crate::box_solid(Vec3::ZERO, v(10.0, 20.0, 30.0)).expect("a box")));
     let wall = crate::SplitTool::Plane(Plane { origin: v(20.0, 0.0, 0.0), x: Vec3::Y, y: Vec3::Z });
     let further = crate::ExtendOptions { mode: crate::ExtendMode::Natural, limit: crate::ExtendLimit::Distance(5.0), neighbours: true, angle: 0.0 };
     let up_to = crate::ExtendOptions { limit: crate::ExtendLimit::UpTo(&wall), ..further };
     stop.within(|| {
         for (what, answer) in [
             ("a trim with a point to keep", trim_sheet_keep(&sheet, &tool, TrimKeep::Side(v(1.0, 1.0, 0.0))).map(drop)),
-            ("flat faces on a plane", planar_faces_on(&block(), &Plane::XY, 1e-6).map(drop)),
-            ("faces parallel to a plane", parallel_faces(&block(), &Plane::XY).map(drop)),
+            ("flat faces on a plane", planar_faces_on(&block, &Plane::XY, 1e-6).map(drop)),
+            ("faces parallel to a plane", parallel_faces(&other, &Plane::XY).map(drop)),
             ("an extension", crate::extend_surface(&sheet, &[v(10.0, 5.0, 0.0)], &further).map(drop)),
             ("an extension up to a plane", crate::extend_surface(&sheet, &[v(10.0, 5.0, 0.0)], &up_to).map(drop)),
         ] {

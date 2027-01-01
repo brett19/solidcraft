@@ -514,7 +514,8 @@ fn crossed_as(what: &str, solid: &Body, scale: f64, change: fn(u32, solidcraft_k
     if let Err(e) = body.scx() {
         panic!("{what}: {e}");
     }
-    assert!(body.validity().is_empty(), "{what}: {:?}", body.validity());
+    // (of a sheet it says that it's open)
+    assert_eq!(body.validity(), if solid.is_surface() { solid.validity() } else { Vec::new() }, "{what}");
     assert_eq!(body.is_surface(), solid.is_surface(), "{what}: solid or sheet");
     let taken = body.taken().expect("handed over");
     let (faces, edges): (Vec<(u64, usize)>, Vec<(u64, usize)>) = (
