@@ -280,6 +280,16 @@ fn sorted(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e: &InsertErro
                 e.name()
             ))
         }
+        // Past a wall or post that stands beside the edge, where scx knows no size that stays clear of it:
+        // one that widens upwards, mostly (scx #3967). Where it knows one, the refusal is `TooLarge`.
+        // (`bump_note` in the doc crate knows this refusal by its first words)
+        InsertError::IntoMaterial { edge, .. } => {
+            let (at, _) = at_edge(brep, *edge);
+            Refusal::Refused(format!(
+                "the {what} runs into a wall or post that stands beside its edge, and can't end there{at}; try a smaller {word}, or make the {what} before that wall or post is joined ({})",
+                e.name()
+            ))
+        }
         // What a chamfer leaves of the part would hold together at points alone.
         InsertError::RimPinch { at, .. } => Refusal::Refused(format!(
             "the {what} is too large here: what it leaves of the part would hold together only at points, as at ({:.3}, {:.3}, {:.3}); use a smaller {word} ({})",
@@ -608,6 +618,7 @@ mod tests {
             ("fillet", InsertError::TouchLine { vertex, at }, "(1.000, 2.000, 3.500)"),
             ("chamfer", InsertError::RimPinch { edge, at }, "(1.000, 2.000, 3.500)"),
             ("fillet", InsertError::FlatTouch { face, edges: [edge, edge] }, "just touch on the narrow flat face"),
+            ("chamfer", InsertError::IntoMaterial { edge, across: edge, face }, "make the chamfer before that wall or post is joined"),
         ] {
             let Refusal::Refused(words) = sort(what, false, &e) else { panic!("{:?}", sort(what, false, &e)) };
             assert!(words.contains(says) && words.contains(e.name()), "{words}");

@@ -2315,3 +2315,13 @@ Each entry says:
 - **Decided:** the port coordinator, 2027-01-01.
 - **Tests:** engine `a_boundary_surface_that_runs_through_itself_says_so`; the short check's `sheet_uneven_network_across_...` parts.
 - **Status:** not built or run yet.
+
+### 312. A round or chamfer beside a post that widens upwards ends on the post, or is refused in plain words
+- **The case (scx issue 3967):** a plate's top edge runs into a post whose wall is a cone that widens upwards. Under scx's `WallFoot::Stop`, which SolidCraft always asks for, scx kept a fin beside the post without a message, or refused the blend.
+- **Now (scx main 9dea5b59fa, in the release after 79b6702bc8):** the blend ends on the cone, which goes on down inside the plate. With Certify Geometry on, with a cone stored as a spline, and with one that widens by 0.25 for each mm, scx refuses it (`blend_into_material`).
+- **Saved designs:** one that kept a fin gets another volume when it is rebuilt, and says that it came out differently. Some that were built wrong are refused at that step, and keep their saved body.
+- **The words:** "the fillet runs into a wall or post that stands beside its edge, and can't end there, at the edge at (...); try a smaller radius, or make the fillet before that wall or post is joined (blend_into_material)". Before, scx's own sentence was shown.
+- **Also refused since that commit:** a round that folds over itself past its edge's end (`trace_ball_folds`; a star twisted by 270 or 360 degrees with all its edges rounded). It had words already.
+- **Solidcore:** 0.79.0 builds none of the four parts tried: three are refused as failures of its blend, the chamfer of 4 as too large.
+- **Tests:** kernel `rounds_that_use_up_an_edge_or_touch_are_refused_in_plain_words`; the short check's `wide_post_...` and `twisted_star_...` parts, by hand.
+- **Status:** the words are not built or run yet; the parts are waiting for the release commit.

@@ -18,12 +18,13 @@ const FLAT: f64 = 1e-6;
 /// The refusals whose own reason is a size too large for the body, which straightening a side
 /// doesn't help: a round or chamfer past its faces or through the part, a wall with no room for
 /// its cavity, a face moved in past what is behind it.
-const TOO_LARGE_FOR_THE_BODY: [&str; 8] = [
+const TOO_LARGE_FOR_THE_BODY: [&str; 9] = [
     "keeps none of its edge",
     "take the whole of",
     "would cut the part in pieces",
     "would break through a wall",
     "runs off a face into the material",
+    "runs into a wall or post that stands beside its edge",
     "is as wide as a face",
     "the wall may be too thick",
     "the face may move in too far",
