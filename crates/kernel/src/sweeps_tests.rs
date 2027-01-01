@@ -2165,7 +2165,7 @@ fn a_sweep_past_two_used_up_runs_builds_while_the_run_beside_them_lasts() {
         let bar = region(Loop2::polygon(&[Vec2::new(far, 0.0), Vec2::new(near, 0.0), Vec2::new(near, height), Vec2::new(far, height)]));
         let b = sweeps::sweep(&plane, &pieces_of(&bar), &path, false).unwrap_or_else(|e| panic!("mirror {mirror}: {e}"));
         assert_eq!((b.shell_count(), b.validity()), (1, Vec::<String>::new()), "mirror {mirror}");
-        close(volume(&b), 1018.829_734_481_7, 1e-9, "the lines moved in");
+        close(volume(&b), 1_018.829_734_481_7, 1e-9, "the lines moved in");
     }
 }
 

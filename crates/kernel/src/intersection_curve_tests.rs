@@ -265,7 +265,7 @@ fn a_tube_reaching_past_a_box_side_keeps_its_rim_in_either_order() {
         let case = if tube_first { "tube first" } else { "box first" };
         let edges = crate::meeting_edges(a, None, b, None, 1e-2).unwrap();
         assert_eq!(edges.len(), 4, "{case}: {edges:?}");
-        let mut lengths: Vec<f64> = edges.iter().map(|e| length(e)).collect();
+        let mut lengths: Vec<f64> = edges.iter().map(length).collect();
         lengths.sort_by(f64::total_cmp);
         for (got, want) in lengths.iter().zip(&expected) {
             assert!((got - want).abs() < 1e-7, "{case}: {lengths:?} against {expected:?}");

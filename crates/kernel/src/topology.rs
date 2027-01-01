@@ -587,7 +587,8 @@ mod tests {
             // By the faces they hold, whatever order scx numbers them in.
             let mut found: Vec<usize> = t.regions().iter().map(|r| r.shells.len()).collect();
             let mut want: Vec<usize> = regions.iter().map(Vec::len).collect();
-            (found[1..].sort_unstable(), want[1..].sort_unstable());
+            found[1..].sort_unstable();
+            want[1..].sort_unstable();
             assert_eq!(found, want, "{what}");
         }
     }

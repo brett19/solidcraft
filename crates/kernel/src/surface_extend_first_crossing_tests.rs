@@ -156,7 +156,7 @@ fn an_extension_of_an_arc_beside_a_wall_does_not_close_on_itself() {
 fn an_arc_goes_past_half_a_turn_and_never_all_the_way_round_to_its_own_start() {
     let wall = Seg2::Line { a: Vec2::new(10.0, -15.0), b: Vec2::new(10.0, 0.0) };
     let arc = Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: 10.0, start: 0.0, sweep: FRAC_PI_2 };
-    for (chain, before) in [(vec![arc.clone()], 0.0), (vec![wall, arc], 300.0)] {
+    for (chain, before) in [(vec![arc], 0.0), (vec![wall, arc], 300.0)] {
         let sheet = crate::extrude_sheet(&Plane::XY, &[chain], 0.0, 20.0).unwrap();
         for mode in [ExtendMode::Natural, ExtendMode::Curvature] {
             let to = |at: Vec3, normal: Vec3| {

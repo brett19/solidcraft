@@ -686,7 +686,7 @@ fn conics_and_splines_where_walls_meet_cross() {
 fn rounds_cross_where_their_balls_put_them() {
     use solidcraft_geom::prelude::*;
     use solidcraft_kernel::{fillet, fillet_g2, fillet_variable};
-    let hypot = |a: f64, b: f64| a.hypot(b);
+    let hypot = solidcraft_math::det::hypot;
     let out = move |p: Vec3| hypot(p.x, p.y);
     // The corner taken off a rim is a unit square less a quarter disc, turned about the axis: its
     // first moment about the rim is 5/6 - π/4 (Pappus).
@@ -709,7 +709,7 @@ fn rounds_cross_where_their_balls_put_them() {
     // centre's way c' = (-k, 1, -k) at n·c' = -k.
     let k: f64 = 0.1;
     let square = 2.0 + 4.0 * k * k;
-    let m = (2.0 * k * k + (4.0 * k.powi(4) + square * (1.0 - k * k)).sqrt()) / square;
+    let m = (2.0 * k * k + (4.0 * k * k * k * k + square * (1.0 - k * k)).sqrt()) / square;
     lies_on("a varying round", &back, v(8.5, 5.0, 2.5) + v(m, k * (2.0 * m - 1.0), m) * 1.5, off_balls);
     // At a square corner each section of a smooth round takes the area the ball's circle would.
     let smooth = fillet_g2(&slab(), &[v(10.0, 5.0, 4.0)], 1.0).unwrap();
@@ -754,7 +754,7 @@ fn rounds_on_rounds_and_about_the_mouths_of_bores_cross() {
     crossed("a round on a round", &fillet(&tall, &[v(10.0, 5.0, 4.0)], 0.5).unwrap(), None, None);
     crossed("a G2 round on a round", &fillet_g2(&tall, &[v(10.0, 5.0, 4.0)], 0.5).unwrap(), None, None);
     let post = rod(Vec3::ZERO, Vec3::Z, 5.0, 4.0);
-    let off_axis = 0.75f64.hypot(5.5) - 5.0;
+    let off_axis = solidcraft_math::det::hypot(0.75, 5.5) - 5.0;
     let mouths = [
         ("cylinder", cut(&post, &rod(v(-5.0, 0.0, 2.0), Vec3::X, 1.0, 10.0)), v(24f64.sqrt(), 1.0, 2.0), 0.25),
         ("cone", cut(&cone(), &rod(v(0.0, 1.0, -10.0), Vec3::Z, 0.3, 20.0)), v(0.3, 1.0, (16.0f64 / 9.0 - 0.09).sqrt()), 0.1),

@@ -1294,7 +1294,7 @@ mod past_face_tests {
         for i in 0..=8 {
             let f = f64::from(i) / 8.0;
             let p = curve.point(a + (b - a) * f);
-            assert!((p.x.hypot(p.y) - 5.0).abs() < 1e-5 && (p.z - (2.0 + 4.0 * f)).abs() < 1e-5, "{f}: {p:?}");
+            assert!((p.x.det_hypot(p.y) - 5.0).abs() < 1e-5 && (p.z - (2.0 + 4.0 * f)).abs() < 1e-5, "{f}: {p:?}");
         }
         assert!(drop_path_onto_face(&can, wall, &line([8.0, 0.0, 2.0], [-8.0, 0.0, 2.0])).is_err_and(|e| e.to_string().contains("dropped whole")));
     }
