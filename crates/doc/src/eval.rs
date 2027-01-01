@@ -8753,6 +8753,38 @@ fn check_kept(before: &ModelState, after: &ModelState) -> kernel::Result<()> {
     Ok(())
 }
 
+/// What the kernel's check finds wrong with the bodies feature `f` made or changed, where no step
+/// of it left a check to its end ([`check_kept`]) or made one: a note for each such body, and the
+/// body is kept (behaviour decision 311). This is the one place for every such feature, so a new
+/// step is checked without having to ask. Left out: features that only place, copy or drop
+/// bodies, whose shapes were checked where they were made, and an import, which has its own check.
+///
+/// # Errors
+///
+/// The work was stopped.
+fn faults_found(before: &ModelState, after: &ModelState, f: &Feature) -> kernel::Result<Vec<kernel::FeatureNote>> {
+    if matches!(
+        f.kind,
+        FeatureKind::Move { .. }
+            | FeatureKind::Align { .. }
+            | FeatureKind::CapturePosition { .. }
+            | FeatureKind::BodyTransfer { .. }
+            | FeatureKind::Pattern { .. }
+            | FeatureKind::Mirror { .. }
+            | FeatureKind::Remove { .. }
+            | FeatureKind::Import { .. }
+            | FeatureKind::MeshImport { .. }
+    ) {
+        return Ok(Vec::new());
+    }
+    let prior = ShapeIndex::new(&before.bodies);
+    let mut found = Vec::new();
+    for b in after.bodies.iter().filter(|b| !prior.contains(&b.body)) {
+        found.extend(kernel::fault_found(&b.name, &b.body, before.body(&b.name).map(|m| &m.body))?);
+    }
+    Ok(found)
+}
+
 /// [`check_kept`] of a Surface Fillet or Chamfer extended at further sides, before the feature
 /// ends, so that a refusal can still be answered with the nearest side alone. A body that passes
 /// is not checked again at the end ([`remember_checked_thread_output`]). A stop is passed on as
@@ -15085,7 +15117,9 @@ impl Model {
                             // feature is built and checked as usual instead)
                             checks.start(i, f.id, key.whole, saved, failure, move || kernel::guard(&name, || run_kept(after, inputs, &pool))).is_ok()
                         }
-                        None => !build.deferred,
+                        // No step left a check: taken where there is no fault to say
+                        // ([`faults_found`]), else built here, which says it.
+                        None => !build.deferred && faults_found(&state, &next, f).is_ok_and(|found| found.is_empty()),
                     };
                     if taken {
                         #[cfg(test)]
@@ -15490,6 +15524,18 @@ impl Model {
                                         made = true;
                                         // The checks the feature's steps left to its end: the bodies it keeps.
                                         if !deferred {
+                                            // None did: a fault found is said, and the body kept
+                                            // (behaviour decision 311).
+                                            if validation != kernel::Validation::Off {
+                                                let found = kernel::with_rigor(feature_rigor(doc, f), || faults_found(&state, &next, f))?;
+                                                for n in &found {
+                                                    append_warning(&mut warning, n.words());
+                                                }
+                                                if !found.is_empty() {
+                                                    let said = typed_notes.take().map_or_else(Vec::new, |n| (*n).clone());
+                                                    typed_notes = Some(Arc::new(said.into_iter().chain(found).collect()));
+                                                }
+                                            }
                                             Ok(())
                                         } else if !retry_refused
                                             && at == first

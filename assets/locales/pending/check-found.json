@@ -1,0 +1,34 @@
+{
+  "en": {
+    "diagnostic.check_found_fold": "The kernel's check finds that a face of {body} runs through itself, so later features may fail on it",
+    "diagnostic.check_found": "The kernel's check finds a fault in {body}, so later features may fail on it: {found}"
+  },
+  "ar": {
+    "diagnostic.check_found_fold": "يجد فحص النواة أن وجهًا من {body} يمر عبر نفسه، لذلك قد تفشل الميزات اللاحقة عليه",
+    "diagnostic.check_found": "يجد فحص النواة خللًا في {body}، لذلك قد تفشل الميزات اللاحقة عليه: {found}"
+  },
+  "de": {
+    "diagnostic.check_found_fold": "Die Prüfung des Kernels findet, dass eine Fläche von {body} durch sich selbst läuft; spätere Features können daran scheitern",
+    "diagnostic.check_found": "Die Prüfung des Kernels findet einen Fehler in {body}; spätere Features können daran scheitern: {found}"
+  },
+  "he": {
+    "diagnostic.check_found_fold": "בדיקת הליבה מוצאת שפאה של {body} עוברת דרך עצמה, ולכן פעולות הבאות עלולות להיכשל עליה",
+    "diagnostic.check_found": "בדיקת הליבה מוצאת פגם ב-{body}, ולכן פעולות הבאות עלולות להיכשל עליו: {found}"
+  },
+  "ja": {
+    "diagnostic.check_found_fold": "カーネルのチェックで、{body} の面が自身と交差していることが見つかりました。後のフィーチャが失敗する可能性があります",
+    "diagnostic.check_found": "カーネルのチェックで {body} に問題が見つかりました。後のフィーチャが失敗する可能性があります: {found}"
+  },
+  "ko": {
+    "diagnostic.check_found_fold": "커널 검사에서 {body}의 면이 자기 자신을 통과하는 것을 발견했습니다. 이후 피처가 실패할 수 있습니다",
+    "diagnostic.check_found": "커널 검사에서 {body}의 결함을 발견했습니다. 이후 피처가 실패할 수 있습니다: {found}"
+  },
+  "vi": {
+    "diagnostic.check_found_fold": "Phép kiểm tra của nhân phát hiện một mặt của {body} đi xuyên qua chính nó, nên các tính năng sau có thể thất bại",
+    "diagnostic.check_found": "Phép kiểm tra của nhân phát hiện lỗi trong {body}, nên các tính năng sau có thể thất bại: {found}"
+  },
+  "zh": {
+    "diagnostic.check_found_fold": "内核检查发现 {body} 的一个面穿过自身，后续特征可能会失败",
+    "diagnostic.check_found": "内核检查发现 {body} 有缺陷，后续特征可能会失败：{found}"
+  }
+}

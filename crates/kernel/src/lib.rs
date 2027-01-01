@@ -1362,6 +1362,7 @@ pub use validation::check_kept_since;
 pub use validation::detach_kept;
 pub use validation::detach_kept_since;
 pub use validation::failing_check;
+pub use validation::fault_found;
 pub use validation::is_result_only_check_refusal;
 pub use validation::kept_check_intact;
 pub use validation::largest_gap;

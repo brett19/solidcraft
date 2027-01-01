@@ -764,6 +764,67 @@ fn a_boundary_surface_beside_a_tight_bend_stitches_to_both_sheets() {
     }
 }
 
+/// scx #4531: a network through four very uneven curves (two splines and two arcs about the z
+/// axis, at z = 0, 2, 15 and 16) and one curve across each pair of their ends, which stay more
+/// than 11 mm apart. scx 0.11.0 builds a surface that runs through itself. Whatever the kernel
+/// builds, the feature says so exactly where the full check finds the fold (behaviour decision
+/// 311); a flat wall between two lines has no warning.
+#[test]
+fn a_boundary_surface_that_runs_through_itself_says_so() {
+    let mut s = Session::default();
+    let mut drawn = |name: &str, plane: Value, command: &str, params: Value| {
+        run(&mut s, "sketch.create", json!({"plane": plane, "name": name}));
+        let made = run(&mut s, command, params);
+        run(&mut s, "sketch.finish", json!({}));
+        let listed = made["curves"].as_array().or_else(|| made["created"]["curves"].as_array());
+        let curve = listed.and_then(|c| c.first()).cloned().unwrap_or_else(|| panic!("{name}: no curve: {made}"));
+        json!({"sketch": name, "curves": [curve]})
+    };
+    let level = |z: f64| json!({"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]});
+    let uneven = json!({"points": [[5, -6], [8, -4], [9, 0], [8, 4], [5, 6]], "degree": 3, "knots": [0, 0, 0, 0, 0.4, 1, 1, 1, 1]});
+    let end = [9.0 * 1.2f64.det_cos(), 9.0 * 1.2f64.det_sin()];
+    let arc = json!({"center": [0, 0], "start": [end[0], -end[1]], "end": end});
+    let along: Vec<Value> = [(0.0, true), (2.0, false), (15.0, true), (16.0, false)]
+        .into_iter()
+        .map(|(z, spline)| {
+            let (command, params) = if spline { ("sketch.spline.control_knots", &uneven) } else { ("sketch.arc.center_point", &arc) };
+            drawn(&format!("Z{z}"), level(z), command, params.clone())
+        })
+        .collect();
+    // The cubic through the four starts at 0, 1/3, 2/3 and 1 is flat; the one through the ends is
+    // its mirror image in y.
+    let across: Vec<Value> = [("Starts", 1.0), ("Ends", -1.0)]
+        .into_iter()
+        .map(|(name, m)| {
+            let p = [[5.0, -6.0, 0.0], [-0.795934, -13.961173, -11.166667], [9.057154, -0.427179, 28.666667], [3.261220, -8.388352, 16.0]]
+                .map(|[x, y, z]| [x, m * y, z]);
+            let from = |q: [f64; 3]| [q[0] - p[0][0], q[1] - p[0][1], q[2] - p[0][2]];
+            let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            let unit = |a: [f64; 3]| a.map(|c| c / dot(a, a).sqrt());
+            let x = unit(from(p[3]));
+            let first = from(p[1]);
+            let y = unit([0, 1, 2].map(|k| first[k] - dot(first, x) * x[k]));
+            let points: Vec<[f64; 2]> = p.iter().map(|q| [dot(from(*q), x), dot(from(*q), y)]).collect();
+            let plane = json!({"origin": p[0], "x_dir": x, "y_dir": y});
+            drawn(name, plane, "sketch.spline.control_knots", json!({"points": points, "degree": 3, "knots": [0, 0, 0, 0, 1, 1, 1, 1]}))
+        })
+        .collect();
+    let wall: Vec<Value> =
+        [0.0, 10.0].into_iter().map(|z| drawn(&format!("L{z}"), level(z), "sketch.line", json!({"points": [[0, 0], [10, 0]]}))).collect();
+
+    for (params, network) in [(json!({"u": along, "v": across}), true), (json!({"u": wall}), false)] {
+        let made = run(&mut s, "surface.boundary", params);
+        let name = first(&made["created_bodies"]);
+        let state = s.model.final_state().unwrap();
+        let body = state.body(&name).unwrap_or_else(|| panic!("{made}"));
+        let found = crate::kernel::full_check_findings(&body.body).unwrap().unwrap_or_default();
+        let folds = found.contains("FaceFolds");
+        let warned = made["warning"].as_str().is_some_and(|w| w.contains("runs through itself"));
+        assert_eq!(warned, folds, "{made}; the full check: {found}");
+        assert!(network || (found.is_empty() && made["warning"].is_null()), "the wall: {made}; {found}");
+    }
+}
+
 /// `boundary-beside-a-bend-0.71.0.sc`: the two sheets of [`sheets_cut_along_a_bend`] and the G1
 /// surface `Mid` between them, saved by SolidCraft 0.71.0, whose surface turns back over itself
 /// beside `Right`. The design opens as saved, the note says Mid came out differently, and Undo

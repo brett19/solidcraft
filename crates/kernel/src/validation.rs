@@ -352,6 +352,16 @@ thread_local! {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum FeatureNote {
+    /// What the kernel's check found wrong with a body the feature made or changed, where none of
+    /// its steps asks for the check ([`fault_found`], behaviour decision 311): the body is kept.
+    CheckFound {
+        /// The body's name in the model.
+        body: String,
+        /// The one thing found is a face that runs through itself.
+        folds: bool,
+        /// What was found, in words; no "; " in them, which parts a feature's warnings.
+        found: String,
+    },
     /// A face a draft of 0° stood upright (scx PF5888).
     DraftStraightened {
         /// The face, by its index (from 0; the words count from 1, decision 98) in the drafted
@@ -485,7 +495,7 @@ impl FeatureNote {
             Self::DraftStraightened { face, .. } | Self::OffsetUsedUp { face, .. } => face.iter().copied().collect(),
             Self::ShellWallsMeet { openings, .. } | Self::ShellCavityGone { openings, .. } => openings.clone(),
             Self::DraftEndedShort { face, .. } | Self::FaceUsedUp { face, .. } => vec![*face],
-            Self::TrimSideUnproved { .. } | Self::EndedShort { .. } | Self::LoftAngleOff { .. } => Vec::new(),
+            Self::CheckFound { .. } | Self::TrimSideUnproved { .. } | Self::EndedShort { .. } | Self::LoftAngleOff { .. } => Vec::new(),
         }
     }
 
@@ -493,6 +503,8 @@ impl FeatureNote {
     #[must_use]
     pub fn key(&self) -> &'static str {
         match self {
+            Self::CheckFound { folds: true, .. } => "diagnostic.check_found_fold",
+            Self::CheckFound { .. } => "diagnostic.check_found",
             Self::DraftStraightened { named: true, face: Some(_), .. } => "diagnostic.draft_straightened_face",
             Self::DraftStraightened { .. } => "diagnostic.draft_straightened",
             Self::ShellWallsMeet { unnumbered: true, .. } => "diagnostic.shell_walls_meet_open_unnumbered",
@@ -531,6 +543,13 @@ impl FeatureNote {
     #[must_use]
     pub fn args(&self) -> Vec<(&'static str, String)> {
         match self {
+            Self::CheckFound { body, folds, found } => {
+                let mut out = vec![("body", body.clone())];
+                if !folds {
+                    out.push(("found", found.clone()));
+                }
+                out
+            }
             &Self::DraftStraightened { face, tilt, named } => {
                 let mut out = vec![("tilt", signed_degrees(tilt * (180.0 / std::f64::consts::PI)))];
                 if let (true, Some(face)) = (named, face) {
@@ -592,6 +611,12 @@ impl FeatureNote {
         let args = self.args();
         let arg = |name: &str| args.iter().find(|(n, _)| *n == name).map_or("", |(_, v)| v.as_str()).to_owned();
         match self.key() {
+            "diagnostic.check_found_fold" => {
+                format!("The kernel's check finds that a face of {} runs through itself, so later features may fail on it", arg("body"))
+            }
+            "diagnostic.check_found" => {
+                format!("The kernel's check finds a fault in {}, so later features may fail on it: {}", arg("body"), arg("found"))
+            }
             "diagnostic.draft_straightened_face" => {
                 format!("Face {} was drafted to 0°, so it now stands upright (it was {}°)", arg("face"), arg("tilt"))
             }
@@ -895,6 +920,36 @@ pub fn check_kept_since(body: &Body, base: Option<&Body>) -> Result<()> {
         return Ok(());
     }
     verdict("check", held_check_since(body, base.filter(|b| !b.is_mesh())))
+}
+
+/// The check [`check_kept_since`] runs, of body `name` of a feature whose steps left it none (most
+/// surface steps, a split, an extrusion on its own): what it finds is a note, never a refusal
+/// (behaviour decision 311). Where the fault is, is kept as the warning's place
+/// ([`warning_at`]). A check that can't run says nothing and is logged.
+///
+/// # Errors
+///
+/// The work was stopped.
+pub fn fault_found(name: &str, body: &Body, base: Option<&Body>) -> Result<Option<FeatureNote>> {
+    if body.is_mesh() {
+        return Ok(None);
+    }
+    match held_check_since(body, base.filter(|b| !b.is_mesh())) {
+        Ok(Verdict::Valid) => Ok(None),
+        Ok(Verdict::Refused(detail, site)) => {
+            log::warn!("check of {name}, kept with a warning: {detail}");
+            if let Some(site) = site {
+                warning_at(*site);
+            }
+            let folds = detail.lines().all(|l| l.starts_with("FaceFolds"));
+            Ok(Some(FeatureNote::CheckFound { body: name.to_owned(), folds, found: in_words(&detail).replace("; ", ", ") }))
+        }
+        Err(stopped @ KernelError::Stopped(_)) => Err(stopped),
+        Err(why) => {
+            log::warn!("the check of {name} could not run: {why}");
+            Ok(None)
+        }
+    }
 }
 
 /// The check a feature runs at its end ([`check_kept_since`]), of `made`, which step `what` made from

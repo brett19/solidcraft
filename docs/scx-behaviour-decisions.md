@@ -2302,3 +2302,14 @@ Each entry says:
 - **Now:** Split Face keeps the seam as a split line where the tool runs along it, and each piece moves alone.
 - **Saved designs:** the split is made again with its line when its steps are rebuilt. A feature that took both halves takes the picked one then, and the design says that it came out differently.
 - **Tests:** engine `half_a_round_face_split_along_its_seam_moves_alone`, `a_quarter_of_a_ring_cut_through_its_seam_moves_alone`, `a_shell_opens_only_the_picked_half_of_a_side_split_along_its_seam`.
+
+### 311. A feature whose steps ask for no check is checked too, and a fault found is said
+- **The case (scx issue 4531):** on scx 0.11.0 a Boundary Surface through a few very uneven curves can run through itself (10 of 2,352 networks tried at scx). It was built without a word, while Check Body finds the fault.
+- **Before:** the check after a feature (decision 7) ran only where a step of the feature left its check to the feature's end. Primitives, booleans, blends, Shell, Thicken, Offset Face, Move Face, Draft, solid Sweep and Coil do. All other steps never did: new surfaces (Extrude, Revolve, Sweep, Loft, Boundary, Patch, Ruled, Offset, Extend, Blend, Match), Trim, Stitch, Unstitch, Split, Delete Face, a solid Extrude, Revolve or Loft on its own, and Convert Mesh. Nobody decided that; it came with the move to scx, where the check became a step the routes ask for.
+- **Now:** where no step asks, the evaluation itself checks each body the feature made or changed, in one place (`faults_found` in `crates/doc/src/eval.rs`), at the same scope as every other feature (`Scope::Feature`; a changed body against the one before, decision 22).
+  - A fault found is a warning on the feature and the body is kept: "The kernel's check finds that a face of Net runs through itself, so later features may fail on it", or "The kernel's check finds a fault in Net, so later features may fail on it: ...". Refusing would stop features that build today.
+  - Left out: Move, Align, Pattern, Mirror, Remove, Capture Position and bodies moved between components, which make no new shape, and imports, which have their own check.
+  - With validation off nothing is checked, as before.
+- **Decided:** the port coordinator, 2027-01-01.
+- **Tests:** engine `a_boundary_surface_that_runs_through_itself_says_so`; the short check's `boundary_uneven_network` parts.
+- **Status:** not built or run yet.
