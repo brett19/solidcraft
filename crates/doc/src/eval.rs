@@ -29006,6 +29006,7 @@ fn feature_tools_with_constructor(
             angle_along_end,
             angle_by_normals,
             measured_ends,
+            skin_rules,
             ..
         } => {
             let mut secs = Vec::new();
@@ -29163,8 +29164,8 @@ fn feature_tools_with_constructor(
                     draft,
                     // (Circles start where the one before does unless a connector pins them, as the choice's
                     // own does above: scx has no other way, so it needs no field.)
-                    // No effect on scx (behaviour decision 115): it has the newer spacing only.
                     homogeneous_spacing: !*measured_spacing,
+                    skin_rules: *skin_rules,
                     control_point_ends: !*measured_ends,
                     ..loft_shape::kernel_shape(connectors, leave, loft_shape::angle_rule(*angle_along_end, *angle_by_normals, leave), &shaped)?
                 };
@@ -52386,6 +52387,7 @@ mod blend_failing_edge_diagnostic_tests {
                     angle_along_end: true,
                     angle_by_normals: false,
                     measured_ends: true,
+                    skin_rules: kernel::LoftSkinRules::NEW,
                 },
                 Some("LoftTest"),
             )

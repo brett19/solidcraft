@@ -1850,6 +1850,7 @@ Each entry says:
 - **Scripts and the CLI:** `ends` and `end_styles` take `stop_at_wall`, `as_before`, `square` and `run_on`. A script that names none makes new features, so its blends stop at such a wall.
 - **A step to a wider part, for now:** scx 0.5.0 can't run on there and stops at the step; 0.4.0 went on into the wider part, and scx will again (PF12622, scx #3312, 0.6.0). A saved Run On is not lost: the feature keeps the word for the whole blend and for the single end, says which end this version can't run on past, and its window shows the setting. A saved design opens with its bodies as saved and says that the rebuild came out differently.
 - **Where stopping and the old shape can't be had together** (one end at a wall, another that follows a bent face as no choice does): if the old rule stopped at the wall too, all of it is built as before, without the message at the wall. Else the smooth end is built with the nearer choice and says so.
+- **A level end beside which the top rises** (scx 0.10.0, #3698, D209): the edge ends on a level top, and within the blend's width that top goes up. A new fillet or chamfer stops on the level, and so does one set to Stop at Edge's End. It says where, how far the top rises and what stays: a ledge, or a lip over the cut. Until scx 0.9.0 it stopped upright and left more, without a word. Run On follows the rise. Where scx can't follow it with that blend, a new blend stops on the level all the same, with the same message (the port coordinator, 2026-12-31: the default stays stopping at the picked edge). Run On for the whole blend is refused there by name; set for that end alone, the blend stops there, says so and keeps the setting, as over an opening that widens. A saved design keeps its saved body and says that the rebuild came out differently; a feature from before the choice (`as_before`) builds as it did.
 - **Decided:** Brett, 2026-12-28 (openings that widen). The smooth ends stay with solidcore: the port coordinator, 2026-12-30.
 - **Tests:** engine `a_blend_over_an_opening_that_widens_stops_or_runs_on`, `a_blend_saved_before_the_choice_keeps_its_rule_over_an_opening_that_widens`, `a_new_blend_ends_as_before_where_no_opening_widens`, `a_run_on_at_a_step_saved_by_an_earlier_build_is_kept_and_said`, `a_blend_runs_on_into_a_part_that_gets_wider` (red until PF12622); kernel `a_refused_end_says_why_in_plain_words`; UI `a_blend_ends_row_says_what_is_built_there`, `a_new_chamfers_ends_row_says_stop_over_an_opening_that_widens`, `a_fillets_ends_row_shows_where_an_end_has_a_choice`.
 
@@ -2248,6 +2249,17 @@ Each entry says:
 - **Decided:** Brett (scx D165); the port coordinator for these two bodies, 2026-12-30.
 - **Tests:** engine `both_edges_of_a_low_step_are_rounded_where_the_rounds_meet`, `low_steps_saved_with_the_foot_s_round_cut_off_are_kept_and_said`; the short check's `low_step_...` parts.
 
+### 299. A new loft through three or more curved sections curves as on solidcore; a saved one keeps the way it was made (scx D213)
+- **Before (the port):** scx spaced the sections by their control points, which lie off an arc. Circles of 20, 12 and 20 mm at heights 0, 16 and 160 were pinched to a neck 0.52 mm wide where 24 is drawn.
+- **Now:** a Loft or Surface Loft made from now on is spaced by points on its sections, and its free ends leave as on solidcore. It is saved with `skin_rules`, each rule named by itself.
+- **Saved lofts:** one saved on solidcore gets the rules solidcore made it by when its design opens: `curve_spacing` with the mark `measured_spacing`, `weighted_spacing` without it, and `cubic_ends` always. One saved by an earlier build on scx gets none and keeps its shape. The kernel the design was last saved with decides, not `measured_spacing`: builds on scx wrote that mark too.
+- **Edits:** an edit keeps the rules. A loft made again gets the new ones.
+- **Replaces** in decision 115 the part on section spacing (scx had one spacing only then), for closed flat sections with free ends or along rails. Open surface lofts, lofts to a point and along a centerline are as before.
+- **Never both spacings:** scx refuses the two together (`loft_two_spacings`).
+- **Decided:** Brett, 2026-12-31 (D213). The cases behind it are in scx's `docs/17-loft-decisions.md`.
+- **Tests:** format `a_loft_saved_before_the_rules_keeps_those_its_kernel_made_it_by`; engine `a_new_loft_keeps_its_width_and_one_saved_on_scx_its_shape`, and `loft_spacing_tests` for the lofts saved by 0.69.0.
+- **Status:** needs the first scx release after 0.10.0. Not built or run yet.
+
 ### 306. A loft with an end angle that solidcore 0.72.0 or later saved keeps its shape (APP-280)
 - **The case:** solidcore has turned the control points of an end of arcs by another rule since 0.72.0. A loft it saved with an end angle came out up to 6.9 % smaller here when its steps were rebuilt, and the design said that it came out differently.
 - **Now (scx main 3fccda988d, `LeaveRule::ControlNormals`):** such a loft is rebuilt by solidcore's rule, in the shape it was saved with: 5602.154, 4503.365 and 5705.748 mm³ for two sections, 5513.324 for three.
@@ -2258,11 +2270,11 @@ Each entry says:
 - **Tests:** doc `a_loft_solidcore_saved_with_an_end_angle_is_told_by_its_format`; engine `a_loft_solidcore_saved_with_an_end_angle_rebuilds_as_it_was`, `an_edit_keeps_the_angle_rule_of_a_loft_solidcore_saved`.
 - **Status:** not built or run yet.
 
-### 307. A loft takes a side drawn in several lines as the whole side
+### 307. A new loft takes a side drawn in several lines as the whole side
 - **The case:** a section's side is drawn as two lines, or a circle in arcs, and the loft has three sections or more.
 - **On solidcore (0.79.0), and before on scx (up to 0.10.0):** the points where the side is cut counted when the sections were spaced, so the same outline gave another body: 1.2 mm³ of 42,954 more on three squares with one side of the first cut in half, 3.8 with all sides cut.
-- **Now (scx main 493fba0be0, scx issue 1497):** the body is that of the whole side, 42954.449 mm³ by hand. Each part still has a face of its own. Where a loft narrows sharply the change can be much larger, and by scx's note some lofts in parts are refused now, as the whole ones are.
-- **Saved lofts:** one with the mark `angle_along_end`, so made by a test build, is rebuilt by the new rule. One without the mark keeps its shape.
-- **Decided:** scx; to be confirmed for SolidCraft by the port coordinator.
-- **Tests:** the short check's `loft_sides_in_parts_...` parts.
+- **Now (scx main 493fba0be0, scx issue 1497):** a Loft or Surface Loft made from now on gives the body of the whole side, 42954.449 mm³ by hand. Each part still has a face of its own. It is saved with `whole_curves` among its `skin_rules` (decision 299). Where a loft narrows sharply the difference can be much larger, and by scx's note some lofts in parts are refused, as the whole ones are.
+- **Saved lofts:** keep how they were made, those of our test builds and those saved on solidcore alike: none has the rule, and an edit gives them none.
+- **Decided:** scx for new lofts; Brett's D213 for saved ones (the port coordinator, 2026-12-31).
+- **Tests:** engine `a_new_loft_takes_a_side_in_parts_as_whole_and_a_saved_one_as_it_was`; the short check's `loft_sides_in_parts_...` parts.
 - **Status:** not built or run yet.

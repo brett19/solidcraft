@@ -3272,7 +3272,7 @@ fn rail_fit(fit: crate::RailFit) -> scx_make::RailFit {
 /// The loft's ends as scx takes them.
 fn loft_how(shape: &LoftShape) -> Result<scx_make::loft::Loft> {
     let (connectors, _) = loft_shape::Pins { connectors: &shape.connectors, guides: &[] }.ops(false);
-    let mut how = loft_shape::loft_by(shape.angle_rule).with_connectors(connectors);
+    let mut how = loft_shape::loft_by(shape.angle_rule, shape.skin_rules).with_connectors(connectors);
     if let Some([a, b]) = shape.ends(false)? {
         how = how.with_ends(a, b);
     } else if !shape.leaves_default() {
@@ -3662,8 +3662,8 @@ pub fn loft_sheet_square_ends(
     if all_closed {
         let given = scx_sections(sections, Some(joins).filter(|j| !j.is_empty()), true)?;
         let [a, b] = ends;
-        // Square ends ask no angle for the rule to hold.
-        let how = loft_shape::loft_by(crate::LoftAngleRule::AlongEnd).with_ends(a, b);
+        // Square ends ask no angle for the rule to hold, and scx's spacing rules are for free ends.
+        let how = loft_shape::loft_by(crate::LoftAngleRule::AlongEnd, crate::LoftSkinRules::default()).with_ends(a, b);
         let made = with_cx(|cx| scx_make::loft::loft(&given, &how, cx)).map_err(|e| sheet_loft_error(e, sections.len()))?;
         return capless_sheet(made, &bases, &counts, sides.as_deref());
     }
@@ -3921,7 +3921,7 @@ pub(crate) fn loft_shown(
     let (connectors, _) = loft_shape::Pins { connectors: &shape.connectors, guides: &[] }.ops(false);
     if closed {
         let rails = rails.iter().map(|r| loft_shape::rail_curve(r, sections.first().map(|(p, _)| p))).collect::<Result<Vec<_>>>()?;
-        let how = loft_shape::loft_by(shape.angle_rule).with_connectors(connectors);
+        let how = loft_shape::loft_by(shape.angle_rule, shape.skin_rules).with_connectors(connectors);
         let list = with_cx(|cx| scx_make::loft::loft_connectors(&given, &how, &rails, cx)).map_err(|e| sheet_loft_error(e, sections.len()))?;
         return Ok(loft_shape::shown(list, false));
     }

@@ -6114,21 +6114,36 @@ fn keep_rails_leaning_for_the_same_loft(before: &Feature, after: &mut Feature) -
 /// its ends above g0 leave circles at (`measured_ends`, #38055) are kept the same way. One saved
 /// before its end angles were held all along the ends (`angle_along_end`, behaviour decision 159)
 /// keeps its rule in the same way, unless the redefine's `params` name the rule or give the loft its
-/// first angle ([`hold_first_loft_angle`]). Which of two equally long curves a surface loft cuts
-/// (`steady_halves`, #38790) is kept too.
+/// first angle ([`hold_first_loft_angle`]). The rules its walls curve by (`skin_rules`) are kept
+/// too, and which of two equally long curves a surface loft cuts (`steady_halves`, #38790).
 pub(super) fn keep_loft_marks(before: &FeatureKind, after: &mut FeatureKind, params: &Value) {
     let named = params.get("angle_along_end").is_some_and(|v| !v.is_null());
     match (before, &mut *after) {
         (
-            FeatureKind::Loft { measured_spacing: spaced, measured_ends: ends, angle_along_end: held, angle_by_normals: normals, .. },
-            FeatureKind::Loft { measured_spacing, measured_ends, angle_along_end, angle_by_normals, .. },
+            FeatureKind::Loft {
+                measured_spacing: spaced,
+                measured_ends: ends,
+                angle_along_end: held,
+                angle_by_normals: normals,
+                skin_rules: skin,
+                ..
+            },
+            FeatureKind::Loft { measured_spacing, measured_ends, angle_along_end, angle_by_normals, skin_rules, .. },
         )
         | (
-            FeatureKind::SurfaceLoft { measured_spacing: spaced, measured_ends: ends, angle_along_end: held, angle_by_normals: normals, .. },
-            FeatureKind::SurfaceLoft { measured_spacing, measured_ends, angle_along_end, angle_by_normals, .. },
+            FeatureKind::SurfaceLoft {
+                measured_spacing: spaced,
+                measured_ends: ends,
+                angle_along_end: held,
+                angle_by_normals: normals,
+                skin_rules: skin,
+                ..
+            },
+            FeatureKind::SurfaceLoft { measured_spacing, measured_ends, angle_along_end, angle_by_normals, skin_rules, .. },
         ) => {
             *measured_spacing = *spaced;
             *measured_ends = *ends;
+            *skin_rules = *skin;
             if !named {
                 *angle_along_end = *held;
             }

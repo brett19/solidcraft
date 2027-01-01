@@ -2505,6 +2505,12 @@ pub enum FeatureKind {
         /// changes: only a loft made anew has it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         measured_ends: bool,
+        /// How its walls curve between its sections (scx `LoftRules`): a loft made anew gets
+        /// solidcore's rules, one solidcore saved gets those it was made by as its design opens, and
+        /// one saved by an earlier build on scx has none (`format/pending/loft-skin-rules.rs`).
+        /// Kept whatever an edit changes.
+        #[serde(default, skip_serializing_if = "solidcraft_kernel::LoftSkinRules::is_none")]
+        skin_rules: solidcraft_kernel::LoftSkinRules,
     },
     /// Sweep profiles along a chain of sketch curves, or along a chain of a body's edges.
     Sweep {
@@ -4679,6 +4685,12 @@ pub enum FeatureKind {
         /// changes: only a loft made anew has it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         measured_ends: bool,
+        /// How its walls curve between its sections (scx `LoftRules`): a loft made anew gets
+        /// solidcore's rules, one solidcore saved gets those it was made by as its design opens, and
+        /// one saved by an earlier build on scx has none (`format/pending/loft-skin-rules.rs`).
+        /// Kept whatever an edit changes.
+        #[serde(default, skip_serializing_if = "solidcraft_kernel::LoftSkinRules::is_none")]
+        skin_rules: solidcraft_kernel::LoftSkinRules,
         /// Where an open section has fewer curves than another, its longest is cut in half, and of
         /// two equally long ones always the last (#38790, #39427), as in every surface loft made
         /// since. Off in a loft saved before: the rounding of their lengths says which, as it did

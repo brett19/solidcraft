@@ -14480,6 +14480,7 @@ fn planar_loft_rail_in_moved_component_recomputes_and_matches_fresh() {
                 angle_along_end: true,
                 angle_by_normals: false,
                 measured_ends: true,
+                skin_rules: kernel::LoftSkinRules::NEW,
             },
             None,
         )
@@ -14651,6 +14652,7 @@ fn planar_surface_loft_rail_in_moved_component_recomputes_and_matches_fresh() {
                 angle_by_normals: false,
                 omit_construction: false,
                 measured_ends: true,
+                skin_rules: kernel::LoftSkinRules::NEW,
                 steady_halves: true,
             },
             None,
@@ -16169,6 +16171,7 @@ fn circle_loft(connectors: Vec<LoftConnector>, leave: [Option<LoftEndLeave>; 2])
                 angle_along_end: true,
                 angle_by_normals: false,
                 measured_ends: true,
+                skin_rules: kernel::LoftSkinRules::NEW,
             },
             None,
         )

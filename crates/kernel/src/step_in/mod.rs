@@ -1461,6 +1461,12 @@ impl Reading {
                     );
                     self.note(IssueKind::File, None, 0, said);
                 }
+                scx_step::ImportWarning::ShellLeftOut { model, shell } => {
+                    let said = format!(
+                        "one closed surface (#{shell}) of a surface model (#{model}) could not be made a body and is missing. If it was meant as a hollow, the body around it was imported solid"
+                    );
+                    self.note(IssueKind::File, None, 0, said);
+                }
                 scx_step::ImportWarning::Protocol(doubt) => self.note(IssueKind::File, None, 0, doubt.to_string()),
                 scx_step::ImportWarning::SeveralUncertainties { representation } => self.note(
                     IssueKind::File,

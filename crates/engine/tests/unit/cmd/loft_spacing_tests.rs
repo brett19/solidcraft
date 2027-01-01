@@ -5,9 +5,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use solidcraft_math::det::DetMath;
 use serde_json::{Value, json};
 use solidcraft_doc::FeatureKind;
+use solidcraft_math::det::DetMath;
 
 use crate::Session;
 
@@ -690,6 +690,83 @@ fn a_loft_the_new_spacing_can_make_keeps_it() {
     run(&mut s, "solid.loft", json!({"sections": picked, "body_name": "Funnel"}));
     let volume = size(&mut s, "Funnel");
     assert!((volume - 16204.823683348312).abs() < 1e-6 * volume, "{volume}");
+}
+
+/// Three circles about one axis, 20, 12 and 20 mm in radius at heights 0, 16 and 160: a new loft is
+/// nowhere thinner than its narrowest circle, so it holds more than a cylinder of that radius,
+/// pi 12^2 160 = 72382 mm3, and less than one of the widest, 201062 mm3. The builds on scx before the
+/// rules (`skin_rules`) pinched it to a neck about half a millimetre wide (40924 mm3, scx's
+/// `docs/17-loft-decisions.md`); saved by one, it keeps that shape, through an edit too, and
+/// the same loft made again is a new one.
+#[test]
+fn a_new_loft_keeps_its_width_and_one_saved_on_scx_its_shape() {
+    let tube = |radius: f64| std::f64::consts::PI * radius * radius * 160.0;
+    let mut s = crate::session();
+    let mut picked = vec![];
+    for (i, (z, radius)) in [(0, 20), (16, 12), (160, 20)].into_iter().enumerate() {
+        let name = format!("Round{i}");
+        run(&mut s, "sketch.create", json!({"name": name, "plane": {"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}));
+        run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": radius}));
+        run(&mut s, "sketch.finish", json!({}));
+        picked.push(json!({"sketch": name}));
+    }
+    run(&mut s, "solid.loft", json!({"sections": picked, "body_name": "Tube", "name": "Tube loft"}));
+    let new = size(&mut s, "Tube");
+    assert!(new > tube(12.0) && new < tube(20.0), "{new}");
+
+    let mut file: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    let loft = file["features"].as_array_mut().unwrap().iter_mut().find(|f| f["type"] == "loft").unwrap();
+    assert_eq!(loft.as_object_mut().unwrap().remove("skin_rules"), Some(json!({"curve_spacing": true, "cubic_ends": true, "whole_curves": true})));
+    file["kernel"]["route"] = json!({"*": "scx"});
+    let pending = file["format_pending"].as_array_mut().unwrap();
+    pending.retain(|n| n != "loft-skin-rules");
+    let mut old = Session::new(solidcraft_doc::Document::from_json(&file.to_string()).unwrap());
+    let pinched = size(&mut old, "Tube");
+    assert!(pinched < tube(12.0), "{pinched}");
+    run(&mut old, "timeline.redefine", json!({"feature": "Tube loft", "command": "solid.loft", "params": {"sections": picked, "body_name": "Tube"}}));
+    let edited = size(&mut old, "Tube");
+    assert!((edited - pinched).abs() < 1e-9 * pinched, "an edit keeps the rules: {edited}, {pinched}");
+}
+
+/// Three squares of 40, 30 and 36 mm at heights 0, 20 and 40, the front side of the first drawn in two
+/// lines. A new loft is that of the whole squares: with half sides 20, 15 and 18 the middle one stands
+/// at `u`, its share of the way the corners go (sqrt(2 5^2 + 20^2) and sqrt(2 3^2 + 20^2)), width and
+/// height run as parabolas through the three, and the volume is the integral of 4 h^2 dz, 42954.449367
+/// mm3. A loft saved by a build on scx before `whole_curves`, and one saved on solidcore, counts the
+/// cut as it did when it was made (0.79.0 and round 59: 42955.657752 mm3).
+#[test]
+fn a_new_loft_takes_a_side_in_parts_as_whole_and_a_saved_one_as_it_was() {
+    let mut s = crate::session();
+    let mut picked = vec![];
+    for (i, (z, h)) in [(0, 20), (20, 15), (40, 18)].into_iter().enumerate() {
+        let name = format!("Square{i}");
+        run(&mut s, "sketch.create", json!({"name": name, "plane": {"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}));
+        let mut points = vec![json!([-h, -h])];
+        if i == 0 {
+            points.push(json!([0, -h]));
+        }
+        points.extend([json!([h, -h]), json!([h, h]), json!([-h, h])]);
+        run(&mut s, "sketch.line", json!({"points": points, "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        picked.push(json!({"sketch": name}));
+    }
+    run(&mut s, "solid.loft", json!({"sections": picked, "body_name": "Tube", "name": "Tube loft"}));
+    let (whole, cut) = (42954.449366937, 42955.657752490);
+    let new = size(&mut s, "Tube");
+    assert!((new - whole).abs() < 1e-5, "{new}");
+    for (kernel, rules) in [("scx", json!({})), ("solidcore", json!({"curve_spacing": true, "cubic_ends": true}))] {
+        let mut file: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+        let loft = file["features"].as_array_mut().unwrap().iter_mut().find(|f| f["type"] == "loft").unwrap();
+        loft.as_object_mut().unwrap().remove("skin_rules");
+        file["kernel"]["route"] = json!({"*": kernel});
+        file["format_pending"].as_array_mut().unwrap().retain(|n| n != "loft-skin-rules");
+        let mut old = Session::new(solidcraft_doc::Document::from_json(&file.to_string()).unwrap());
+        let saved: Value = serde_json::from_str(&old.doc.to_json()).unwrap();
+        let loft = saved["features"].as_array().unwrap().iter().find(|f| f["type"] == "loft").unwrap();
+        assert_eq!(loft.get("skin_rules").cloned().unwrap_or(json!({})), rules, "{kernel}");
+        let again = size(&mut old, "Tube");
+        assert!((again - cut).abs() < 1e-5, "{kernel}: {again}");
+    }
 }
 
 /// Makes every loft of a saved design one of before `measured_spacing`.

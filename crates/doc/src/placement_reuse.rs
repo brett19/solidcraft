@@ -749,6 +749,7 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
             angle_along_end: _,
             angle_by_normals: _,
             measured_ends: _,
+            skin_rules: _,
         } => {
             no_attachments(f)
                 && target_features.is_empty()
