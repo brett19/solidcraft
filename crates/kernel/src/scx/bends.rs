@@ -53,7 +53,7 @@ impl InputCorners {
         Self {
             at: curve_corners(curves),
             tight: curves.iter().flat_map(|(c, over)| tight_bends(c, *over)).collect(),
-            ends: curves.iter().flat_map(|(c, over)| ends_of(c, *over)).filter_map(|(p, d)| (d.len() > 0.0).then(|| (p, d / d.len()))).collect(),
+            ends: curves.iter().flat_map(|(c, over)| ends_of(c, *over)).filter(|&(_, d)| d.len() > 0.0).map(|(p, d)| (p, d / d.len())).collect(),
             ..Self::default()
         }
     }
