@@ -1,6 +1,6 @@
 # Names of the public maths of scx's base crates (SCX_BASE in xtask/src/layers.rs, scx's
-# layers.txt [base]) that app crates must not define again, one a line: `<name> <file under
-# ../scx/crates>:<item>`, the item the name copies; the file must be in a base crate. `cargo xtask
+# layers.txt [base]) that app crates must not define again, one a line: `<name>
+# <crate>/<path in it>:<item>`, the item the name copies; the file must be in a base crate. `cargo xtask
 # maths-copies` (xtask/src/maths_copies.rs) fails when a non-test function or type in an app crate
 # has one of these names and xtask/maths-copies.txt does not list it, when a home here defines no
 # such item, and when a home is outside the base crates. A copy under another name (`det3` for

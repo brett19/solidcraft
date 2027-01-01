@@ -33,6 +33,6 @@ The kernel is `solidcore/`. Where code goes is in `.agents/skills/solidcraft-lay
 
 ## The PR
 - A kernel result change is not a changed default: write `Changes a default: no`.
-- Result numbers are scx's results epoch (`crates/kernel/src/result_versions.rs`): another result from the adapter alone changes the feature's `fingerprint()` in `crates/doc/src/eval.rs`.
+- Result numbers are taken from which scx the build has (`crates/kernel/src/result_versions.rs`): another result from the adapter alone changes the feature's `fingerprint()` in `crates/doc/src/eval.rs`.
 - Give expected and measured values, and the unit or rig results before and after.
 - Follow `solidcore/AGENTS.md` and its reference docs for the area.

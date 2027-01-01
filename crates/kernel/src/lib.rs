@@ -1882,25 +1882,38 @@ mod trimmed_face_mesh_tests;
 #[cfg(feature = "backend-occt")]
 pub use route::foreign;
 
-/// scx's results epoch (`scx_epoch::KEY`): the digest scx keeps of its own kernel source, which
-/// keys caches of its results.
-#[must_use]
-pub fn scx_epoch() -> String {
-    scx_epoch::KEY.to_string()
+static SCX_KEY: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Records which scx the running program was built with, for [`scx_key`]. Each program stamps it in
+/// its own build script (apps/solidcraft-cli/evaluation_source.rs) and calls this when it starts, so
+/// another `Cargo.lock` rebuilds the program, not this crate and every crate above it. The first
+/// call wins.
+pub fn set_scx_key(key: &'static str) {
+    let _ = SCX_KEY.set(key);
 }
 
-/// What a stored result of this build's kernel is keyed by: [`scx_epoch`], and the digest of the
+/// Which scx the running program was built with, recorded by [`set_scx_key`]: its version and a
+/// digest of what fixes its code. `"unknown"` when no program set one (a test, an example) or the
+/// build could not tell.
+#[must_use]
+pub fn scx_key() -> &'static str {
+    SCX_KEY.get().copied().unwrap_or("unknown")
+}
+
+/// What a stored result of this build's kernel is keyed by: [`scx_key`], and the digest of the
 /// reader of bodies saved before scx ([`solidcraft_solidcore_compat::SOURCE`]), which is not scx's
-/// source and can make another body of an old record while scx stays the same.
+/// source and can make another body of an old record while scx stays the same. An `unknown` scx is
+/// written as that word, so a design saves the same every time; whoever reads it takes no result by
+/// it ([`result_versions::from_tag`]), nor a body this run did not store itself.
 #[must_use]
 pub fn results_key() -> String {
-    results_key_of(&scx_epoch(), solidcraft_solidcore_compat::SOURCE)
+    results_key_of(scx_key(), solidcraft_solidcore_compat::SOURCE)
 }
 
-/// [`results_key`] of the scx epoch and the reader given.
+/// [`results_key`] of the scx key and the reader given.
 #[must_use]
-pub fn results_key_of(scx_epoch: &str, reader: &str) -> String {
-    format!("{scx_epoch} reader {reader}")
+pub fn results_key_of(scx_key: &str, reader: &str) -> String {
+    format!("{scx_key} reader {reader}")
 }
 
 /// The selected geometry backend for this process, including the opt-in measurement backend: its

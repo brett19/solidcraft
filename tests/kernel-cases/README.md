@@ -288,7 +288,7 @@ and evaluates the rest. So the rig also compares each case's features, on pull r
 fingerprint, tag and a digest of the bodies after the feature, read from what the commands already
 computed) with main's: up to the first feature whose fingerprint or numbers differ, a feature whose
 bodies changed fails, and no acceptance covers it. The message names the families the feature
-called. Every family's number is scx's results epoch (`crates/kernel/src/result_versions.rs`), so
+called. Every family's number is taken from which scx the build has (`crates/kernel/src/result_versions.rs`), so
 it changes with scx alone: if the adapter or the feature's own code changed and scx did not, change
 the feature's fingerprint in `fingerprint()` (`crates/doc/src/eval.rs`).
 A main run from before the check recorded no features, so it checks nothing then.

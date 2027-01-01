@@ -28,21 +28,37 @@ a copy of a design before you save it with one: main can't be relied on to open 
 
 ## Building and testing it
 
-The branch takes scx from a checkout beside it, `../scx` (the paths are in the root `Cargo.toml`):
+The branch takes scx from crates.io, every crate at one exact version (the pins are in the root `Cargo.toml`):
 
 ```sh
 git clone -b scx-prototype https://github.com/brett19/solidcraft
-git clone https://github.com/tangency-labs/scx
-git -C scx checkout <commit>      # the one the newest prerelease names
 cd solidcraft
 cargo run --release -p solidcraft
 cargo test --profile ci -p solidcraft-kernel
 cargo xtask test                  # everything
 ```
 
-What else a build needs is in [building.md](building.md). To try a change to scx, edit `../scx` and build
-again. Results stored by another state of scx are then computed anew. A newer scx may need changes here
-before it builds.
+What else a build needs is in [building.md](building.md). A newer scx may need changes here before it
+builds.
+
+## Building on another scx
+
+To move to a newly published scx, change the version of every `scx-*` line in the root `Cargo.toml` and
+run `cargo metadata --format-version 1 > /dev/null` to bring `Cargo.lock` along.
+
+To try an scx change before it is published:
+
+1. Check scx out anywhere, for example at `../scx`, on the commit wanted.
+2. `cargo xtask scx-patch ../scx` writes one `[patch.crates-io]` block for every scx crate the build
+   needs, sets the pinned version to the checkout's, and updates `Cargo.lock`. Cargo leaves a patch out
+   with only a warning when the versions don't fit; the command then fails and puts both files back,
+   and `cargo xtask layers` fails too.
+3. Build and test. Saved results are keyed by the content of the checkout, so an edit in it evaluates
+   designs again.
+4. `cargo xtask scx-patch --off` before merging: a branch with the block builds only beside that checkout.
+
+`cargo xtask layers` checks our list of scx's base crates against scx's `layers.txt` only while such a
+checkout is patched in: the published packages don't have the file, and the command says so.
 
 ## Where things stand
 

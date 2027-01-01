@@ -188,7 +188,7 @@ pub(crate) fn needs_confirming(pr: &Value, base: &Value) -> bool {
 /// run's and the confirming runs' (only the first when it needed no confirming).
 /// The result-version check: a feature whose result this build makes otherwise than main, with the
 /// same inputs, must carry another result number (`RESULT_VERSIONS` in
-/// crates/kernel/src/result_versions.rs: scx's results epoch, which changes with scx) or another
+/// crates/kernel/src/result_versions.rs: taken from which scx the build has) or another
 /// fingerprint (`fingerprint()` in crates/doc/src/eval.rs). A model saved by one build is taken by another up to the
 /// first feature whose fingerprint differs or whose tag holds a number the other build does not
 /// have; past it everything is evaluated again, so only features before it are checked: the first
@@ -224,7 +224,7 @@ pub(crate) fn unversioned(pr: &Value, base: &Value) -> Option<String> {
             let names: Vec<&str> = tag.keys().map(String::as_str).collect();
             format!(
                 "result changed without a new result number: feature {} ({name}) makes other bodies than on main from the same inputs, \
-                 and the kernel families it calls keep their numbers ({}; each is scx's results epoch, so scx is unchanged), so a \
+                 and the kernel families it calls keep their numbers ({}; each is taken from which scx the build has, so scx is unchanged), so a \
                  design saved by main would keep main's result for it. The adapter or the feature's own code changed: change the \
                  fingerprint (fingerprint() in crates/doc/src/eval.rs) of the feature kind whose result changed (it calls {})",
                 k + 1,
@@ -586,7 +586,7 @@ fn renumber_help(failing: &[&Finding], blocking: bool, nightly_base: Option<&str
              of every family (make, boolean, blend, offset, split, exchange, sketch) the feature used. Another build opens it at once \
              with those results, up to the first feature whose inputs or numbers differ, and evaluates the rest. Each case above makes \
              another result for a feature whose inputs and numbers are the same as on main, so a design saved by main would show \
-             main's result for it, not this build's. **What to do:** every result number is scx's results epoch \
+             main's result for it, not this build's. **What to do:** every result number is taken from which scx the build has \
              (`crates/kernel/src/result_versions.rs`), so with scx unchanged the adapter or the feature's own code made the \
              difference: change that feature kind's fingerprint in fingerprint() (crates/doc/src/eval.rs), so its features \
              are rebuilt once when designs open. {}{local}.\n",

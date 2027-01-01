@@ -57,6 +57,7 @@ pub fn command() -> Command {
 /// otherwise keeps them in the real per-user data folder.
 pub fn session() -> solidcraft_engine::Session {
     solidcraft_engine::io::set_evaluation_source(solidcraft_cli::EVALUATION_SOURCE);
+    solidcraft_engine::kernel::set_scx_key(solidcraft_cli::SCX_KEY);
     solidcraft_engine::use_import_cache_dir(kept_here().join("imports"));
     solidcraft_engine_app::session()
 }
@@ -64,6 +65,7 @@ pub fn session() -> solidcraft_engine::Session {
 /// The engine app's `session_new(doc)`, with this process's imports kept as in [`session`].
 pub fn session_new(doc: solidcraft_engine::doc::Document) -> solidcraft_engine::Session {
     solidcraft_engine::io::set_evaluation_source(solidcraft_cli::EVALUATION_SOURCE);
+    solidcraft_engine::kernel::set_scx_key(solidcraft_cli::SCX_KEY);
     solidcraft_engine::use_import_cache_dir(kept_here().join("imports"));
     solidcraft_engine_app::session_new(doc)
 }
@@ -76,6 +78,7 @@ pub fn session_opened_at(
     path: Option<&str>,
 ) -> solidcraft_engine::Session {
     solidcraft_engine::io::set_evaluation_source(solidcraft_cli::EVALUATION_SOURCE);
+    solidcraft_engine::kernel::set_scx_key(solidcraft_cli::SCX_KEY);
     solidcraft_engine::use_import_cache_dir(kept_here().join("imports"));
     solidcraft_engine_app::session_opened_at(doc, saved, path)
 }
