@@ -20977,6 +20977,68 @@ fn a_slot_left_beside_a_45_or_135_degree_flange_is_never_silent() {
     }
 }
 
+/// A flange that leans back over the base and ends a little above the wall's end face is covered by the wall
+/// like a lower one (behaviour decision 329), and the wall ends at its own top, 30 mm below the base.
+///
+/// Each mm of the flange's height is a strip 2.5 mm thick and 200 - 2.5 - 0.2 = 197.3 mm long: it stops a gap
+/// from the covering wall, whose width stays the same. So a part is its 40 mm one plus 493.25 mm³ per mm.
+/// The sums themselves are 0.80.0's volumes less the nib it leaves above the wall's top, where the
+/// wall's side, moved 2.5 mm out to the base's edge, runs on past that top:
+/// 68871.938 - 0.681, 68605.318 - 0.008, 68575.090 - 0.000 and 68856.654 - 0.411 mm³. The nib is a
+/// triangle: for a flange `lean` off the base that reaches `up` = h sin(lean) - 2.5 cos(lean), one side is
+/// s = 2.5 - (30 - up) / cos(lean), the other s / tan(lean), square to it.
+#[test]
+fn a_wall_covers_a_leaning_flange_that_ends_a_little_higher() {
+    let build = |angle: f64, height: f64, wall_first: bool| {
+        let mut s = Session::default();
+        run(
+            &mut s,
+            "sheet.manage_rules",
+            json!({"name": "S25", "thickness": "2.5 mm", "bend_radius": "2.5 mm", "k_factor": 0.44, "gap": "0.2 mm",
+                "corner_relief_shape": "round", "corner_relief": "8 mm", "active": true}),
+        );
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Base"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [200, 100]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sheet.flange", json!({"sketch": "Base", "flip": true}));
+        let mut flanges = [
+            json!({"type": "edge", "edges": [[100, 0, 0]], "height": height, "angle": format!("{angle} deg"), "position": "inside", "flip": true}),
+            json!({"type": "edge", "edges": [[0, 50, 0]], "height": "30 mm", "angle": "90 deg", "position": "inside", "flip": true}),
+        ];
+        if wall_first {
+            flanges.reverse();
+        }
+        for flange in flanges {
+            run(&mut s, "sheet.flange", flange);
+        }
+        assert!(no_errors_or_warnings(&s), "{angle}°, {height} mm, wall first {wall_first}: {:?}", s.model.results);
+        let body = &s.model.state().bodies[0].body;
+        assert!(body.validity().is_empty() && body.shell_count() == 1, "{angle}°, {height} mm, wall first {wall_first}: {:?}", body.validity());
+        s
+    };
+    for wall_first in [false, true] {
+        for (angle, height, solidcore) in
+            [(134.0, 42.43, 68871.938_121), (134.9, 42.43, 68605.317_734), (135.0, 42.43, 68575.090_007), (135.0, 43.0, 68856.653_752)]
+        {
+            let what = format!("{angle}°, {height} mm, wall first {wall_first}");
+            let (sin, cos) = (180.0 - angle).to_radians().det_sin_cos();
+            let s = 2.5 - (30.0 - (height * sin - 2.5 * cos)) / cos;
+            assert!(s > 0.0, "{what}: the wall's side would end below its top");
+            let want = solidcore - 2.5 * s * (s * cos / sin) / 2.0;
+            let mut part = build(angle, height, wall_first);
+            let got = body_volume(&mut part, "Body1");
+            assert!((got - want).abs() < 0.001, "{what}: {got}, not {want}");
+            let lower = body_volume(&mut build(angle, 40.0, wall_first), "Body1");
+            assert!((got - lower - (height - 40.0) * 2.5 * 197.3).abs() < 0.001, "{what}: {got} over {lower}");
+            // halfway through the wall, just above its top: nothing, from the base's edge to past the flange
+            let points: Vec<[f64; 3]> = (0..=120).map(|k| [1.25, f64::from(k) * 0.5, -30.0005]).collect();
+            let found = run(&mut part, "inspect.classify_points", json!({"body": "Body1", "points": points}));
+            let classes: Vec<&str> = found["results"].as_array().into_iter().flatten().filter_map(|r| r["class"].as_str()).collect();
+            assert!(classes.len() == points.len() && classes.iter().all(|c| *c == "outside"), "{what}: {classes:?}");
+        }
+    }
+}
+
 /// #34871: `sheet-mitred-flange-overhang-0.69.0.sc` is the `outside` edge flange above, saved
 /// with its model by the 0.69.0 release, before unsupported slanted overhangs past a bend end were
 /// trimmed: 82498.777 mm³ across two shells (including the loose `2.5 × 2.5 × 2.5 / 2 = 7.8125` mm³

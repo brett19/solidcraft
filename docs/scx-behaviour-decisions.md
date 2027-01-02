@@ -2771,6 +2771,16 @@ Each entry says:
 - **Decided:** the port coordinator, 2027-01-02.
 - **Tests:** doc `a_slot_the_kernel_leaves_in_a_corner_is_told`; window `a_flange_corners_slot_note_is_translated_with_its_place_and_reason`.
 
+### 329. A wall that covers a leaning flange ends at its own top
+- **The case:** a 90 degree wall beside a flange that leans back over the base, where the flange ends about as high as the wall: 42.43 or 43 mm at 135 degrees beside a wall of 30 mm. The wall's side is moved out by the sheet's thickness to cover the flange's end, and runs on past the wall's top there.
+- **On solidcore (0.80.0):** the wall gets a nib above its top at that corner: 0.411 mm³ with 43 mm at 135 degrees, 0.681 mm³ with 42.43 mm at 134 degrees.
+- **Before:** the flat's outline went out to the moved side and back along the same line. scx refuses an outline that crosses itself, so the corner kept its slot, without a word.
+- **Now:** the moved side ends on the line of the wall's top. The flange's end is covered, and nothing of the wall is above its top.
+- **Why:** the wall's height is what was asked for. By hand, each mm of the flange's height adds a strip of 2.5 x 197.3 mm² to the part, and solidcore's volume is over that by the nib.
+- **Saved designs:** one that SolidCraft saved with such a nib is smaller by it when it is rebuilt.
+- **Decided:** the port, 2027-01-02.
+- **Tests:** sheet metal `a_rips_edge_past_the_walls_top_ends_on_the_top`; engine `a_wall_covers_a_leaning_flange_that_ends_a_little_higher`.
+
 ### 301. The rebuild of a design another version saved can be stopped, and the design stays savable (APP-271)
 - **The case:** a design saved by another version, or by SolidCraft on solidcore, shows at once with the shapes in its file, and is rebuilt beside the window once that is idle. The rebuild had no row in the operations panel and no Cancel, and every save waited for it. With a star swept with a full turn of twist and rounded on all edges, round 57 took over 25 minutes.
 - **Now:** the rebuild has the row "Rebuilding the design" in the operations panel, with its progress and an X. A save that waits for it can be cancelled: it ends at once, writes nothing, and the rebuild goes on.

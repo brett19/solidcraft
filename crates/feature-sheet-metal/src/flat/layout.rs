@@ -963,12 +963,18 @@ fn part(s: &Seg2, t0: f64, t1: f64) -> Seg2 {
 /// is the rip's that made the corner: `a`'s where both are rips' and it carries `a` on. `twice`
 /// where `b` runs on round the loop to `a` again, so that the two are joined at both their ends.
 fn join(a: &mut Stretch, b: &mut Stretch, far: f64, twice: bool) {
+    // Each step dropped makes a stretch an edge shorter.
+    while !joined(a, b, far, twice) {}
+}
+
+/// [`join`], until an edge is in its way: false where it only dropped one (see [`short_step`]).
+fn joined(a: &mut Stretch, b: &mut Stretch, far: f64, twice: bool) -> bool {
     let (Some(&(last, from_a)), Some(&(first, from_b))) = (a.last(), b.first()) else {
-        return;
+        return true;
     };
     let (pa, pb) = (last.end(), first.start());
     if pa.dist(pb) <= ON_OUTLINE {
-        return;
+        return true;
     }
     let made = |x: EdgeFrom, y: EdgeFrom| if matches!(x, EdgeFrom::Rip(_)) { x } else { y };
     let gap = pa.dist(pb);
@@ -992,23 +998,35 @@ fn join(a: &mut Stretch, b: &mut Stretch, far: f64, twice: bool) {
     if let Some((ia, u, ib, v, _)) = nearest(crossings(&segs(a), &segs(b)).into_iter().filter(here).collect(), CROSSING_LIMIT) {
         trim_end(a, ia, u);
         trim_start(b, ib, v);
-        return;
+        return true;
+    }
+    // The step a wall's outline takes past the end of a slanted rip runs the way the rip's new edge
+    // is moved, but ends short of it where the wall's top comes first. Joined as it is, the outline
+    // would go out to the new edge and back along the same line; the new edge meets the top instead.
+    let rip = |x: EdgeFrom| matches!(x, EdgeFrom::Rip(_));
+    if b.len() > 1 && rip(from_a) && !rip(from_b) && matches!(first, Seg2::Line { .. }) && short_step(pb, first.end(), pa) {
+        b.remove(0);
+        return false;
+    }
+    if a.len() > 1 && rip(from_b) && !rip(from_a) && matches!(last, Seg2::Line { .. }) && short_step(pa, last.start(), pb) {
+        a.pop();
+        return false;
     }
     let (Some(ta), Some(tb)) = (last.end_tangent().normalized(), first.start_tangent().normalized()) else {
         a.push((Seg2::Line { a: pa, b: pb }, made(from_a, from_b)));
-        return;
+        return true;
     };
     // `a` carried on to `b`'s first edge.
     if let Some((_, _, _, v, x)) = nearest(crossings(&[Seg2::Line { a: pa, b: pa + ta * far }], &[first]), MITER_LIMIT) {
         a.push((Seg2::Line { a: pa, b: x }, made(from_a, from_b)));
         trim_start(b, 0, v);
-        return;
+        return true;
     }
     // `b` carried back to `a`'s last edge.
     if let Some((_, u, _, _, x)) = nearest(crossings(&[last], &[Seg2::Line { a: pb - tb * far, b: pb }]), MITER_LIMIT) {
         trim_end(a, a.len() - 1, u);
         push_front(b, (Seg2::Line { a: x, b: pb }, made(from_b, from_a)));
-        return;
+        return true;
     }
     // Both carried on, to where they meet; else a step across.
     let across = ta.cross(tb);
@@ -1018,10 +1036,19 @@ fn join(a: &mut Stretch, b: &mut Stretch, far: f64, twice: bool) {
             let x = pa + ta * u;
             a.push((Seg2::Line { a: pa, b: x }, made(from_a, from_b)));
             push_front(b, (Seg2::Line { a: x, b: pb }, made(from_b, from_a)));
-            return;
+            return true;
         }
     }
     a.push((Seg2::Line { a: pa, b: pb }, made(from_a, from_b)));
+    true
+}
+
+/// Whether the straight edge from the corner `from` to `to` runs straight toward `across`, the other
+/// end to join there, and stops short of it.
+fn short_step(from: Vec2, to: Vec2, across: Vec2) -> bool {
+    let Some(way) = (across - from).normalized() else { return false };
+    let step = to - from;
+    step.dot(way) > ON_OUTLINE && (across - to).dot(way) > ON_OUTLINE && way.cross(step).abs() <= ON_OUTLINE
 }
 
 /// `a` ending at parameter `u` of its edge `ia`.
@@ -3014,7 +3041,7 @@ mod tests {
     use solidcraft_math::det::DetMath;
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-    use super::{JointFrame, band_extent, crossings, crossings_of, meetings, prune};
+    use super::{EdgeFrom, JointFrame, band_extent, crossings, crossings_of, join, meetings, prune};
     use crate::flat::Rigid2;
     use solidcraft_math::prelude::*;
     use solidcraft_values::Vec2;
@@ -3073,6 +3100,31 @@ mod tests {
         let top = band_extent(&region, &Rigid2::IDENTITY, &frame, -6.0, 1.0, 0.0);
         let reach = 93.0 + (5.0 + 4e-6 - 1e-12) / 3.0;
         assert!(near(&top, (0.0, reach), 1e-9), "{top:?}");
+    }
+
+    /// A wall's side slants 45 degrees up to (10, 10), where its rip ends, and its top is at y = 12. The
+    /// rip's new edge lies 3√2 further out, from (-3, 3) to (7, 13), past the top. So the step out from
+    /// (10, 10) ends on the top, at (8, 12), 1√2 short of the new edge, and the new edge meets the top's
+    /// line at (6, 12): nothing of the wall is above y = 12, and the outline runs along no line twice.
+    /// The same the other way round.
+    #[test]
+    fn a_rips_edge_past_the_walls_top_ends_on_the_top() {
+        let line = |a: (f64, f64), b: (f64, f64)| Seg2::Line { a: Vec2::new(a.0, a.1), b: Vec2::new(b.0, b.1) };
+        let rip = [(line((-3.0, 3.0), (7.0, 13.0)), EdgeFrom::Rip(0))];
+        let wall = [(line((10.0, 10.0), (8.0, 12.0)), EdgeFrom::Own(1)), (line((8.0, 12.0), (30.0, 12.0)), EdgeFrom::Own(2))];
+        let turned = |s: &[(Seg2, EdgeFrom)]| s.iter().rev().map(|(s, from)| (s.reversed(), *from)).collect::<Vec<_>>();
+        for way_back in [false, true] {
+            let (mut a, mut b) = if way_back { (turned(&wall), turned(&rip)) } else { (rip.to_vec(), wall.to_vec()) };
+            join(&mut a, &mut b, 100.0, false);
+            let mut edges: Vec<Seg2> = a.iter().chain(&b).map(|e| e.0).collect();
+            if way_back {
+                edges = edges.iter().rev().map(Seg2::reversed).collect();
+            }
+            let corners: Vec<Vec2> = edges.iter().map(Seg2::start).chain(edges.last().map(Seg2::end)).collect();
+            assert!(edges.windows(2).all(|w| w[0].end().dist(w[1].start()) < 1e-9), "{way_back}: {edges:?}");
+            let want = [(-3.0, 3.0), (6.0, 12.0), (8.0, 12.0), (30.0, 12.0)].map(|(x, y)| Vec2::new(x, y));
+            assert!(corners.len() == want.len() && corners.iter().zip(&want).all(|(p, q)| p.dist(*q) < 1e-9), "{way_back}: {corners:?}");
+        }
     }
 
     /// Two crossings inside one sixteenth of a curve are both found. The parabola from

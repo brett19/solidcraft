@@ -520,3 +520,4 @@ The groups are those of section 1. The figures above don't count these rows.
 | Drawings | A hatch runs up to round holes anywhere in its region; scx takes them only about the centre of a round outline. | B | 324 |
 | Shell | A shell to the outside keeps the body grown around the part, with its warning, where the kernel's own shell comes out faulty. | B | 325 |
 | Sheet metal | A flange warns where the kernel's refusal leaves a slot in its corner with a wall. | A | 326 |
+| Sheet metal | A wall that covers a leaning flange's end stops at its own top, where solidcore leaves a nib above it. | C | 329 |
