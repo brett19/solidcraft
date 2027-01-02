@@ -1,4 +1,4 @@
-//! The scx kernel: SolidCraft's kernel (docs/scx-value-types.md, "the swap"). Every B-rep body
+//! The scx kernel: SolidCraft's kernel (docs/scx-prototype.md). Every B-rep body
 //! SolidCraft makes is an [`ScxBody`], held behind [`HeldBody`]. Operations with a held-seam
 //! method run here through [`HeldKernel`]; kernel code outside the seam reaches the scx body
 //! directly through `Body::scx`. A body is never re-encoded while scx works on it: an operation
@@ -12,8 +12,8 @@
 #![forbid(unsafe_code)]
 
 use solidcraft_math::det::DetMath as _;
+pub(crate) mod bends;
 pub(crate) mod findings;
-pub(crate) mod gaps;
 pub mod handover;
 pub(crate) mod history;
 pub(crate) mod many_faces;
@@ -21,7 +21,9 @@ pub(crate) mod ops;
 pub(crate) mod picks;
 pub(crate) mod pipe;
 pub(crate) mod queries;
+mod saved_corners;
 mod saved_trims;
+pub(crate) mod told;
 pub(crate) mod warned;
 
 use std::sync::Arc;
@@ -66,6 +68,9 @@ pub struct ScxBody {
     /// A sweep whose walls fold through themselves round a bend tighter than the profile
     /// (`scx_paths::SweepFold::Allow`): only a cut may take it, by `scx_paths::combine_folded`.
     pub(crate) folded: Option<Arc<scx_make::Made<scx_paths::PathSwept>>>,
+    /// Every crease of the body has been looked at for a place where it turns over
+    /// ([`split_crease_turns`]): the next Boolean looks only at those it makes or changes.
+    pub(crate) creases_read: bool,
 }
 
 /// A body's live face, edge and vertex ids in id order ([`ScxBody::ids`]). SolidCraft's face,
@@ -153,6 +158,7 @@ impl ScxBody {
             joins: std::sync::OnceLock::new(),
             display_holes: Arc::default(),
             folded: None,
+            creases_read: false,
         }
     }
 
@@ -165,6 +171,7 @@ impl ScxBody {
             joins: std::sync::OnceLock::new(),
             display_holes: Arc::default(),
             folded: None,
+            creases_read: false,
         }
     }
 
@@ -193,6 +200,7 @@ impl ScxBody {
             joins: self.joins.clone(),
             display_holes: Arc::clone(&self.display_holes),
             folded: self.folded.clone(),
+            creases_read: self.creases_read,
         })
     }
 }
@@ -277,6 +285,14 @@ impl HeldBody for ScxBody {
     fn face_sense(&self, face: u64) -> Option<Result<bool, BackendError>> {
         queries::face_sense(self, face)
     }
+    fn use_curve_info(&self, face: u64, loop_index: usize, use_index: usize) -> Option<solidcraft_kernel_api::UseCurveInfo> {
+        let face = *self.ids().faces.get(usize::try_from(face).ok()?)?;
+        crate::body_questions::use_curve_info(self.brep(), face, loop_index, use_index)
+    }
+    fn use_curve_uv(&self, face: u64, loop_index: usize, use_index: usize, parameter: f64) -> Option<[f64; 2]> {
+        let face = *self.ids().faces.get(usize::try_from(face).ok()?)?;
+        crate::body_questions::use_curve_uv(self.brep(), face, loop_index, use_index, parameter)
+    }
     fn edge_tolerance(&self, edge: u64) -> Option<Result<f64, BackendError>> {
         queries::edge_tolerance(self, edge)
     }
@@ -326,6 +342,15 @@ pub fn with_cx_within<T>(most: u64, f: impl FnOnce(&mut scx_brep::op::Cx<'_>) ->
     with_cx_limit(work_budget().min(most), f)
 }
 
+/// [`with_cx`] with at most `left` units of work, less what it took afterwards: for one step that
+/// calls scx several times, such as a refused shell that looks for a thinner wall. All its calls
+/// together then take what one call may (behaviour decision 305).
+pub fn with_cx_sharing<T>(left: &std::cell::Cell<u64>, f: impl FnOnce(&mut scx_brep::op::Cx<'_>) -> T) -> T {
+    let (out, used) = with_cx_counted(work_budget().min(left.get()), f);
+    left.set(left.get().saturating_sub(used));
+    out
+}
+
 /// `f` run with a context for one scx call: a fresh document, [`work_budget`], and the stop of
 /// the SolidCraft work over this thread ([`call_stop`]). Running out of the token's work limit
 /// stops the token.
@@ -334,14 +359,20 @@ pub fn with_cx<T>(f: impl FnOnce(&mut scx_brep::op::Cx<'_>) -> T) -> T {
 }
 
 fn with_cx_limit<T>(limit: u64, f: impl FnOnce(&mut scx_brep::op::Cx<'_>) -> T) -> T {
+    with_cx_counted(limit, f).0
+}
+
+/// What `f` gives with at most `limit` units of work, and the units it took: `limit` where it ran out.
+fn with_cx_counted<T>(limit: u64, f: impl FnOnce(&mut scx_brep::op::Cx<'_>) -> T) -> (T, u64) {
     let doc = Document::default();
     let stop = call_stop();
     let settings = scx_brep::op::Settings::new().with_budget(limit).with_proofs(proofs());
     let mut scratch = scx_brep::op::Scratch::new();
     let out = f(&mut scx_brep::op::Cx::new(&doc, &settings, &mut scratch, &stop, &scx_brep::op::NoTrace));
     // A step that ran out of the work and failed charges nothing: the scratch counts it.
-    account(if scratch.overruns() > 0 { limit } else { scratch.charged() }, limit);
-    out
+    let used = if scratch.overruns() > 0 { limit } else { scratch.charged() };
+    account(used, limit);
+    (out, used)
 }
 
 /// scx's proofs for this thread's rigor: "Certify geometry" off ([`crate::rigor::Rigor::Fast`])
@@ -372,6 +403,17 @@ pub struct WorkBudget {
 pub fn budget() -> WorkBudget {
     let limit = work_budget();
     WorkBudget { budget: scx_num::budget::Budget::new(limit), limit }
+}
+
+impl WorkBudget {
+    /// The answer of a read of a body under this budget, `None` where it has none. A read that ran
+    /// out of the work may leave that uncounted; it is counted here, so that the token is spent.
+    pub(crate) fn answer<T>(&mut self, read: Result<T, scx_bodyq::BodyqError>) -> Option<T> {
+        if matches!(read, Err(scx_bodyq::BodyqError::Exhausted { .. })) {
+            self.budget.record(self.limit);
+        }
+        read.ok()
+    }
 }
 
 impl std::ops::Deref for WorkBudget {
@@ -428,6 +470,16 @@ pub(crate) fn vector(v: [f64; 3]) -> XVec3 {
     XVec3::new(v[0], v[1], v[2])
 }
 
+/// scx's error of a primitive `what`: sizes that make no solid are wrong input, and anything else is
+/// told by its kind ([`told::told`]).
+fn not_made(what: &str, e: scx_make::MakeError) -> BackendError {
+    use scx_num::error::ErrorKind;
+    match e.kind() {
+        ErrorKind::Refused => BackendError::Invalid(format!("{what}: {e}")),
+        kind => told::told(what, kind, e),
+    }
+}
+
 /// A frame at `origin` with z along `z` and any x.
 pub(crate) fn frame_along(origin: [f64; 3], z: [f64; 3]) -> Result<Frame, BackendError> {
     let hint = if z[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
@@ -442,7 +494,7 @@ pub(crate) fn held(body: ScxBody) -> Arc<dyn HeldBody> {
 /// the operation edited) from scx's `changes`: what every operation returns.
 pub(crate) fn made(body: scx_brep::Brep, changes: &scx_brep::Changes, operands: &[&ScxBody]) -> Result<Arc<dyn HeldBody>, BackendError> {
     let mut b = ScxBody::hold(body);
-    b.history = Some(history::of(&b, changes, operands));
+    b.history = Some(history::of(&b, changes, operands)?);
     Ok(held(b))
 }
 
@@ -504,7 +556,7 @@ impl HeldKernel for ScxKernel {
                             roles.push((m.faces.top, FaceOrigin::Cap { end: true }));
                             (m.body, roles)
                         })
-                        .map_err(|e| failed("block", e))
+                        .map_err(|e| not_made("the box", e))
                 }
                 Primitive::Cylinder { base, axis, radius, height } => {
                     // SolidCraft's frame for the axis, its x turned to where SolidCraft starts its
@@ -531,19 +583,23 @@ impl HeldKernel for ScxKernel {
                             ];
                             (m.body, roles)
                         })
-                        .map_err(|e| failed("cylinder", e))
+                        .map_err(|e| not_made("the cylinder", e))
                 }
                 Primitive::Sphere { center, radius } => {
                     let f = frame_along(v(center), [0.0, 0.0, 1.0])?;
                     scx_make::sphere(&f, Length::from_mm(radius), cx)
                         .map(|m| (m.body, vec![(m.faces.face, FaceOrigin::Profile { segment: 0 })]))
-                        .map_err(|e| failed("sphere", e))
+                        .map_err(|e| not_made("the sphere", e))
                 }
                 Primitive::Torus { center, major, minor } => {
+                    // scx makes a ring whose tube meets its own axis; SolidCraft takes none, as main's.
+                    if major <= minor {
+                        return Err(BackendError::Invalid("torus needs major > minor > 0".into()));
+                    }
                     let f = frame_along(v(center), [0.0, 0.0, 1.0])?;
                     scx_make::torus(&f, Length::from_mm(major), Length::from_mm(minor), cx)
                         .map(|m| (m.body, vec![(m.faces.face, FaceOrigin::Profile { segment: 0 })]))
-                        .map_err(|e| failed("torus", e))
+                        .map_err(|e| not_made("the torus", e))
                 }
             }
         });
@@ -578,19 +634,21 @@ impl HeldKernel for ScxKernel {
                 if done.body.faces().len() == 0 {
                     return Ok(None);
                 }
-                let (body, changes) = split_crease_turns(done.body, done.changes);
-                let mut made = ScxBody::hold(body);
-                made.history = Some(history::of(&made, &changes, &[a, b]));
+                let (body, changes, creases_read) = split_crease_turns(done.body, done.changes, a.creases_read.then_some(&a.body));
+                let mut made = ScxBody { creases_read, ..ScxBody::hold(body) };
+                made.history = Some(history::of(&made, &changes, &[a, b])?);
                 return Ok(Some(held(made)));
             }
-            let done = with_cx(|cx| {
+            let (done, whole) = with_cx(|cx| {
                 let (sa, sb) = squeezed_operands(&a.body, &b.body, cx).map_err(|e| failed("boolean: squeezing the operands", e))?;
+                // A squeeze takes edges away: with as many as before, `a` is as it was given.
+                let whole = sa.edges().len() == a.body.edges().len();
                 if !sheet_a && !sheet_b {
-                    return scx_boolean::boolean(&sa, &sb, op, cx).map_err(|e| boolean_failed(e, [&sa, &sb]));
+                    return scx_boolean::boolean(&sa, &sb, op, cx).map(|d| (d, whole)).map_err(|e| boolean_failed(e, [&sa, &sb]));
                 }
                 let (solid, faces) = sheet_rule(op, sheet_a, sheet_b);
                 let rule = scx_boolean::Rule { solid: &*solid, faces: scx_boolean::Faces::Where(&*faces) };
-                scx_boolean::combine(&sa, &sb, &rule, cx).map_err(|e| boolean_failed(e, [&sa, &sb]))
+                scx_boolean::combine(&sa, &sb, &rule, cx).map(|d| (d, whole)).map_err(|e| boolean_failed(e, [&sa, &sb]))
             })?;
             // Said by `pinched_boolean`, for a result that is one solid.
             let pinched = |k: &scx_brep::op::WarningKind| matches!(k, scx_brep::op::WarningKind::Pinched { .. });
@@ -599,9 +657,9 @@ impl HeldKernel for ScxKernel {
             if done.body.faces().len() == 0 {
                 return Ok(None);
             }
-            let (body, changes) = split_crease_turns(done.body, done.changes);
-            let mut made = ScxBody::hold(body);
-            made.history = Some(history::of(&made, &changes, &[a, b]));
+            let (body, changes, creases_read) = split_crease_turns(done.body, done.changes, (whole && a.creases_read).then_some(&a.body));
+            let mut made = ScxBody { creases_read, ..ScxBody::hold(body) };
+            made.history = Some(history::of(&made, &changes, &[a, b])?);
             Ok(Some(held(made)))
         })())
     }
@@ -840,10 +898,13 @@ pub(crate) struct OpenedSaved {
     pub(crate) edges: bool,
     /// Whether the record trims a face further than once round its surface ([`saved_trims`]).
     pub(crate) past_a_turn: bool,
+    /// How far (mm) the record leaves an edge short of its corner, where that is no tolerance
+    /// ([`saved_corners`]); `None` for a record whose edges reach their corners.
+    pub(crate) open_corner: Option<f64>,
 }
 
 /// A body saved by SolidCraft before scx (solidcore's saved form, `SCBREP05` bytes, in old
-/// design files), opened by `scx_import_sc` and held as scx holds it. Opening may join, cut or
+/// design files), opened by `solidcraft_solidcore_compat` and held as scx holds it. Opening may join, cut or
 /// drop faces and edges of the record; whether it did is told from the ids each of them was built
 /// with, never from the counts alone.
 pub(crate) fn read_saved(bytes: &[u8]) -> Result<OpenedSaved, BackendError> {
@@ -851,8 +912,10 @@ pub(crate) fn read_saved(bytes: &[u8]) -> Result<OpenedSaved, BackendError> {
     fn same<I: scx_brep::Tracked>(built: &[I], changes: &scx_brep::EntityChanges<I>, held: &[I]) -> bool {
         built.len() == held.len() && built.iter().zip(held).all(|(b, h)| b == h && (changes.is_empty() || changes.kept(*b) == [*h]))
     }
-    let read = scx_import_sc::read(bytes, &scx_import_sc::Limits::FORMAT).map_err(|e| failed("scx_import_sc::read", e))?;
-    let opened = with_cx(|cx| scx_import_sc::open(&read.solid, scx_import_sc::Trust::Heal, cx)).map_err(|e| failed("scx_import_sc::open", e))?;
+    let read = solidcraft_solidcore_compat::read(bytes, &solidcraft_solidcore_compat::Limits::FORMAT)
+        .map_err(|e| failed("solidcraft_solidcore_compat::read", e))?;
+    let opened = with_cx(|cx| solidcraft_solidcore_compat::open(&read.solid, solidcraft_solidcore_compat::Trust::Heal, cx))
+        .map_err(|e| failed("solidcraft_solidcore_compat::open", e))?;
     let body = ScxBody::hold(opened.body);
     // The edges the build adds for poles come after the record's own, and make the lengths differ.
     let faces = same(&opened.index.faces, &opened.changes.faces, &body.ids().faces);
@@ -864,7 +927,8 @@ pub(crate) fn read_saved(bytes: &[u8]) -> Result<OpenedSaved, BackendError> {
         body.ids().faces.len(),
         body.ids().edges.len()
     );
-    Ok(OpenedSaved { body, faces, edges, past_a_turn: saved_trims::past_a_turn(&read.solid) })
+    let open_corner = saved_corners::open_corner(&read.solid, &opened.index.vertices, &opened.report.raised);
+    Ok(OpenedSaved { body, faces, edges, past_a_turn: saved_trims::past_a_turn(&read.solid), open_corner })
 }
 
 /// For measurement: the scx body a held body is, if scx holds it.
@@ -1023,15 +1087,26 @@ pub fn surface_kinds(body: &dyn HeldBody) -> Vec<String> {
 /// nowhere ([`scx_bodyq::cylinders_touch`]: their normals are never parallel). The cuts only add
 /// vertices on edges, which the result is whole without, so where one fails the result stands
 /// as it was. The changes are the boolean's and then the cuts', over the boolean's operands.
-fn split_crease_turns(body: scx_brep::Brep, changes: scx_brep::Changes) -> (scx_brep::Brep, scx_brep::Changes) {
+///
+/// `read`: the first operand, where its creases were all looked at before, so only those the
+/// boolean made or changed are ([`CreasesBefore`]). Joining many bodies one after another would otherwise
+/// look at every earlier crease again at each step. Also given back: whether every crease of the
+/// result has now been looked at.
+fn split_crease_turns(body: scx_brep::Brep, changes: scx_brep::Changes, read: Option<&scx_brep::Brep>) -> (scx_brep::Brep, scx_brep::Changes, bool) {
     use scx_surface::Surface;
     let curved = |f: FaceId| body.face(f).map(|x| x.surface().clone()).filter(|s| !matches!(s, Surface::Plane(_)));
     let mut cuts: Vec<(scx_brep::EdgeId, Vec<f64>)> = Vec::new();
+    let mut all_read = true;
+    let before = read.map(|first| CreasesBefore::of(first, &changes));
     let (mut budget, stop) = (scx_num::budget::Budget::new(1 << 28), call_stop());
     for e in body.edges() {
         let faces: Vec<FaceId> = e.fins().map(|fin| fin.face).collect();
-        let [fa, fb] = faces.as_slice() else { continue };
-        if fa == fb {
+        let [fa, fb] = faces.as_slice() else {
+            // It may yet come to lie between two faces, as it is.
+            all_read &= matches!(e.shape(), scx_brep::EdgeShape::Collapsed);
+            continue;
+        };
+        if fa == fb || before.as_ref().is_some_and(|b| b.holds(e.id(), [*fa, *fb])) {
             continue;
         }
         let (Some(sa), Some(sb)) = (curved(*fa), curved(*fb)) else { continue };
@@ -1040,14 +1115,19 @@ fn split_crease_turns(body: scx_brep::Brep, changes: scx_brep::Changes) -> (scx_
         {
             continue;
         }
+        #[cfg(test)]
+        CREASES.with(|n| n.set(n.get() + 1));
         match scx_bodyq::crease_turns(&body, e.id(), crate::smooth_edges::ANGLE, &mut budget, &stop) {
             Ok(t) if !t.turns.is_empty() => cuts.push((e.id(), t.turns.iter().map(|(t, _)| *t).collect())),
             Ok(_) => {}
-            Err(err) => log::debug!("boolean: edge {:?} left whole where its crease may turn over: {err}", e.id()),
+            Err(err) => {
+                all_read = false;
+                log::debug!("boolean: edge {:?} left whole where its crease may turn over: {err}", e.id());
+            }
         }
     }
     if cuts.is_empty() {
-        return (body, changes);
+        return (body, changes, all_read);
     }
     let mut out = (body.clone(), changes.clone());
     for (edge, mut ts) in cuts {
@@ -1063,10 +1143,51 @@ fn split_crease_turns(body: scx_brep::Brep, changes: scx_brep::Changes) -> (scx_
                 }
                 Err(e) => {
                     log::debug!("boolean: edges left whole where their crease turns over: {e}");
-                    return (body, changes);
+                    return (body, changes, false);
                 }
             }
         }
     }
-    out
+    (out.0, out.1, all_read)
 }
+
+#[cfg(test)]
+thread_local! {
+    /// How many creases [`split_crease_turns`] has looked at on this thread.
+    static CREASES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Which creases an edit left as they were. Where a crease turns over follows from its curve and
+/// its two surfaces, so one with none of them new or changed turns over nowhere it did not before.
+struct CreasesBefore<'a> {
+    first: &'a scx_brep::Brep,
+    changes: &'a scx_brep::Changes,
+    /// The edges and faces that kept their number and took others in, or were cut into pieces. The
+    /// edit need not list them as touched, and which piece keeps the number is scx's own choice.
+    edges: std::collections::BTreeSet<scx_brep::EdgeId>,
+    faces: std::collections::BTreeSet<FaceId>,
+}
+
+impl<'a> CreasesBefore<'a> {
+    fn of(first: &'a scx_brep::Brep, changes: &'a scx_brep::Changes) -> Self {
+        fn parted<I: Copy + Ord>(c: &scx_brep::EntityChanges<I>) -> std::collections::BTreeSet<I> {
+            c.merged.iter().map(|m| m.survivor).chain(c.split.iter().flat_map(|s| s.pieces.iter().copied())).collect()
+        }
+        Self { first, changes, edges: parted(&changes.edges), faces: parted(&changes.faces) }
+    }
+
+    /// Whether `edge`, between `faces`, is the crease it was before the edit: it lay between the
+    /// same two then, and none of the three is new or changed.
+    fn holds(&self, edge: scx_brep::EdgeId, faces: [FaceId; 2]) -> bool {
+        let (e, f) = (&self.changes.edges, &self.changes.faces);
+        let kept = |x: FaceId| !self.faces.contains(&x) && f.origins(x).is_none() && f.touch(x) != Some(scx_brep::Touch::Geometry);
+        let same_faces = || {
+            let before: Vec<FaceId> = self.first.edge(edge).into_iter().flat_map(|e| e.fins().map(|fin| fin.face).collect::<Vec<_>>()).collect();
+            before == faces || before == [faces[1], faces[0]]
+        };
+        !self.edges.contains(&edge) && e.origins(edge).is_none() && e.touch(edge).is_none() && faces.into_iter().all(kept) && same_faces()
+    }
+}
+
+#[cfg(test)]
+mod crease_tests;

@@ -121,6 +121,32 @@ pub fn shell_with_walls(b: &Body, open: &[Vec3], thickness: f64) -> Result<(Body
     Ok((made.inherit_split_lines(&[b]).with_shell_planar_sources(b, thickness, open)?, Vec::new()))
 }
 
+/// [`shell`], with what it made otherwise than asked. scx refuses a feature it cannot offset rather
+/// than leave it solid, and has no warning for an inside round too small to keep (#37987), so both
+/// lists are empty.
+///
+/// # Errors
+/// Those of [`shell`].
+pub fn shell_noted(b: &Body, open: &[Vec3], thickness: f64) -> Result<(Body, solidcraft_kernel_api::ShellNotes)> {
+    shell_with_walls(b, open, thickness).map(|(made, walls)| (made, solidcraft_kernel_api::ShellNotes { walls, sharp_inside: Vec::new() }))
+}
+
+/// `b` hollowed with walls of `thickness` grown out of its faces, open at the faces under `open`.
+/// Its history is over `b` twice: the walls' outside and what is left of the opened faces come from
+/// the first, the walls' inside from the second. Always `Some` of a shell with no wall thicker than
+/// asked, as scx refuses a feature it cannot grow.
+///
+/// # Errors
+/// scx's refusal (walls that cannot be offset that far).
+pub fn shell_outward(b: &Body, open: &[Vec3], thickness: f64) -> Result<Option<(Body, Vec<solidcraft_kernel_api::ThickWall>)>> {
+    let _span = solidcraft_profile::span("kernel", "shell_outward");
+    if thickness.is_finite() && thickness > 1e6 {
+        return Err(KernelError::Invalid("shell: the thickness must be at most 1000000 mm".into()));
+    }
+    let made = crate::offset_backend::shell_outward(b, open, thickness)?;
+    Ok(Some((made.inherit_split_lines(&[b]), Vec::new())))
+}
+
 /// Grow the closed solid `b` by `distance` along its faces' outward normals (negative: shrink it),
 /// scx's offset of the whole body: the convex edges are extended until the moved faces meet, or
 /// with `round` rounded with `distance` as the radius, so every point of the result's surface is
@@ -209,10 +235,17 @@ pub fn offset_tool(b: &Body, faces: Option<&[Vec3]>, distance: f64, round: Optio
 /// Tilt the faces near `faces` by `angle` about their line on the neutral plane, so that they
 /// lean in (positive angle) going along `pull` (scx's draft). The lines `b`'s faces were split
 /// along on purpose stay on the result, as a shell's do.
-pub fn draft(b: &Body, faces: &[Vec3], neutral: &solidcraft_values::Plane, pull: Vec3, angle: f64) -> Result<Body> {
+pub fn draft(
+    b: &Body,
+    faces: &[Vec3],
+    neutral: &solidcraft_values::Plane,
+    pull: Vec3,
+    angle: f64,
+    from: crate::offset_backend::DraftFrom,
+) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "draft");
     b.require_brep("draft")?;
-    Ok(crate::offset_backend::draft(b, faces, neutral, pull, angle)?.inherit_split_lines(&[b]))
+    Ok(crate::offset_backend::draft(b, faces, neutral, pull, angle, from)?.inherit_split_lines(&[b]))
 }
 
 /// [`draft`] of the faces given by their numbers in `b`'s face order (Parting Draft), handed to
@@ -223,7 +256,7 @@ pub fn draft(b: &Body, faces: &[Vec3], neutral: &solidcraft_values::Plane, pull:
 pub fn draft_faces(b: &Body, faces: &[usize], neutral: &solidcraft_values::Plane, pull: Vec3, angle: f64) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "draft");
     b.require_brep("draft")?;
-    crate::offset_backend::draft_of(b, crate::offset_backend::Draft::Numbered(faces), neutral, pull, angle)
+    crate::offset_backend::draft_of(b, crate::offset_backend::Draft::Numbered(faces), neutral, pull, angle, crate::offset_backend::DraftFrom::Face)
 }
 
 /// [`offset_faces`] of the faces given by their numbers in `b`'s face order, for a body of several
@@ -249,8 +282,7 @@ pub fn offset_faces_numbered(b: &Body, faces: &[usize], distance: f64) -> Result
         faces.to_vec()
     } else {
         let Some(made) = healed.history() else { return Ok(None) };
-        let wanted =
-            |origins: &[FaceOrigin]| origins.iter().any(|o| matches!(o, FaceOrigin::Face { operand: 0, face } if faces.contains(face)));
+        let wanted = |origins: &[FaceOrigin]| origins.iter().any(|o| matches!(o, FaceOrigin::Face { operand: 0, face } if faces.contains(face)));
         made.faces.iter().enumerate().filter(|(_, f)| wanted(&f.origins)).map(|(i, _)| i).collect()
     };
     let chosen = crate::offset::with_same_surface(&healed, &numbers);
@@ -306,7 +338,7 @@ fn offset_faces_warned(b: &Body, at: &[Vec3], distance: f64) -> Result<(Body, Ve
 /// `moved`, made from `healed`, `b` healed, by moving its faces `chosen` by `distance`, with what `b`
 /// holds: its history over `b`, `b`'s split lines and the rounds extended.
 fn offset_carried(b: &Body, healed: &Body, moved: Body, chosen: &[usize], distance: f64) -> Result<Body> {
-    let extended = crate::surface_kind::rounds_grown(healed, chosen, &moved)?;
+    let extended = crate::surface_kind::rounds_resized(healed, chosen, &moved)?;
     // Where the moved flat faces lie now: a kept face that comes to lie level with one can't be
     // told from it by its plane, so it is named by nothing.
     let landed: Vec<_> = chosen

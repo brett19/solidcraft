@@ -171,6 +171,38 @@ pub fn repair_mesh(positions: &[Vec3], triangles: &[[u32; 3]]) -> Result<MeshRep
     Ok(MeshRepair { positions: points.into_iter().map(|p| Vec3::new(p.x, p.y, p.z)).collect(), triangles, report, shells_sharing_edges })
 }
 
+/// The part of a repair's work, and of the triangles a repair takes, that [`repair_closes`] may use.
+const ASKING_SHARE: u64 = 30;
+
+/// Whether [`repair_mesh`] would close the mesh, asked with a small part of its work limit:
+/// `None` where that is not enough to tell.
+///
+/// scx counts a repair's stops and not the work between them, so the part is held by the number of
+/// triangles too.
+///
+/// # Errors
+/// A malformed mesh, and cancellation.
+pub fn repair_closes(positions: &[Vec3], triangles: &[[u32; 3]]) -> Result<Option<bool>> {
+    let token = solidcraft_kernel::stop_token();
+    let own = scx_num::budget::Stop::new();
+    let stop = token.as_ref().map_or(&own, solidcraft_kernel::runtime::CancelToken::scx_stop);
+    if stop.is_set() {
+        return Err(Error::Cancelled);
+    }
+    if triangles.len() as u64 > scx_interchange::repair::MOST_TRIANGLES as u64 / ASKING_SHARE {
+        return Ok(None);
+    }
+    let points: Vec<Point3> = positions.iter().map(|p| Point3::new(p.x, p.y, p.z)).collect();
+    // Its own budget: running out of it is an answer here and spends nothing of the operation's.
+    let mut budget = scx_num::budget::Budget::new(solidcraft_kernel::scx::budget().limit() / ASKING_SHARE);
+    match scx_interchange::repair::repair(&points, triangles, &mut budget, stop) {
+        Ok(repaired) => Ok(Some(repaired.report.closed())),
+        Err(RepairRefusal::Exhausted(_) | RepairRefusal::Limit) => Ok(None),
+        Err(RepairRefusal::Cancelled) => Err(Error::Cancelled),
+        Err(other) => Err(Error::Mesh(other.to_string())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,6 +279,21 @@ mod tests {
 
         let why = refused(convert(&open, &doubled, 0.05));
         assert!(why.contains("found 3 open edges, 0 non-manifold edges"), "{why}");
+    }
+
+    /// A box without its last triangle is closed by the repair, a lone triangle stays open, no mesh at
+    /// all is refused, one past a thirtieth of what a repair takes is not told, and a stop stops it.
+    #[test]
+    fn whether_a_repair_closes_a_mesh_is_told_or_left_open() {
+        let (positions, triangles) = box_mesh([2., 3., 4.]);
+        assert_eq!(repair_closes(&positions, &triangles[..11]).unwrap(), Some(true));
+        assert_eq!(repair_closes(&positions, &triangles[..1]).unwrap(), Some(false));
+        assert!(matches!(repair_closes(&[], &[]), Err(Error::Mesh(_))));
+        assert_eq!(repair_closes(&positions, &vec![[0, 1, 2]; 40_000]).unwrap(), None);
+        let stop = solidcraft_kernel::Stop::new();
+        stop.stop();
+        let stopped = stop.within(|| repair_closes(&positions, &triangles));
+        assert!(matches!(stopped, Err(Error::Cancelled)), "{stopped:?}");
     }
 
     /// Cancelled work is cancelled, not refused for the mesh's edges.

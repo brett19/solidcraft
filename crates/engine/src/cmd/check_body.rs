@@ -175,8 +175,7 @@ fn refused(b: &ModelBody, findings: &mut Vec<Finding>, reasons: &mut Vec<String>
 /// The kernel's answer `checked`: each defect is an error with the kernel's reason. A question it
 /// left undecided is no defect and no pass: it was not checked.
 fn by_the_kernel(checked: solidcraft_kernel::Result<FullCheckReport>, findings: &mut Vec<Finding>, reasons: &mut Vec<String>) {
-    let invalid =
-        |why| Finding { kind: FindingKind::Invalid, severity: Severity::Error, edge: None, face: None, length_mm: None, at: None, why };
+    let invalid = |why| Finding { kind: FindingKind::Invalid, severity: Severity::Error, edge: None, face: None, length_mm: None, at: None, why };
     match checked {
         Ok(report) => {
             findings.extend(report.findings.into_iter().map(invalid));

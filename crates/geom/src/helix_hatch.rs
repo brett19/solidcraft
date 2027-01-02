@@ -279,7 +279,12 @@ fn lengthen(earlier: &mut [[f64; 3]; 2], next: [[f64; 3]; 2], near: f64) -> bool
 /// cylinder a face of the mesh lies on, and is asked once a face. Each stroke comes with the place
 /// of its hatch in `hatches`.
 #[must_use]
-pub fn hatch_mesh(mesh: &Mesh, hatches: &mut [HelixHatch], mut cylinder: impl FnMut(u32) -> Option<Wall>, most: usize) -> Vec<(usize, [[f64; 3]; 2])> {
+pub fn hatch_mesh(
+    mesh: &Mesh,
+    hatches: &mut [HelixHatch],
+    mut cylinder: impl FnMut(u32) -> Option<Wall>,
+    most: usize,
+) -> Vec<(usize, [[f64; 3]; 2])> {
     let walls = WallIndex::new(hatches.iter().map(|h| h.wall));
     let mut on_face: HashMap<u32, Vec<usize>> = HashMap::new();
     let mut out = Vec::new();

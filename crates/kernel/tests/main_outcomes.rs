@@ -342,3 +342,140 @@ fn a_shell_closes_up_two_short_walls_beside_each_other() {
     let hollow = 24.0 * 24.0 * 18.0 - 6.0 * (120.0 + 841.0 / 24.0);
     holds("the shell", shell(&part, &[v(14.0, 20.0, 20.0)], 2.0), solid - hollow);
 }
+
+/// Bars from the origin, each a radius and a length: the first along `up`, the second leaning from it by
+/// `degrees` towards `across`.
+fn bars(degrees: f64, [(r1, h1), (r2, h2)]: [(f64, f64); 2], [up, across]: [Vec3; 2]) -> Body {
+    let (sin, cos) = degrees.to_radians().det_sin_cos();
+    let upright = cylinder(Vec3::ZERO, up, r1, h1).unwrap();
+    let leaning = cylinder(Vec3::ZERO, across * sin + up * cos, r2, h2).unwrap();
+    boolean(&upright, &leaning, BoolOp::Union).unwrap().unwrap()
+}
+
+/// Along z, leaning towards x.
+const UPRIGHT: [Vec3; 2] = [Vec3 { x: 0.0, y: 0.0, z: 1.0 }, Vec3 { x: 1.0, y: 0.0, z: 0.0 }];
+
+/// A point in each of the four flat faces at the ends of [`bars`]: either side of the line the ends
+/// share, halfway to the rims.
+fn flats(degrees: f64, [(r1, h1), (r2, h2)]: [(f64, f64); 2], [up, across]: [Vec3; 2]) -> [Vec3; 4] {
+    let (sin, cos) = degrees.to_radians().det_sin_cos();
+    let line = [(h2 - h1 * cos) / sin, (h1 - h2 * cos) / sin];
+    let upright = |x: f64| across * x + up * h1;
+    let leaning = |x: f64| across * (h2 * sin - x * cos) + up * (h2 * cos + x * sin);
+    [upright((line[0] - r1) / 2.0), upright((line[0] + r1) / 2.0), leaning((line[1] - r2) / 2.0), leaning((line[1] + r2) / 2.0)]
+}
+
+/// Two bars whose open ends share an edge, with the hollow's ends parted inside the wall (#41434), against
+/// the volume of the joined bars less that of the inner ones, which start a wall up their axes and end where
+/// the bars do. Both are integrals over y of the area two rectangles cover (6000 steps of Simpson's rule),
+/// apart from any kernel. At 15 degrees the hollow's ends overlap.
+///
+/// The same bars turned in space, and with a flat notch in the first one's side, 2 deep and from 5 to 25 up:
+/// the part loses a segment of the disc of radius 13 past 11, 20 high, and the hollow one of the disc of
+/// radius 11 past 9, 24 high; what the second bar has there lies in the first.
+#[test]
+fn bars_whose_open_ends_part_inside_the_wall_are_shelled() {
+    let even = |r: f64, h: f64| [(r, h), (r, h)];
+    let holds = |what: &str, body: &Body, open: &[Vec3], wall: f64, want: f64| {
+        let made = shell(body, open, wall).unwrap_or_else(|e| panic!("{what}: {e}"));
+        check_kept(&made).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let got = measure_mass(&made).unwrap().volume;
+        assert!((got - want).abs() < 1e-3, "{what}: {got} against {want}");
+        assert_eq!(made.shell_count(), 1, "{what}");
+    };
+    for (degrees, sizes, wall, want) in [
+        (15.0, even(13.0, 80.0), 2.0, 16523.6034),
+        (15.8, even(13.0, 80.0), 2.0, 16777.9284),
+        (16.0, even(13.0, 80.0), 2.0, 16846.4546),
+        (17.0, even(13.0, 80.0), 2.0, 17216.7991),
+        (18.0, even(13.0, 80.0), 2.0, 17613.5953),
+        (18.4, even(13.0, 80.0), 2.0, 17772.8350),
+        (25.0, even(10.0, 42.0), 1.5, 5360.5219),
+        (40.0, even(20.0, 50.0), 2.0, 18126.5902),
+    ] {
+        holds(&format!("{degrees} degrees"), &bars(degrees, sizes, UPRIGHT), &flats(degrees, sizes, UPRIGHT), wall, want);
+    }
+    let (sizes, turned) = (even(13.0, 80.0), [v(0.36, 0.48, 0.8), v(0.8, -0.6, 0.0)]);
+    holds("turned in space", &bars(17.0, sizes, turned), &flats(17.0, sizes, turned), 2.0, 17216.7991);
+    let block = box_solid(v(-20.0, -20.0, 5.0), v(-11.0, 20.0, 25.0)).unwrap();
+    let notched = boolean(&bars(17.0, sizes, UPRIGHT), &block, BoolOp::Cut).unwrap().unwrap();
+    let segment = |r: f64, x: f64| r * r * (x / r).det_acos() - x * (r * r - x * x).sqrt();
+    let want = 17216.7991 - 20.0 * segment(13.0, 11.0) + 24.0 * segment(11.0, 9.0);
+    holds("a flat notch", &notched, &flats(17.0, sizes, UPRIGHT), 2.0, want);
+    // No bar is left inside a wall thicker than the bars.
+    assert!(shell(&bars(17.0, sizes, UPRIGHT), &flats(17.0, sizes, UPRIGHT), 13.5).is_err());
+}
+
+/// The parts main refuses, or leaves to its general shell: each builds with the volume by hand, or is
+/// refused, and none comes out wrong. A wall of 1, where the hollow's ends reach the shared edge; a side in
+/// two halves; and one bar with a slanted flat that leaves the rim 1 inside it, asked open, which the hollow
+/// of radius 8 doesn't reach.
+// Test change: main asks that its own way of shelling declines them. And the flat the hollow doesn't reach
+// stays closed and gets the wall asked for, as if it hadn't been picked (decision 149, the shell says so):
+// the hollow ends 2 inside it. Main's test takes no more from the hollow for it, 3790.957318 mm³; its
+// kernel refuses the shell with the flat open, and gives 3798.078088 with the top alone open.
+#[test]
+fn other_bars_with_open_ends_are_shelled_right_or_refused() {
+    use solidcraft_kernel::{SplitTool, split_faces};
+    let right_or_refused = |what: &str, body: &Body, open: &[Vec3], wall: f64, want: f64| {
+        if let Ok(made) = shell(body, open, wall) {
+            check_kept(&made).unwrap_or_else(|e| panic!("{what}: {e}"));
+            let got = measure_mass(&made).unwrap().volume;
+            assert!((got - want).abs() < 1e-3, "{what}: {got} against {want}");
+        }
+    };
+    let sizes = [(13.0, 80.0), (13.0, 80.0)];
+    let (b, open) = (bars(17.0, sizes, UPRIGHT), flats(17.0, sizes, UPRIGHT));
+    right_or_refused("a wall of 1", &b, &open, 1.0, 8880.1352);
+    assert!(shell(&b, &open, 13.5).is_err(), "a wall of 13.5 in bars of radius 13 leaves no room");
+    let middle = Plane { origin: Vec3::ZERO, x: v(0.8, 0.6, 0.0), y: v(0.0, 0.0, 1.0) };
+    let side = b.face_at_point(v(-13.0, 0.0, 40.0)).unwrap().unwrap();
+    let halves = split_faces(&b, &[side], &SplitTool::Plane(middle)).unwrap();
+    assert!(halves.face_count() > b.face_count());
+    right_or_refused("a side in halves", &halves, &open, 2.0, 17216.7991);
+
+    let bar = cylinder(Vec3::ZERO, v(0.0, 0.0, 1.0), 10.0, 30.0).unwrap();
+    let (sin, cos) = 30.0_f64.to_radians().det_sin_cos();
+    let past = cylinder(v(9.0, 0.0, 30.0), v(cos, 0.0, sin), 200.0, 200.0).unwrap();
+    let cut = boolean(&bar, &past, BoolOp::Cut).unwrap().unwrap();
+    // What a plane leaning like the slant, past `x0` at the top, takes of a bar of radius `r`: over x = x0..r a
+    // strip 2 sqrt(r^2 - x^2) wide, (x - x0) cot 30 deep.
+    let beyond = |r: f64, x0: f64| {
+        simpson(
+            |t| {
+                let (s, c) = t.det_sin_cos();
+                2.0 * r * s * (r * c - x0) * cos / sin * r * s
+            },
+            0.0,
+            (x0 / r).det_acos(),
+            400,
+        )
+    };
+    // The hollow ends 2 inside the slant, which is 2 / cos 30 along x.
+    let hollow = PI * 64.0 * 28.0 - beyond(8.0, 9.0 - 2.0 / cos);
+    let want = PI * 100.0 * 30.0 - beyond(10.0, 9.0) - hollow;
+    right_or_refused("a slanted flat", &cut, &[v(-5.0, 0.0, 30.0), v(9.6, 0.0, 30.0 - 0.6 * cos / sin)], 2.0, want);
+}
+
+/// The two halves of a cylinder of radius 5 and 20 high, one of them slid along the cut by up to
+/// 0.0000005 mm, join into the whole cylinder: a side and two caps, 500 pi.
+#[test]
+fn halves_of_a_cylinder_slid_a_hair_along_the_cut_join_into_one_cylinder() {
+    use solidcraft_kernel::transform_matrix;
+    let rod = cylinder(Vec3::ZERO, v(0.0, 0.0, 1.0), 5.0, 20.0).unwrap();
+    let half = |from: f64| {
+        let side = box_solid(v(from, -10.0, -5.0), v(from + 10.0, 10.0, 25.0)).unwrap();
+        boolean(&rod, &side, BoolOp::Intersect).unwrap().unwrap()
+    };
+    let halves = [half(-10.0), half(0.0)];
+    for slid in [0, 1] {
+        for d in [0.0, 2e-9, 1e-8, 1e-7, 5e-7] {
+            let slide = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, d, 0.0, 1.0]];
+            let moved = transform_matrix(&halves[slid], slide).unwrap();
+            let what = format!("half {slid} by {d:e}");
+            let joined = boolean(&moved, &halves[1 - slid], BoolOp::Union).map(|b| b.expect("a body"));
+            let joined = holds(&what, joined, 500.0 * PI);
+            assert_eq!(joined.face_count(), 3, "{what}");
+        }
+    }
+}

@@ -2,6 +2,7 @@
 //! control splines checked and fitted, pcurves evaluated, point lists matched. Each calls scx
 //! (`scx_curve`, `scx_nurbs`, `scx_planar`) directly.
 
+use solidcraft_math::Vec3Geom as _;
 use solidcraft_math::det::DetMath as _;
 use std::sync::Arc;
 
@@ -606,16 +607,10 @@ pub struct EllipseClosest {
 /// be ([`EllipseClosest::gap`]).
 ///
 /// # Errors
-/// Unported: scx has no certified ellipse-to-target distance the adapter calls yet.
+/// Not supported yet: scx has no certified ellipse-to-target distance the adapter calls yet.
 pub fn ellipse_closest(ellipse: &Curve, range: [f64; 2], target: &EllipseTarget) -> Result<EllipseClosest, CurveRefused> {
     let _ = (ellipse, range, target);
-    Err(CurveRefused(
-        crate::scx::gaps::unported(
-            crate::scx::gaps::Gap::Helper,
-            "the certified closest points of an ellipse and a point, line, arc, plane or ellipse",
-        )
-        .to_string(),
-    ))
+    Err(CurveRefused(crate::scx::told::not_yet("the certified closest points of an ellipse and a point, line, arc, plane or ellipse").to_string()))
 }
 
 /// What a fit spline of cubic `pieces` certifies against the points `near` its fit points.
@@ -1302,6 +1297,36 @@ mod tests {
         assert!((near.distance - 1.0).abs() < 1e-9);
     }
 
+    /// y = x^2 over 0..2 as a cubic: rebuilt at degree 2 it is itself on four control points, its
+    /// ends along its own tangents; a count is met to the point; and a wave that four control
+    /// points can't follow within 1e-4 says the bound they reach.
+    #[test]
+    fn a_spline_is_rebuilt_within_a_tolerance_or_to_a_count() {
+        let parabola = vec![[0.0, 0.0, 0.0], [2.0 / 3.0, 0.0, 0.0], [4.0 / 3.0, 4.0 / 3.0, 0.0], [2.0, 4.0, 0.0]];
+        for (tolerance, most) in [(Some(1e-6), 100), (None, 9)] {
+            let RebuiltSpline::Built { curve: Curve::Nurbs(c), bound } =
+                rebuild_spline(SplineSource::Pieces(std::slice::from_ref(&parabola)), 2, tolerance, most).unwrap()
+            else {
+                panic!("not built")
+            };
+            assert!(bound <= 1e-6 && c.degree() == 2 && c.points().len() <= most, "{bound:e}, {}", c.points().len());
+            assert!(tolerance.is_some() || c.points().len() == most, "{}", c.points().len());
+            for k in 0..=20 {
+                let p = c.point(f64::from(k) / 20.0, scx_nurbs::Approach::Below).unwrap();
+                assert!((p[1] - p[0] * p[0]).abs() < 1e-5, "{p:?}");
+            }
+            let (first, last) = (c.points()[1], c.points()[c.points().len() - 2]);
+            assert!(first[1].abs() < 1e-9 && ((4.0 - last[1]) - 4.0 * (2.0 - last[0])).abs() < 1e-9, "{first:?} {last:?}");
+        }
+        let wave = [
+            vec![[0.0, 0.0, 0.0], [1.0, 3.0, 0.0], [2.0, -3.0, 0.0], [3.0, 0.0, 0.0]],
+            vec![[3.0, 0.0, 0.0], [4.0, 3.0, 0.0], [5.0, -3.0, 0.0], [6.0, 0.0, 0.0]],
+        ];
+        let short = rebuild_spline(SplineSource::Pieces(&wave), 3, Some(1e-4), 4).unwrap();
+        assert!(matches!(short, RebuiltSpline::PastTolerance { bound } if bound > 0.1), "{short:?}");
+        assert!(rebuild_spline(SplineSource::Pieces(&wave), 3, Some(0.0), 40).is_err());
+    }
+
     /// The unit half circle at its top: the point, its tangent along the turn, and its curvature
     /// vector of length 1 back towards the centre.
     #[test]
@@ -1317,6 +1342,123 @@ mod tests {
         }
         assert_eq!(curve_at(&arc, f64::NAN, CurveOrder::Point).unwrap(), None);
     }
+}
+
+/// A spline to rebuild ([`rebuild_spline`]): a curve as it is, or polynomial Bézier pieces of one
+/// degree end to end (each its control points), which are joined exactly first, each next piece on
+/// the knot width that keeps the speed through its joint.
+#[derive(Clone, Copy, Debug)]
+pub enum SplineSource<'a> {
+    Curve(&'a Curve),
+    Pieces(&'a [Vec<[f64; 3]>]),
+}
+
+/// What [`rebuild_spline`] gives: the rebuilt spline and its certified bound, or the bound the most
+/// control points allowed reach when it is past the tolerance asked.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RebuiltSpline {
+    Built { curve: Curve, bound: f64 },
+    PastTolerance { bound: f64 },
+}
+
+/// How near zero the fit's search goes where no tolerance is asked, as a share of the curve's
+/// size: under it only the rounding is left to win.
+const NO_TOLERANCE: f64 = 1e-10;
+
+/// The widest angle (radians) a rebuilt spline's end may turn from the curve's own tangent there.
+const HELD_TURN: f64 = 1e-7;
+
+/// `source` rebuilt as a clamped spline of `degree` on `[0, 1]` through its ends, from degree 2
+/// leaving and reaching them along its own tangents (`scx_nurbs::fit::fit_within_most`): with the
+/// fewest control points the halving search needs to keep it within `tolerance` at every parameter,
+/// at most `most`, or with no tolerance with `most` of them; and the certified bound of how far it
+/// is from `source`.
+///
+/// # Errors
+/// A source that is no NURBS curve, one closed and curvature-continuous at its seam (the rebuild
+/// would be only tangent there), a degree, tolerance or count out of range, an end that can't be
+/// brought to leave along its tangent, and scx's refusal of the fit.
+pub fn rebuild_spline(source: SplineSource<'_>, degree: usize, tolerance: Option<f64>, most: usize) -> Result<RebuiltSpline, CurveRefused> {
+    use scx_nurbs::fit::{Ended, FitAim, fit_within_most};
+    let joined;
+    let curve = match source {
+        SplineSource::Curve(Curve::Nurbs(c)) => c.as_ref(),
+        SplineSource::Curve(_) => return Err(refused("only a spline is rebuilt")),
+        SplineSource::Pieces(pieces) => {
+            joined = one_spline(pieces)?;
+            &joined
+        }
+    };
+    if degree == 0 || degree > scx_nurbs::MAX_DEGREE || most <= degree || tolerance.is_some_and(|t| !(t.is_finite() && t > 0.0)) {
+        return Err(refused("a rebuilt spline needs a degree, a positive tolerance and more control points than its degree"));
+    }
+    let over = curve.domain();
+    let at = |t: f64, side: Approach| curve.derivs::<3>(t, side).map(|d| d.map(Vec3::from)).map_err(refused);
+    let (first, last) = (at(over.min(), Approach::Above)?, at(over.max(), Approach::Below)?);
+    let size = curve.points().iter().map(|p| Vec3::from(*p).dist(first[0])).fold(0.0, f64::max);
+    if runs_on_bent_as_it_was(&first, &last, size) {
+        return Err(refused(
+            "not supported yet: a closed curve curvature-continuous at its seam; the rebuild would keep it only tangent-continuous there",
+        ));
+    }
+    let whole = Curve::Nurbs(Arc::new(curve.clone()));
+    let along = |t: f64, side: Approach| (degree > 1).then(|| whole.tangent_dir(t, side).map(|u| [u.x, u.y, u.z])).flatten();
+    let aim = FitAim {
+        within: tolerance.unwrap_or(NO_TOLERANCE * size.max(f64::MIN_POSITIVE)),
+        degree,
+        start: along(over.min(), Approach::Above),
+        end: along(over.max(), Approach::Below),
+    };
+    let mut budget = crate::scx::budget();
+    let fit = fit_within_most(curve, &aim, most, &mut budget, &crate::scx::call_stop()).map_err(refused)?;
+    if tolerance.is_some() && fit.ended != Ended::Within {
+        return Ok(RebuiltSpline::PastTolerance { bound: fit.bound });
+    }
+    if [fit.start, fit.end].into_iter().flatten().any(|end| !(end.reach > 0.0 && end.turn <= HELD_TURN)) {
+        return Err(refused("an end the fit can't bring to leave along the curve's own tangent"));
+    }
+    let mut built = fit.curve;
+    // A count is a count: what the fit didn't need goes into the longest spans, and moves nothing.
+    while tolerance.is_none() && built.points().len() < most {
+        let widest = built.knots().windows(2).filter_map(|w| Some((w.first()?, w.get(1)?))).max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)));
+        let Some((a, b)) = widest.map(|(a, b)| (*a, *b)) else { break };
+        built = built.insert_knot(f64::midpoint(a, b), 1).map_err(refused)?;
+    }
+    let knots: Vec<f64> = built.knots().iter().map(|k| scx_nurbs::mapped_parameter(*k, [over.min(), over.max()], [0.0, 1.0])).collect();
+    let inner = |k: &[f64]| k.get(degree..k.len().saturating_sub(degree)).is_some_and(|k| k.windows(2).all(|w| w.first() < w.get(1)));
+    if !inner(&knots) {
+        return Err(refused("a rebuilt curve whose knots can't be kept apart on [0, 1]"));
+    }
+    let knots = KnotVector::new(degree, knots).map_err(refused)?;
+    let curve = NurbsCurve::new(knots, built.points().to_vec(), None).map_err(refused)?;
+    Ok(RebuiltSpline::Built { curve: Curve::Nurbs(Arc::new(curve)), bound: fit.bound })
+}
+
+/// Bézier `pieces` of one degree, end to end, as one spline ([`SplineSource::Pieces`]).
+fn one_spline(pieces: &[Vec<[f64; 3]>]) -> Result<NurbsCurve<3>, CurveRefused> {
+    let degree = pieces.first().map_or(0, |p| p.len().saturating_sub(1));
+    if degree == 0 || pieces.iter().any(|p| p.len() != degree + 1) {
+        return Err(refused("the pieces are not all Bézier spans of one degree"));
+    }
+    let unit = KnotVector::new(degree, [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat()).map_err(refused)?;
+    let mut placed = pieces.iter().map(|p| NurbsCurve::new(unit.clone(), p.clone(), None).map_err(refused)).collect::<Result<Vec<_>, _>>()?;
+    match placed.len() {
+        1 => placed.pop().ok_or_else(|| refused("no pieces to join")),
+        // Each over the width that keeps the speed through its joint, as [`join_bezier_pieces`]'s.
+        _ => scx_make::loft::joined_pieces(&placed, Resolution::DEFAULT.zone().mm()).map_err(refused),
+    }
+}
+
+/// Whether a curve of `size` from `first` to `last` (each the point and the first two derivatives
+/// there) closes running the same way and bent the same on both sides of its seam.
+fn runs_on_bent_as_it_was(first: &[Vec3; 3], last: &[Vec3; 3], size: f64) -> bool {
+    const SAME: f64 = 1e-6;
+    let bend = |[_, d1, d2]: &[Vec3; 3]| -> Option<(Vec3, Vec3)> {
+        let along = d1.normalized().filter(|u| u.is_finite())?;
+        Some((along, (*d2 - along * d2.dot(along)) / d1.dot(*d1)))
+    };
+    let (Some((t0, k0)), Some((t1, k1))) = (bend(first), bend(last)) else { return false };
+    first[0].dist(last[0]) <= 1e-9 * size && t0.dist(t1) <= SAME && k0.dist(k1) * size <= SAME * (1.0 + k0.len().max(k1.len()) * size)
 }
 
 /// `curve` with the joints it runs through smoothly taken out, each point within `tolerance` of

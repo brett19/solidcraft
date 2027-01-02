@@ -11,6 +11,7 @@ pub(super) struct StatusLine {
     feature: NodeId,
     selection: NodeId,
     component: NodeId,
+    rebuild: NodeId,
 }
 
 impl StatusLine {
@@ -24,6 +25,7 @@ impl StatusLine {
             feature: root.child("feature")?,
             selection: root.child("selection")?,
             component: root.child("component")?,
+            rebuild: root.child("rebuild")?,
             id,
         })
     }
@@ -74,6 +76,24 @@ impl Module<SolveApp> for StatusLine {
             menu(&self.units, Text::User(contents.units), "status.units_tip", open(Target::Units), availability.clone()),
             menu(&self.navigation, contents.navigation, "status.navigation_tip", open(Target::Navigation), availability),
         ];
+        // The person stopped the design's rebuild: said until it is started again, which a click does.
+        if app.session.recheck_stopped() {
+            children.push(Node {
+                id: self.rebuild.clone(),
+                kind: NodeKind::Action(Action {
+                    label: message("open_rebuild.stopped"),
+                    icon: None,
+                    action: ActionRef::Ui(UiAction::RespondToNotice { notice: self.rebuild.clone() }),
+                    availability: if app.home.open { Availability::Disabled(message("status.menus_unavailable")) } else { Availability::Enabled },
+                    checked: None,
+                    pressed: false,
+                    busy: false,
+                    help: Some(message("open_rebuild.start_again_tip")),
+                    shortcut: None,
+                }),
+                hints: Hints::default(),
+            });
+        }
         if let Some(state) = contents.sketch {
             children.push(Node {
                 id: self.sketch.clone(),
@@ -117,6 +137,8 @@ impl Module<SolveApp> for StatusLine {
                 status_bar::toggle_menu(app, Target::Units);
             } else if intent.node == self.navigation {
                 status_bar::toggle_menu(app, Target::Navigation);
+            } else if intent.node == self.rebuild {
+                app.session.resume_recheck();
             }
         }
         Outcome::default()

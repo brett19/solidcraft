@@ -131,6 +131,29 @@ fn of_held(s: HeldSurface) -> Option<FaceSurface> {
     })
 }
 
+impl FaceSurface {
+    /// Whether every number of the surface is finite and in range: a radius more than 0 (a torus's
+    /// ring radius may be negative, down to more than minus its tube's), a cone's half-angle more
+    /// than 0 and less than a right angle.
+    #[must_use]
+    pub fn well_formed(&self) -> bool {
+        let finite = |v: Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
+        let positive = |r: f64| r.is_finite() && r > 0.0;
+        match *self {
+            FaceSurface::Plane { normal, point } => finite(normal.vec()) && finite(point),
+            FaceSurface::Cylinder { origin, axis, radius } => finite(origin) && finite(axis.vec()) && positive(radius),
+            FaceSurface::Cone { apex, axis, half_angle } => {
+                finite(apex) && finite(axis.vec()) && positive(half_angle) && half_angle < std::f64::consts::FRAC_PI_2
+            }
+            FaceSurface::Sphere { center, radius } => finite(center) && positive(radius),
+            // A negative ring radius is a lemon: only where the tube is wider than the ring.
+            FaceSurface::Torus { center, axis, major, minor } => {
+                finite(center) && finite(axis.vec()) && positive(minor) && (positive(major) || (positive(-major) && -major < minor))
+            }
+        }
+    }
+}
+
 /// What kind of surface a face lies on, with the defining data of an analytic one
 /// ([`face_surface_kind`]). Unlike [`crate::SurfaceKind`] (a refused face's kind in a refusal
 /// report), a torus held as a spline is a torus here and a spline is told from other kinds.
@@ -1093,8 +1116,8 @@ fn analytic_of(s: &FaceSurface) -> Option<Analytic> {
     })
 }
 
-/// The axes of the cylinders, cones and tori Offset Face extended beside the faces it moved to make
-/// `b`, each a point on the axis and its unit direction (a bent sheet's end moved across its bends).
+/// The axes of the cylinders, cones and tori Offset Face ran on or cut shorter beside the faces it moved
+/// to make `b`, each a point on the axis and its unit direction (a bent sheet's end moved across its bends).
 /// None for a body another operation made since, and for a body read from a file. A sphere has no
 /// axis of its own, so it is not told of.
 #[must_use]
@@ -1103,12 +1126,12 @@ pub fn extended_rounds(b: &Body) -> &[([f64; 3], [f64; 3])] {
 }
 
 /// The axes ([`extended_rounds`]) of the round faces beside the faces `chosen` of `before` that are
-/// larger in `after`, the body Offset Face made of it: the move ran them on. One it cut shorter is
-/// not told of. None where `after` has no history to find them by.
+/// larger or smaller in `after`, the body Offset Face made of it: the move ran them on or cut them
+/// shorter (a bent sheet's end moved out or in). None where `after` has no history to find them by.
 ///
 /// # Errors
 /// scx's failure to measure a face.
-pub(crate) fn rounds_grown(before: &Body, chosen: &[usize], after: &Body) -> Result<Vec<([f64; 3], [f64; 3])>> {
+pub(crate) fn rounds_resized(before: &Body, chosen: &[usize], after: &Body) -> Result<Vec<([f64; 3], [f64; 3])>> {
     use crate::history::FaceOrigin;
     let Some(history) = after.history() else { return Ok(Vec::new()) };
     let beside: std::collections::BTreeSet<usize> = chosen.iter().flat_map(|&f| face_neighbours(before, f)).filter(|f| !chosen.contains(f)).collect();
@@ -1130,7 +1153,7 @@ pub(crate) fn rounds_grown(before: &Body, chosen: &[usize], after: &Body) -> Res
             }
         }
         // (each area is measured to a relative accuracy far under this)
-        if now > was * (1.0 + 1e-6) {
+        if (now - was).abs() > was * 1e-6 {
             out.push((at.into(), axis.into()));
         }
     }
@@ -1443,6 +1466,30 @@ mod tests {
             .collect();
         assert_eq!((planes, radii, kinds.len()), (2, vec![5.0], 3), "{kinds:?}");
         assert_eq!(face_surface_kind(&cyl, cyl.face_count()), FaceSurfaceKind::Other);
+    }
+
+    /// The cones a 1 mm chamfer leaves at both mouths of a hole r 3.3 through a plate 20 thick widen
+    /// outwards: r 3.3 at z = 19 and 4.3 at z = 20, so the apex is at z = 19 - 3.3, and at 1 + 3.3
+    /// for the mouth below.
+    #[test]
+    fn a_chamfered_mouths_cone_opens_outwards() {
+        let plate = crate::box_solid(Vec3::new(-15.0, -15.0, 0.0), Vec3::new(15.0, 15.0, 20.0)).unwrap();
+        let bore = crate::cylinder(Vec3::new(0.0, 0.0, -5.0), Vec3::Z, 3.3, 30.0).unwrap();
+        let holed = crate::boolean(&plate, &bore, crate::BoolOp::Cut).unwrap().unwrap();
+        let b = crate::chamfer(&holed, &[Vec3::new(3.3, 0.0, 20.0), Vec3::new(3.3, 0.0, 0.0)], 1.0).unwrap();
+        let mut found = Vec::new();
+        for f in 0..b.face_count() {
+            let Some(FaceSurface::Cone { apex, axis, half_angle }) = face_surface(&b, f) else { continue };
+            let (cone, half) = crate::cone_face(&b, f).unwrap();
+            assert!((half_angle - std::f64::consts::FRAC_PI_4).abs() < 1e-9 && (half - half_angle).abs() < 1e-9, "{half_angle} {half}");
+            assert!(cone.axis_point.dist(apex) < 1e-9 && cone.axis.vec().dist(axis.vec()) < 1e-9 && cone.internal, "{cone:?}");
+            assert!((cone.radius - 4.3).abs() < 1e-9, "{cone:?}");
+            found.push((apex, axis.vec()));
+        }
+        found.sort_by(|a, b| a.0.z.total_cmp(&b.0.z));
+        let want = [(Vec3::new(0.0, 0.0, 4.3), -Vec3::Z), (Vec3::new(0.0, 0.0, 15.7), Vec3::Z)];
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().zip(want).all(|(g, w)| g.0.dist(w.0) < 1e-9 && g.1.dist(w.1) < 1e-9), "{found:?}");
     }
 
     /// #24340: with no analytic surface found, a face held as a NURBS surface is `Spline` (a flat

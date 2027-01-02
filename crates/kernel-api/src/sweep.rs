@@ -3,8 +3,10 @@
 
 use solidcraft_values::{Plane, Seg2, Vec3};
 
+use crate::BackendError;
+
 /// How the profile turns as it follows a sweep path.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum SweepOrientation {
     /// Square to the path, turned along it by a rotation-minimising frame.
     #[default]
@@ -14,6 +16,46 @@ pub enum SweepOrientation {
     /// Square to the path, its turn about the path fixed by a direction: the direction's
     /// projection onto the profile's plane stays where it was at the start.
     Direction(Vec3),
+    /// Square to the path and at a fixed angle to the faces it lies on: the profile is placed at
+    /// these stations, one list for each stretch of the path between its corners, and keeps its
+    /// place in their frames. Made for one path by the kernel (`sweep_over_faces`).
+    Stations(Vec<Vec<SweepStation>>),
+}
+
+/// One station of a sweep over the faces its path lies on ([`SweepOrientation::Stations`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SweepStation {
+    /// How far along the path it stands, by length.
+    pub along: f64,
+    /// The point of the path.
+    pub at: Vec3,
+    /// The unit direction of travel there.
+    pub tangent: Vec3,
+    /// The unit normal of the face the path lies on there.
+    pub normal: Vec3,
+}
+
+impl SweepStation {
+    /// The section's frame: the direction of travel, the normal made square to it, and the two
+    /// crossed. `None` where the normal runs along the path.
+    #[must_use]
+    pub fn frame(&self) -> Option<[Vec3; 3]> {
+        /// The least sine of the angle between the normal and the path (main's).
+        const APART: f64 = 1e-3;
+        let unit = |v: Vec3| {
+            let l = length(v);
+            (l > 1e-12).then(|| Vec3::new(v.x / l, v.y / l, v.z / l))
+        };
+        let dot = |a: Vec3, b: Vec3| a.x * b.x + a.y * b.y + a.z * b.z;
+        let t = unit(self.tangent)?;
+        let (n, along) = (self.normal, dot(t, self.normal));
+        let across = Vec3::new(n.x - t.x * along, n.y - t.y * along, n.z - t.z * along);
+        if length(across) < APART {
+            return None;
+        }
+        let n = unit(across)?;
+        Some([t, n, Vec3::new(t.y * n.z - t.z * n.y, t.z * n.x - t.x * n.z, t.x * n.y - t.y * n.x)])
+    }
 }
 
 /// How guide rails reshape the profile at each station.
@@ -115,7 +157,7 @@ pub struct PointPath {
     pub pieces: Vec<PointPiece>,
 }
 
-/// Sweep options beyond following the path: the profile's turn, a twist about the path over its
+/// Sweep options beyond following the path: the profile's turn, a lean at the start, a twist about the path over its
 /// length (radians, right hand about the direction of travel), its size at the end (about the
 /// path's start), and one or two guide rails (polylines from the end nearest the profile) with
 /// how they reshape it. The default is a plain sweep.
@@ -123,6 +165,9 @@ pub struct PointPath {
 pub struct SweepOptions {
     /// How the profile turns along the path.
     pub orientation: SweepOrientation,
+    /// How far the profile is turned about the path where it starts, before anything else
+    /// (radians, right hand about the direction of travel).
+    pub lean: f64,
     /// The twist over the path's length, radians.
     pub twist: f64,
     /// The profile's size at the end.
@@ -135,7 +180,108 @@ pub struct SweepOptions {
 
 impl Default for SweepOptions {
     fn default() -> Self {
-        SweepOptions { orientation: SweepOrientation::Perpendicular, twist: 0.0, scale: 1.0, rails: Vec::new(), rail_fit: RailFit::Scale }
+        SweepOptions { orientation: SweepOrientation::Perpendicular, lean: 0.0, twist: 0.0, scale: 1.0, rails: Vec::new(), rail_fit: RailFit::Scale }
+    }
+}
+
+/// The length of `v`.
+fn length(v: Vec3) -> f64 {
+    (v.x * v.x + v.y * v.y + v.z * v.z).sqrt()
+}
+
+/// Whether a guide rail is 2 to [`SweepOptions::MAX_RAIL_POINTS`] finite points (each within 1e9
+/// of the origin) with at least two of them apart: a rail a sweep can follow.
+fn rail_ok(rail: &[Vec3]) -> bool {
+    if rail.len() < 2 || rail.len() > SweepOptions::MAX_RAIL_POINTS {
+        return false;
+    }
+    if !rail.iter().all(|p| p.is_finite() && p.x.abs() < 1e9 && p.y.abs() < 1e9 && p.z.abs() < 1e9) {
+        return false;
+    }
+    let first = rail[0];
+    rail.iter().any(|p| length(*p - first) > 1e-9)
+}
+
+impl SweepOptions {
+    /// The most twist accepted: 50 turns (radians). A twisted sweep is skinned through one section
+    /// per degree it turns, and at most 2048 of them, so past 5.7 turns the sections stand farther
+    /// apart, `h` radians. An estimate, not a proved bound, of how far the walls stray from the true
+    /// twist at `r` from the path is `5/192 r h^4`: 2e-5 of `r` at 50 turns, 1 um on a profile
+    /// reaching 50 mm. The volume is then about 2e-6 of itself off. Along curved faces the stations
+    /// stand up to twice as far apart, and the walls are then up to 16 times as far off.
+    pub const MAX_TWIST: f64 = 50.0 * std::f64::consts::TAU;
+    /// The most the profile may be turned at the path's start: a whole turn (radians).
+    pub const MAX_LEAN: f64 = std::f64::consts::TAU;
+    /// The smallest end scale accepted.
+    pub const MIN_SCALE: f64 = 0.01;
+    /// The largest end scale accepted.
+    pub const MAX_SCALE: f64 = 100.0;
+    /// Most points of one guide rail.
+    pub const MAX_RAIL_POINTS: usize = 100_000;
+    /// Most stations of one stretch of a path that lies on faces.
+    pub const MAX_STATIONS: usize = 4096;
+
+    /// A plain sweep: the options change nothing.
+    pub fn is_default(&self) -> bool {
+        *self == SweepOptions::default()
+    }
+
+    /// Whether the profile changes along the path (it twists, scales or follows rails).
+    pub fn varies(&self) -> bool {
+        self.twist != 0.0 || self.scale != 1.0 || !self.rails.is_empty()
+    }
+
+    /// Whether the profile's turn about the path is set from outside it, by a direction or the
+    /// faces the path lies on.
+    pub fn is_placed(&self) -> bool {
+        matches!(self.orientation, SweepOrientation::Direction(_) | SweepOrientation::Stations(_))
+    }
+
+    /// Refuses options out of range: a twist beyond [`Self::MAX_TWIST`], a scale outside
+    /// [`Self::MIN_SCALE`]…[`Self::MAX_SCALE`], a direction that is not finite or has no length,
+    /// a lean of more than a turn or without a direction or faces, stations that are not places
+    /// along a path, more than two rails, a rail that is not 2…100000 finite points along its length, and rails
+    /// with any other orientation, a twist or an end scale.
+    ///
+    /// # Errors
+    /// [`BackendError::Invalid`] naming the option out of range.
+    pub fn check(&self) -> Result<(), BackendError> {
+        if !(self.twist.is_finite() && self.twist.abs() <= Self::MAX_TWIST) {
+            return Err(BackendError::Invalid("the sweep twist must be within 50 turns (18000 deg)".into()));
+        }
+        if !(self.scale.is_finite() && (Self::MIN_SCALE..=Self::MAX_SCALE).contains(&self.scale)) {
+            return Err(BackendError::Invalid("the sweep end scale must be between 0.01 and 100".into()));
+        }
+        if !(self.lean.is_finite() && self.lean.abs() <= Self::MAX_LEAN) {
+            return Err(BackendError::Invalid("the sweep's angle to the faces must be within a whole turn (360 deg)".into()));
+        }
+        if self.lean != 0.0 && !self.is_placed() {
+            return Err(BackendError::Invalid("the sweep's angle at the start needs an orientation by a direction or by faces".into()));
+        }
+        if let SweepOrientation::Stations(runs) = &self.orientation
+            && !(runs.iter().all(|r| (2..=Self::MAX_STATIONS).contains(&r.len()) && r.iter().all(|s| s.frame().is_some() && s.at.is_finite())))
+        {
+            return Err(BackendError::Invalid("the sweep's stations on the faces are out of range".into()));
+        }
+        if let SweepOrientation::Direction(d) = self.orientation
+            && !(d.is_finite() && length(d) > 1e-9 && length(d) < 1e9)
+        {
+            return Err(BackendError::Invalid("the sweep orientation direction must be a finite, non-zero vector".into()));
+        }
+        if self.rails.len() > 2 {
+            return Err(BackendError::Invalid("a sweep takes one or two guide rails".into()));
+        }
+        if !self.rails.iter().all(|r| rail_ok(r)) {
+            return Err(BackendError::Invalid("a guide rail needs 2…100000 finite points along its length".into()));
+        }
+        if !self.rails.is_empty()
+            && (self.orientation != SweepOrientation::Perpendicular || self.lean != 0.0 || self.twist != 0.0 || self.scale != 1.0)
+        {
+            return Err(BackendError::Invalid(
+                "guide rails set the profile's turn and size along the path: leave the orientation, twist and end scale at their defaults".into(),
+            ));
+        }
+        Ok(())
     }
 }
 

@@ -21,7 +21,7 @@
 //!   `Tool::Sheet`.
 //! - **Trim and keep** makes a sheet, which the exporter cannot write yet: refused.
 
-use crate::scx::gaps::{Gap, unported};
+use crate::scx::told::{not_yet, told};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -35,11 +35,11 @@ use solidcraft_kernel_api::{BackendError, HeldBody, HeldSplitTool, Seg2};
 
 use crate::scx::{ScxBody, ScxKernel, arr, failed, made, ours, point, vector, with_cx};
 
-/// An scx error of a split as the router reads it: what scx does not answer yet as
-/// `Unsupported` (its text a gap), the rest as failures.
+/// An scx error of a split as the router reads it: what scx does not do yet as
+/// `Unsupported`, the rest as failures.
 fn scx_error(stage: &str, e: &BooleanError) -> BackendError {
     match e {
-        BooleanError::Unsupported(_) => unported(Gap::ScxRefuses, format!("{stage}: {e}")),
+        BooleanError::Unsupported(_) => told(stage, e.kind(), e),
         _ => failed(stage, e),
     }
 }
@@ -122,20 +122,12 @@ fn face_tools(tool: &HeldSplitTool<'_>) -> Result<Vec<Surface>, BackendError> {
                 .iter()
                 .map(|c| {
                     curve_surface(plane, c, sweep)?.ok_or_else(|| {
-                        unported(
-                            Gap::CurveSheetTools,
-                            "split faces by a sketch curve that is not one line or one whole circle swept square: its sweep is a bounded sheet, and \
-                             the adapter builds no sheet from curves yet (scx_boolean::curve_sweep gives the surfaces; a sheet Brep of them is needed for \
-                             Tool::Sheet)",
-                        )
+                        not_yet("splitting picked faces, asked through the kernel interface, along a sketch curve other than one line or one whole circle")
                     })
                 })
                 .collect()
         }
-        HeldSplitTool::Curves3d { .. } => Err(unported(
-            Gap::CurveSheetTools,
-            "split faces by 3D curves: scx_boolean::curve_sweep gives each piece's surface, but nothing assembles them into the sheet Tool::Sheet takes",
-        )),
+        HeldSplitTool::Curves3d { .. } => Err(not_yet("splitting picked faces, asked through the kernel interface, along curves in space")),
     }
 }
 
@@ -264,10 +256,19 @@ fn by_sheet_face(b: &ScxBody, t: &ScxBody, face: u64, tool: &HeldSplitTool<'_>) 
     }
 }
 
+/// `scx_boolean::split` where every solid part of `body` ends on a side of `tool`. A sheet that
+/// passes one of several parts by leaves that part on neither side (`Sides::clear`, since scx
+/// 0.11.0): it is refused as `DoesNotDivide`, as before, so that no part is ever lost.
+fn every_part_split(body: &Brep, tool: &Tool<'_>, cx: &mut scx_brep::op::Cx<'_>) -> Result<scx_boolean::Sides, BooleanError> {
+    let sides = scx_boolean::split(body, tool, cx)?;
+    sides.all_on_a_side()?;
+    Ok(sides)
+}
+
 /// `b` split by `tool` where that cuts it through (both sides some solid), `None` where it
 /// does not (it misses the body or ends inside it).
 fn through(b: &ScxBody, tool: &Tool<'_>) -> Result<Option<scx_boolean::Sides>, BooleanError> {
-    match with_cx(|cx| scx_boolean::split(&b.body, tool, cx)) {
+    match with_cx(|cx| every_part_split(&b.body, tool, cx)) {
         Ok(s) if !s.front.is_empty() && !s.back.is_empty() => Ok(Some(s)),
         Ok(_) | Err(BooleanError::Refused(scx_boolean::BooleanRefusal::Split(SplitRefusal::DoesNotDivide))) => Ok(None),
         Err(e) => Err(e),
@@ -294,9 +295,7 @@ fn smooth_run(s: &ScxBody, facing: FaceId) -> Result<BTreeSet<FaceId>, BackendEr
     .map_err(|e| failed(stage, e))?;
     if let Some(u) = chain.undecided.first() {
         return Err(match u.why {
-            scx_bodyq::Doubt::Unsupported(w) => {
-                unported(Gap::ScxRefuses, format!("{stage}: scx_bodyq::tangent_face_chain_ordered cannot read edge {:?} ({w:?})", u.edge))
-            }
+            scx_bodyq::Doubt::Unsupported(w) => not_yet(format!("{stage}: whether two faces run on smoothly can't be read at an edge ({w:?})")),
             scx_bodyq::Doubt::Straddles { at, angle } => {
                 failed(stage, format!("edge {:?} meets at the smooth angle itself at {at} ({angle:?}): smooth or creased cannot be told", u.edge))
             }
@@ -421,7 +420,7 @@ pub(crate) fn split_body_by_sheet_where_it_cuts(
         if is_solid(&s.body) {
             return Err(BackendError::Invalid("a solid cannot split as a whole surface body".into()));
         }
-        match with_cx(|cx| scx_boolean::split(&b.body, &Tool::Sheet { sheet: &s.body, facing }, cx)) {
+        match with_cx(|cx| every_part_split(&b.body, &Tool::Sheet { sheet: &s.body, facing }, cx)) {
             Err(BooleanError::Refused(scx_boolean::BooleanRefusal::Split(SplitRefusal::DoesNotDivide))) => Ok(None),
             Err(e) => Err(scx_error("split by sheet", &e)),
             Ok(sides) => parts(b, sides, false).map(Some),
@@ -436,18 +435,15 @@ pub(crate) fn trim_keep(
     keep: solidcraft_kernel_api::TrimKeep<'_>,
 ) -> Option<Result<Arc<dyn HeldBody>, BackendError>> {
     let _ = (k, body, tool, keep);
-    Some(Err(unported(
-        Gap::TrimKeep,
-        "trim and keep makes a sheet, and the adapter's exporter (exact.rs) writes solids only; scx_boolean::trim also wants the tool as a sheet Brep \
-         (a plane or swept curves made into one) and keeps only the regions the points pick (TrimKeep::Side keeps every piece on a side)",
-    )))
+    Some(Err(not_yet("trimming a surface, asked through the kernel interface")))
 }
 
 /// The parts of a split, held, each with its history over `[b]`: the back side's regions
 /// first, then the front's, each a body of its own. A tool that leaves one side empty leaves the
 /// body whole (with `whole_when_missed`), or is refused.
 fn parts(b: &ScxBody, sides: scx_boolean::Sides, whole_when_missed: bool) -> Result<Vec<Arc<dyn HeldBody>>, BackendError> {
-    let scx_boolean::Sides { done, front, back } = sides;
+    sides.all_on_a_side().map_err(|e| scx_error("split", &e))?;
+    let scx_boolean::Sides { done, front, back, .. } = sides;
     // The two sides are one body here, so a point at which only they touch is none of either part.
     crate::scx::warned::say("split", Some(&b.as_body()), &done.report.warnings, |k| matches!(k, scx_brep::op::WarningKind::Pinched { .. }));
     if front.is_empty() || back.is_empty() {
@@ -474,7 +470,7 @@ fn parts(b: &ScxBody, sides: scx_boolean::Sides, whole_when_missed: bool) -> Res
 fn part(body: &Brep, keep: RegionId, doc: &Document) -> Result<Brep, BackendError> {
     let stage = "split: one side as a body";
     if body.shells().any(|s| !s.record().wires.is_empty() || !s.record().lone_vertices.is_empty()) {
-        return Err(unported(Gap::SheetsAndWires, "split: a body with wire edges or lone vertices (the adapter takes one side out of solids alone)"));
+        return Err(not_yet("splitting a body that has loose edges or points beside its faces"));
     }
     let region_of = |s: ShellId| body.shell(s).map(|s| s.region().id());
     let kept_face = |f: scx_brep::Face<'_>| f.shell(FaceSide::Front).region().id() == keep || f.shell(FaceSide::Back).region().id() == keep;

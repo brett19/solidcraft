@@ -152,7 +152,11 @@ impl Writes {
 /// A design (or the chosen bodies of it) as CADIR, with what could not be carried.
 pub(crate) struct Built {
     pub ir: CadIr,
+    /// The design's joints in it ([`crate::export_physics::Physics::written`]).
+    pub joints: Vec<crate::export_physics::Written>,
     pub warnings: Vec<String>,
+    /// What of the exact shapes written isn't certified, each line once.
+    pub uncertified: Vec<String>,
 }
 
 /// The model as CADIR: all of its bodies as the design's product structure when it has one and
@@ -266,6 +270,8 @@ struct Builder<'a> {
     writes: Writes,
     /// Joints, grounding and mass written ([`crate::export_physics`]).
     physics: bool,
+    /// The design's joints written ([`Built::joints`]).
+    written_joints: Vec<crate::export_physics::Written>,
     /// Each component's bodies' masses in its frame, when [`Self::physics`].
     masses: HashMap<u64, Vec<BodyMass>>,
     /// The image textures a render setup gives bodies ([`crate::export_textures`]).
@@ -304,6 +310,8 @@ struct Builder<'a> {
     bindings: usize,
     /// The loosest tolerance of the records written.
     tolerance: Option<f64>,
+    /// What of the records written isn't certified ([`Built::uncertified`]).
+    uncertified: Vec<String>,
     /// The estimated size of the meshes so far.
     bytes: usize,
     /// The body being written, by its place in the list the model fills ([`crate::Structure::parts`]
@@ -322,6 +330,7 @@ impl<'a> Builder<'a> {
             model,
             writes,
             physics: false,
+            written_joints: Vec::new(),
             masses: HashMap::new(),
             surfaces: &[],
             decals: &[],
@@ -342,6 +351,7 @@ impl<'a> Builder<'a> {
             bodies: 0,
             bindings: 0,
             tolerance: None,
+            uncertified: Vec::new(),
             bytes: 0,
             index: 0,
             wanted: Vec::new(),
@@ -390,7 +400,7 @@ impl<'a> Builder<'a> {
             self.ir.model.product_definitions.push(root);
         }
         self.ir.finalize();
-        Ok(Built { ir: self.ir, warnings: self.warnings })
+        Ok(Built { ir: self.ir, joints: self.written_joints, warnings: self.warnings, uncertified: self.uncertified })
     }
 
     /// The stage with Y up: what the root definition holds moves to a definition of its own, which
@@ -1048,7 +1058,30 @@ impl<'a> Builder<'a> {
                     return Err(format!("{}: its placement is not a finite number", o.name));
                 };
                 let nested = children.get(&o.component).is_some_and(|c| !c.is_empty());
-                let target = if nested && paths.get(&o.component).copied().unwrap_or(0) > 1 {
+                // The base frame: the placement's link sits at the point, its part placed back from
+                // it inside a definition of its own, so nothing moves in the world.
+                let shift = self
+                    .model
+                    .physics
+                    .as_ref()
+                    .and_then(|p| p.base_frame.as_ref())
+                    .filter(|(path, _)| self.physics && *path == placed)
+                    .map(|(_, at)| *at);
+                if shift.is_some() && nested {
+                    self.warnings
+                        .push(format!("{}: `base_frame` moves the frame of a part with no parts inside it: written at its own frame", o.name));
+                }
+                let shift = shift.filter(|_| !nested);
+                let target = if let Some([x, y, z]) = shift {
+                    let name = keys.get(&o.component).and_then(|k| names.get(*k)).cloned().unwrap_or_default();
+                    let wrapper = self.definition(names.len() + wrappers, &name, Vec::new(), false)?;
+                    wrappers += 1;
+                    let back = Transform::affine([[1.0, 0.0, 0.0, -x], [0.0, 1.0, 0.0, -y], [0.0, 0.0, 1.0, -z]])
+                        .ok_or_else(|| format!("{}: its base frame is not a finite point", o.name))?;
+                    self.occurrence(made, definition, &wrapper, back, None)?;
+                    made += 1;
+                    wrapper
+                } else if nested && paths.get(&o.component).copied().unwrap_or(0) > 1 {
                     let name = keys.get(&o.component).and_then(|k| names.get(*k)).cloned().unwrap_or_default();
                     let wrapper = self.definition(names.len() + wrappers, &name, Vec::new(), false)?;
                     wrappers += 1;
@@ -1065,6 +1098,12 @@ impl<'a> Builder<'a> {
                     Some(component) if self.component_names && paths.get(&o.component).copied().unwrap_or(0) == 1 => Some(component.clone()),
                     _ => clean(&o.name),
                 };
+                let placement = match shift {
+                    Some([x, y, z]) => placement
+                        .compose(Transform::affine([[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]]).unwrap_or_else(Transform::identity))
+                        .map_err(|e| format!("{}: {e:?}", o.name))?,
+                    None => placement,
+                };
                 let id = self.occurrence(made, &target, &owner, placement, name)?;
                 made += 1;
                 if structure.hidden_placements.contains(&placed)
@@ -1075,7 +1114,12 @@ impl<'a> Builder<'a> {
                 // The occurrences along the path, outermost first, and where the path puts its part.
                 let mut ids = placed_ids.get(&path).map(|(ids, _)| ids.clone()).unwrap_or_default();
                 ids.push(id);
-                let at = solidcraft_doc::mat_mul(&world, &o.transform);
+                let mut at = solidcraft_doc::mat_mul(&world, &o.transform);
+                if let Some([x, y, z]) = shift {
+                    let mut t = solidcraft_doc::IDENTITY;
+                    t[3] = [x, y, z, 1.0];
+                    at = solidcraft_doc::mat_mul(&at, &t);
+                }
                 placed_ids.insert(placed.clone(), (ids, at));
                 stack.push((o.component, placed, target, at));
             }
@@ -1093,6 +1137,7 @@ impl<'a> Builder<'a> {
         {
             let physics = crate::export_physics::build(design_physics, &structure.placements, &placed_ids, &design, &self.masses, &self.simulation)?;
             self.warnings.extend(physics.warnings);
+            self.written_joints = physics.written;
             self.joints(&design, physics.joints)?;
             self.ir.model.mass_properties.extend(physics.masses);
             self.ir.model.rigid_bodies.extend(physics.rigid_bodies);
@@ -1467,6 +1512,11 @@ impl<'a> Builder<'a> {
         let tolerance = w.tolerance;
         if tolerance.is_finite() && tolerance > 0.0 {
             self.tolerance = Some(self.tolerance.map_or(tolerance, |t| t.max(tolerance)));
+        }
+        for line in &w.uncertified {
+            if !self.uncertified.contains(line) {
+                self.uncertified.push(line.clone());
+            }
         }
         Ok(w)
     }

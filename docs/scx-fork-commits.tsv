@@ -1245,3 +1245,551 @@ adf13bb37f9	110		read
 87ca16be805	108		read
 7e02aafd7ac	107		read
 32c8bad87dd	145		read
+2ebbeeac882	110		rule
+1ba093b4d4e	110		rule
+6f8c5a1317d	N		rule
+178a315a7c0	110		rule
+f40de87c126	190		read
+ed4d49c22c3	110		rule
+53bdc447afc	110		rule
+ee743d7e523	110		rule
+26c69fb65c9	110		rule
+b334f25dce1	D244		rule
+65136e893b9	D244		rule
+0323d1604da	154		read
+dcbf8ad7bda	96	90	read
+fb9d6e570a6	93		guess
+1e24e3aa194	190		rule
+c5e9e7b1ff6	190		rule
+362740a7d75	148		read
+e5898a6b1b7	190		read
+3908f62d01c	N		rule
+a8352a3abbf	194		rule
+ef3cb0bf902	S4		rule
+05f60066de8	N		rule
+df33256cd9a	N		rule
+d1afe674cb7	91		read
+9f712e9379b	D246		guess
+efdd3322c78	N		rule
+86af471b485	D246		guess
+2f8169aea12	D246		rule
+2518d8e640a	D246		read
+25aab4901d4	S4		rule
+7986d3903bf	194		rule
+43d525debcb	185	110	read
+7a348e7fe1f	12		rule
+48aa6f956a4	185		rule
+17576fa3d1f	12		rule
+20243a42bb0	94		guess
+62905930e01	D248	D249	rule
+15facfef179	D249		read
+cfa32448cb5	190		rule
+209da360f75	190	55	rule
+1257760122d	D251		rule
+6dc4a172443	D249		rule
+0fc3f6b368f	D249		rule
+1622f1c5474	D249		rule
+d31ed2d0d2e	D261		read
+b4ce85a4f46	190		read
+3a9e869daa5	D249	D253	rule
+b7b6b7a5af8	194	D249	rule
+c25ed7aa98a	78		read
+20cdc8cc8d5	78	88	read
+e5f19f07c2b	190	D261	read
+09c2f90adf7	185		rule
+effc13cdb2f	94		guess
+7feaeed24e4	D247		rule
+e580da36f42	D254		rule
+5ef2b8eea1f	94		guess
+0670bd67e19	D247		rule
+507edd6f407	149		read
+494fe37867e	D254		rule
+a2cfc4d6e18	185		rule
+9eafd700371	185		rule
+5599dfdf576	N		rule
+67a7d94342c	D255		rule
+f913cc3fb01	149		guess
+fc586f8a301	185		rule
+932b263e618	D245		rule
+ceb9af6af54	149		guess
+94f6b8dac1c	120		read
+a013ec19e6a	10		read
+74f6b833659	D256		rule
+abde9be7c18	D256		rule
+47de4ad6072	109		rule
+d6e3b878cdf	D260		rule
+837e1f74775	D261		read
+edb9479916e	D251		read
+49382300ff5	D256		rule
+cb7f9c3ff97	185		rule
+5045297c6da	D256		rule
+4becc519d6b	D256		rule
+1f7e800a43d	D245		rule
+995cfe75ec9	D245		rule
+7fe6212b8de	194		rule
+9dedeecf074	194	D245	rule
+ab1d2417304	190		rule
+aaca5a0664f	109		rule
+4b7fe951e3e	109		rule
+76e6e96e95e	D260		rule
+8a4bda23388	109		rule
+0f0f020ad41	D245		rule
+19b9c836069	12		rule
+13cbb8a97de	55		guess
+36f654ee7d9	153		rule
+82937c05b9b	153		rule
+5149632b698	153		rule
+018913ca006	157		guess
+049d7690c35	75		guess
+cd5e01a68fa	190	30	rule
+90836003577	190	19	rule
+252bbe3f0db	190	75	rule
+800d7ad6b23	79		rule
+7aeab00889a	79		rule
+3e849bffd5c	75		guess
+e9ce67e20f6	190	157	rule
+86b68c71ad4	153		rule
+dab934a2565	190	75	rule
+74d7ea2356c	79		rule
+1c04c58f4d2	79		rule
+a4a4752abcb	185	79	rule
+e2be32ed290	46		rule
+d1789ac4dc0	D264		rule
+26fec90091f	46		rule
+f04121df58c	190	94	rule
+d00e0699738	190	157	rule
+a78e50b139d	79		guess
+4443071d56d	190	157	rule
+d30f5c08720	190		rule
+969890a9d93	190	157	rule
+56f08c5a309	190	118	rule
+7bb29021bf0	79		rule
+4e41c50aa2e	D264		rule
+7ac3a6eb403	46		rule
+ebebf4329a2	D266	D267	rule
+692a48f683e	190		read
+4b9547d1adb	D267		rule
+132119b4475	76		guess
+c3295094efa	D249		rule
+fe695998c24	161		guess
+d4551bd1c54	185		rule
+af28c4f1e54	D265		rule
+9d81b16493f	190		read
+ba8788f7065	110		rule
+0ef37a1fcb0	N		rule
+563ac361efb	76		guess
+d906887e408	190	76	rule
+e2e1d36f5d1	D245		rule
+31acaa299c4	157		read
+f19c9828a33	194	D251,D256,D260,D261,D263,D267	rule
+e6c08b27d50	185		rule
+6fd4b3172aa	N		rule
+d4f04adb698	D240	D241,D242	read
+36a4c0ef975	D240	D242	rule
+6c82b6a851c	160		guess
+f06f37db276	185		rule
+b2070ee26a1	157		guess
+2d4294be49f	157		guess
+a8cc04b92f5	D237	D239	rule
+3136070fb71	194	D237,D239,D242	rule
+1f3e64c4854	76		guess
+827bbb20d59	190	76	rule
+6003ac9fd0d	D245		rule
+31a5d764247	194	D251,D256,D260,D261,D263,D267	rule
+1cf0f16cac7	D240	D241,D242	read
+3b70fedd284	D240	D242	rule
+281cc8c93f3	D237	D239	rule
+7fb81c63061	194	D237,D239,D242	rule
+af5ddf912e5	D245		rule
+7df6dd771f3	3		read
+6d32ce47740	109		rule
+7a70ef3fb51	D240	D237	read
+7ae2bf69b56	D245		rule
+9b75d8e81b9	D244		rule
+a9275d4701e	12		rule
+7f5e57c9a33	D268		rule
+e3f750b09f1	D269		rule
+d167b6050f6	194	D269	rule
+7997ed9a493	194		rule
+8afab867951	194		rule
+f5981bc114b	194		rule
+62ac6c1f810	194		rule
+30a9fc08a4f	N		rule
+f7ba4670341	11		read
+07093d47290	D240		rule
+3a0937970b0	194		rule
+b0b4ea42dae	190	D269	read
+6a9b29f8f52	95		rule
+9aa1904dc98	D245		rule
+3effecefbe9	190	109	rule
+c9e596644c3	12		rule
+f4aed1a0d92	D245		rule
+f79d7f9c6f4	185		rule
+851ac6882d7	159		rule
+a1c8b0bc989	159		rule
+2cc7eef730b	159		read
+f329bef4781	185		rule
+16ff68a6901	D285		rule
+78652c6f8cd	190		rule
+1a34e1249db	D289		read
+8bc6a9b35ed	D289		rule
+73a6fdd203b	D245		rule
+be65eef770a	194	D251,D256,D260,D261,D263,D267	rule
+98888b9c049	D241		rule
+c0d791d41aa	D242		rule
+a72c529fa57	D242		rule
+541eb5d7778	D242		rule
+05964fcfe78	D240		rule
+907b990f68c	D237	D239	rule
+721288b0574	194	D237,D239,D242	rule
+2e28f75bc60	D245		rule
+0c17680cace	3		read
+604d7ea4242	109		rule
+68bfd66e59d	D240	D237	read
+3fa4e9b8dba	D245		rule
+2acda744d35	D268		rule
+a138e1668f9	D269		rule
+3217bf716f6	194	D269	rule
+495c5090dae	D240		rule
+5386e24075e	190	D269	read
+6163b83abd3	95		rule
+9000d7143a0	D245		rule
+ab16e00468f	D269		rule
+3ce773e8ce7	109		rule
+c4ac1cb0875	185		rule
+977ceab7900	185		rule
+080e0fe024d	N		rule
+a40c89e9199	190	107	rule
+22d269c0781	S4		read
+84e924ad85d	N		rule
+4e4f5185988	N		read
+1ffe9eb8ba8	D290		read
+213d457f89c	190		rule
+66ae105243a	95		rule
+8a5637dd68a	185		read
+f3f6dc3da3b	N		rule
+1a9cdd7b803	190	157	rule
+b56ec0edb6d	190		rule
+72e06d39fd8	190		read
+fec886edb2c	190	62	rule
+405e7c1f25b	190	157	rule
+b8c633175fc	190		rule
+b302f1b581d	190	157	rule
+dc22bf06176	190	D292	rule
+13a2b673549	190		rule
+99e211860d0	159		read
+456aba95fce	194	D285,D289	rule
+276e985324d	D285		read
+e6e76a87c46	75		guess
+dc336ded5eb	190	109	rule
+62dbaeb558d	N		rule
+d654aaa64a6	190	109	rule
+3e266b899e2	190	109	rule
+f0d882b17f1	D271	47	read
+3cd318776d5	185		rule
+bb0909fb5df	D282		rule
+02e3eab37e0	62		guess
+0af4dfbe335	D271		guess
+dc2cbb44e2e	N		rule
+b5d8a63f000	D271		guess
+8371a11a010	D293		rule
+fe450850cf4	190	109	rule
+35efe77ceac	165		read
+05d375fe4ec	190	30	rule
+855468d424c	190		rule
+6653bcfd324	D275		rule
+ca9e4a9ad39	190	55	rule
+2683d6f44c8	S4		read
+8def8db0716	55	94,D271	read
+21169cbb59d	12		rule
+1571f22ba2c	46		rule
+61ae7feb4cd	D287		rule
+c72cc44b044	D287		rule
+afcb99be45b	94		guess
+0c0c8f73eb0	111		rule
+3f67e7bab32	81		read
+0bf71c6fa39	81		read
+f8e63c10544	122		rule
+f324e1c0e3e	165		read
+eb084283fff	N		rule
+4b3e83e8540	122		rule
+8ad8d5f5a7b	79		read
+152ad827768	D277		rule
+993c09abbc0	185	46	rule
+aea19dc864b	110		rule
+330df755099	D281		rule
+a32790a39a3	D286		rule
+926fbb81087	185		rule
+9a536f15460	D286		rule
+e970d3863ca	D288		read
+c09841f0600	185		rule
+2bb0487fb2c	185		rule
+fd6f5d925fe	190	D288	read
+187cb63096d	12		rule
+53412417abf	D296	76	read
+fc5eac48090	D283		rule
+75d23dbb268	17		rule
+35fdcd0bac6	N		rule
+92c72e07202	41		read
+4986e9aa186	D286		rule
+69065a5948d	190	109	rule
+e760c872ac7	194		rule
+0c1ecd504d9	N		rule
+c3377090d97	46		read
+6df0db0503b	D295		rule
+73cc7c9259b	D245	D282	rule
+dc58b1a0551	17	D245,D282,D295	rule
+7731534cb47	20		read
+f464a199fa6	20		read
+602ccaac74b	190	30	rule
+fa8b2196d3f	D294		rule
+47a4d667295	D296		rule
+706fedbe4b6	D295		rule
+9799caea4da	N		rule
+beea7248a6d	165		read
+37cf8f0ed09	D297		rule
+dd92e07e6c9	194	D296,D297	rule
+81439fc5db7	D297		rule
+bd3a3182d6c	D297		rule
+49b9b768f6a	D294		read
+db146132cdc	165	88,79	read
+2aeaa694a6c	94		guess
+c0ef0765a83	190	118	rule
+0eda152d155	185		rule
+5651e3f57c8	185		rule
+84d21fd67f6	D298		rule
+e54155f2b05	165		guess
+53adfd415d7	165		guess
+d126f981687	D291		read
+aa9a99e9606	D292		guess
+b198a9f8da7	N		rule
+2697d1ff45a	190	75	rule
+76626c44713	12		rule
+053b2ee0b89	12		rule
+d8f4ce6e86a	D299	62	read
+f5620e27dfd	190	107	rule
+641be80bd64	190	118	rule
+91988680084	D298		rule
+ff1b8287768	D288	D295	read
+6709a893d7c	D298		read
+f8f69997836	190	130	rule
+792acc6d5fe	194	D288	rule
+2d7aad9ff71	D303		rule
+4a4ec78ea8d	D303		rule
+e37ce17c6ba	194	D298	rule
+ef7b4d99a3a	190	109	rule
+593af823e94	194	D288	rule
+25d716d6cdd	190	130	rule
+f037e0cdce2	9		rule
+6e387ea5892	S4		rule
+84e4efa05e5	S4		rule
+3e91e77ca26	S4		rule
+16d0fabc6de	D298		rule
+c12976634b2	N		rule
+74ec16f55d1	190	30	rule
+76f8aaa8e29	190	D276	read
+391aec64174	D283		read
+dfcaa016b20	D249		read
+a16c9ba477d	N		rule
+47b59dc05dc	D302		rule
+3910c357e0a	D302		rule
+55d46f89a1b	93		guess
+6ab61c916dc	D303		rule
+7bd47ae9a95	N		rule
+4f3660415b1	D303		read
+54834a83d65	194		rule
+6ba0e7507e3	D303		rule
+9dd4392056a	D303		rule
+0cf0a91b7f4	D303		rule
+a15ea72c7d1	190	159	rule
+f56fcb19c61	185		rule
+a53f0b59ba6	93		guess
+5c4fedcd884	S4	D265	read
+7fb6eabfe20	190		read
+479ac2654df	190		read
+c0a07f388b5	190	D302	read
+80c48291021	190		rule
+1c14c613e16	190	130	rule
+72724790476	12		rule
+696f1361d26	12		rule
+9158e7efcd6	D306	D307	read
+7e358bb2aac	N		rule
+e985d6003f2	12	D308	read
+9936437c628	12		rule
+c2927880923	D310		guess
+9938be04be0	12		rule
+c3cd3e76dc0	D311		read
+39302b71d4f	D311	17	read
+ad985d20f60	D311		read
+88aa116b40d	194	D312	rule
+ed32dd78550	D312		rule
+86824ddf6c8	D313		read
+26621bff27f	194		rule
+b139dbc0c4f	N		rule
+7bbe0b32a10	D311		read
+7c8959e5314	194		rule
+c0a08653083	N		rule
+cdedefa8b22	194	D312	rule
+dcc4f1344f4	190		rule
+b552a5a5897	D311		read
+3cc3acc17b7	190	19	rule
+4199dadae9e	190	165	rule
+914e6110c81	12		rule
+ab626a6f8d0	12		rule
+ab1b5804b16	76		guess
+daeb24ad22a	76		guess
+ae12ee3e15d	190	62	rule
+2f5f8a8c8a6	190	94	rule
+51880ecfee0	10		read
+2e5637b1ff0	190	62	rule
+dd54eab2d7b	D307		rule
+d4e6476871b	185		rule
+8fd6e8db9b9	190	62	rule
+76d5ce350be	185		rule
+ffe80206f72	160		guess
+209842e50ab	N		rule
+0069879b2da	190	94	rule
+421c6e28733	185		rule
+5794302d22f	190	D310	rule
+1dc7b5b738b	7		read
+ef7cda23ccc	190		rule
+d544cf25ba8	N		rule
+aebdae41a6a	190	94	rule
+2628dab0668	D303		rule
+e0c3cd9bf20	D303		read
+fdd71573af7	D314		read
+a1f8431d126	185		rule
+941d278238c	12		rule
+61d1aca2943	86		guess
+bec9264d64b	D316	D320	read
+0ebe3ebcad2	D315		read
+52763b0f294	190	D316	read
+59f2f87414e	N		rule
+31682a94aa0	D316	D320	read
+fb51c34b5f1	86		guess
+3d28d0bbddd	86		guess
+a69ef0ad78f	88		guess
+8f9372f22b2	63		read
+ad0ca8a9785	190	67	rule
+1b7e86f0bf4	88		read
+6582b5c43c6	107		read
+d78e1ba4770	107		read
+0540ad49711	D317		rule
+13b35f6d516	D321		rule
+6747fcec498	13		rule
+79a5d566f72	13		rule
+10321bd814a	13		rule
+b15a5331cbf	88		guess
+f1539c02eed	88		guess
+f7182a73c24	13		rule
+432a54786ba	13		rule
+ea4c86b1e33	190		rule
+5e1279a6e7c	190		rule
+e70a20f0de0	13		rule
+d8ebb799fe0	N		rule
+9536e62bdab	N		rule
+f5d95c3f7be	N		rule
+01e790e3d8b	190	76	read
+9aed624b496	D316		read
+876ca5fd874	190	161	rule
+5548f2cf988	2		read
+1fe8ff2fb2b	7		read
+98e5ef63039	190	19	rule
+059766c05bc	N		rule
+6e7240e4b1b	88		guess
+e6e1825de8c	88		guess
+76feb384b6b	190	67	rule
+560ae767b46	22		read
+c351d0eb401	42		rule
+bf3bcb414f8	D290		rule
+c9fd1cd2913	D290		read
+f069f599eef	D290		read
+7cf97dd5ddd	N		rule
+5afe7e38a64	D290		read
+e82ab52a66d	D290		rule
+7d2f679fdd8	153		read
+67799853cc1	190	161	rule
+4397b103004	190		rule
+8b1f4307f1f	D290		rule
+ebd12447121	73		read
+142ecff2487	190	D292	rule
+1f303957244	190		read
+bda547b7e9a	D317		rule
+0e5f03fead3	D323		read
+917585e8467	93		guess
+8a4e01904e1	D323		rule
+422dff8b07e	159		guess
+e6a8cc3fce9	161		guess
+da2bdd4e801	190	159	rule
+58cd59ef051	190	D316	read
+7b2eae3603b	149		read
+931f93a0dcb	D244		read
+3ddce392b7b	118		guess
+e232a1ea4eb	135		read
+fa74d784c01	130	D303	read
+66c1373d0c5	93		guess
+93624538d15	90		guess
+d77ad0d0456	190	109	rule
+69bd44df191	D324		read
+0f5540e8f18	D325		read
+806f17375f3	D326		read
+016a4cdcc42	190	30	rule
+7c341fe8167	10		read
+6696d6e0af8	190	159	rule
+f2476b91bc0	N		read
+ddce944264e	67		read
+aa09bed8c0a	D303		rule
+5b7c0e49d7d	67		read
+6f6477b0442	190	55	rule
+7fa3e3367b0	190	109	read
+4e7538ca53c	161		guess
+13b2cb05e52	190	160	rule
+78f14b780e6	75		read
+931df930c8b	94		guess
+e02b1c4944e	94		guess
+b7c5312aa87	190	90	rule
+fa0cfbf4e2b	126		read
+3c2516166fd	190	76	rule
+3cd3e5a6854	120		read
+f882be621e5	185		rule
+001dcda0a17	D328		read
+aeb73ff9d25	190	62	rule
+b3560da8f99	190		rule
+421cf0abac3	D328		read
+bb2ba9cee78	190	30	rule
+b646274df60	190	118	rule
+2ef0d2ea64e	N		rule
+8a21daa1ea4	161		guess
+ac27969ec07	190		rule
+c1259023703	190	30	rule
+170df082068	N		rule
+5b1c586c916	D326		read
+6dc9cdf3532	D329		read
+48417b12135	D324		guess
+ff022308384	7		read
+d5584b7ed00	190	160	rule
+cf0e45ea0ba	D324		rule
+c94c455547f	185		rule
+8a85fbaf259	190	67	rule
+683d368c17c	D316		rule
+c13d3b7975c	D325		read
+30d3f1bfead	190	76	rule
+e87996a221e	109		read
+9651615ce66	103		read
+95389fdafc8	D330		rule
+58d859c84c9	N		rule
+aaafe438bcc	194		rule
+99ead4cf35d	D325		read
+3c3d66fc495	D325		read
+6fdd8e73123	190	67	rule
+ea76baa3e54	185		rule
+3897273a4f2	190	76	rule
+4b8d441ffe7	190	76	rule
+6af50346773	185		rule
+ee4c4a8f612	185		rule
+5b981b18e72	185		rule
+bb388afc3da	185		rule
+a55add1e942	185		rule
+0cba0462c6d	190		read
+6af41f14f76	N		rule
+36dd3979c08	D332		read

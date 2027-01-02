@@ -33,6 +33,7 @@ pub mod arc_plane;
 pub mod assemble;
 pub mod bead;
 pub use arc_fit::fit_arcs;
+mod carried;
 mod carried_section;
 mod joint_chain;
 pub mod mesh_distance;
@@ -44,15 +45,22 @@ mod blend_variable;
 #[cfg(test)]
 mod blend_wrong_way_tests;
 pub mod body;
+mod body_questions;
+mod edge_turns;
+pub use body_questions::EdgeSamples;
 mod boolean_record;
 mod boundary;
 mod boundary_network;
 mod bridge;
 pub mod build;
 pub mod cadir;
+mod chamfer_first;
+#[cfg(test)]
+mod chamfer_first_tests;
 #[cfg(test)]
 mod chamfer_sides_curved_tests;
 mod checks;
+mod closed_path;
 #[cfg(test)]
 mod contact_meshes_tests;
 mod continuity;
@@ -94,6 +102,8 @@ pub use scx_forms::curves as form_curves;
 mod edge_of_three_tests;
 mod flat_region;
 mod flat_subdivide;
+#[cfg(test)]
+mod flush_solids_tests;
 pub mod form_queries;
 mod freeform;
 pub mod fuzz;
@@ -156,6 +166,7 @@ mod loft_rails_tests;
 #[cfg(test)]
 mod loft_region_tests;
 mod loft_shape;
+mod match_sheet;
 mod matchsurf;
 mod measure;
 mod memory;
@@ -165,6 +176,8 @@ mod meshbody;
 pub mod midsurface_ops;
 #[cfg(test)]
 mod modify_history_tests;
+#[cfg(test)]
+mod moved_faces_tests;
 pub mod native;
 pub mod nets;
 pub mod numbered;
@@ -196,7 +209,9 @@ pub mod axis_geom;
 pub mod box_pose;
 /// main's cad-geom `buffer` (#33402: a solder mask's openings; #30481 KiCad pads), app maths.
 pub mod buffer;
-/// main's cad-geom `cage_profile` (Forms: a cage extruded from a profile), app maths.
+/// main's cad-geom `cage_limit` (#36222: which rule weighs a control of a Form's cage), over scx's weights.
+pub mod cage_limit;
+/// main's cad-geom `cage_profile` (Forms: a cage extruded or revolved from a profile), app maths.
 pub mod cage_profile;
 /// main's cad-geom `dimension_snap` (#29986: a drawing dimension dragged on paper), app maths.
 pub mod dimension_snap;
@@ -209,6 +224,9 @@ pub mod in_line;
 pub mod junction;
 /// main's cad-geom `mesh_radius` (a triangle mesh's least radius of curvature), app maths.
 pub mod mesh_radius;
+/// main's cad-geom `passing` (#41817: a member's section passing beside or across another), app maths.
+pub mod passing;
+pub mod path_beside;
 #[cfg(test)]
 mod pinch_tests;
 mod placement;
@@ -216,7 +234,7 @@ mod placement;
 mod planar_faces_tests;
 mod planar_openings;
 mod plane_fit;
-pub mod point_path;
+mod point_path;
 mod polybool;
 mod polyhedron;
 mod prism;
@@ -230,11 +248,13 @@ mod ray_pick;
 pub mod record;
 mod repair;
 pub mod result_versions;
-/// Revolve-to-plane: the sweep angle's values, and its decision (unported).
+/// Revolve-to-plane: the sweep angle's values, and its decision (not supported yet).
 pub mod revolve_plane;
 pub mod route;
 pub mod same_solid;
 mod sampled_display;
+mod saved_face_centres;
+mod saved_rim;
 mod seam_ends;
 #[cfg(test)]
 mod seam_ends_tests;
@@ -242,6 +262,10 @@ mod seam_ends_tests;
 mod seam_faces_tests;
 pub mod services;
 mod sew;
+/// main's cad-geom `sheet_round` (sheet conversion: a round's angles and motions), app maths.
+pub mod sheet_round;
+/// main's cad-geom `sheet_section` (sheet conversion: clearance of flat and bent pieces cut by a plane), app maths.
+pub mod sheet_section;
 mod smooth_edges;
 #[cfg(test)]
 mod sphere_area_tests;
@@ -257,18 +281,31 @@ mod step_probe_tests;
 mod stitch_split;
 pub mod stop;
 mod support;
+mod surface_bounds;
+#[cfg(test)]
+mod surface_bounds_sewn_tests;
+#[cfg(test)]
+mod surface_calls_tests;
 mod surface_extend;
 mod surface_extend_beside;
+mod surface_extend_cut;
 #[cfg(test)]
 mod surface_extend_ends_tests;
+#[cfg(test)]
+mod surface_extend_first_crossing_tests;
+mod surface_extend_past;
 mod surface_kind;
 mod surface_offset;
 mod surface_replace;
 mod surface_ruled;
 mod surface_trim;
+#[cfg(test)]
+mod surface_trim_beside_tests;
 mod surface_untrim;
 pub mod surfaces;
 mod sweep_api;
+#[cfg(test)]
+mod sweep_faces_tests;
 mod sweep_path;
 #[cfg(test)]
 mod sweep_rails_tests;
@@ -294,6 +331,8 @@ mod topo;
 pub mod topology;
 /// T-spline sheets, and the T-spline Surface feature's cage calls (main's router module).
 pub mod tspline;
+#[cfg(test)]
+mod unrouted_tests;
 #[cfg(test)]
 mod untouched_faces_tests;
 mod validation;
@@ -327,6 +366,7 @@ pub use blend::fillet_keep_edge;
 pub use blend::fillet_least_setback;
 pub use blend::fillet_max;
 pub use blend::fillet_max_each;
+pub use blend::fillet_max_each_removing;
 pub use blend::fillet_max_why;
 pub use blend::fillet_two_distances;
 pub use blend::found_fit_note;
@@ -343,9 +383,11 @@ pub use blend::tangent_chain_beyond_points;
 pub use blend::tangent_chain_closes;
 pub use blend::tangent_chain_edges;
 pub use blend::tangent_chain_sampled;
+pub use blend::tangent_chains;
 pub use blend::with_fit_note;
 pub use blend::without_fit_note;
 pub use blend::{EdgeBeside, EdgeSought};
+pub use blend::{NO_ROOM_REASONS, WALL_BESIDE_EDGE};
 pub use blend_corner::fillet_radii;
 pub use blend_variable::RadiusSpline;
 pub use blend_variable::Taper;
@@ -409,9 +451,16 @@ pub use boundary_network::MAX_EDGE_PICKS;
 pub use boundary_network::MAX_NETWORK_CURVES;
 pub use boundary_network::MAX_TANGENT_STRENGTH;
 pub use boundary_network::MIN_TANGENT_STRENGTH;
+pub use boundary_network::NetworkSide;
+pub use boundary_network::SheetsFace;
+pub use boundary_network::SideOf;
 pub use boundary_network::boundary_join;
+pub use boundary_network::boundary_side_seams;
 pub use boundary_network::boundary_surface;
 pub use boundary_network::boundary_surface_noted;
+pub use boundary_network::network_side;
+pub use boundary_network::network_turned_over;
+pub use boundary_network::sheets_face;
 pub use bridge::Frame;
 pub use bridge::blend_between;
 pub use bridge::bridge;
@@ -441,6 +490,9 @@ pub use build::revolve_about_axis;
 pub use build::slab_sides;
 pub use build::symmetric_offset_intervals;
 pub use build::symmetric_offset_probe_points;
+/// The face with the first distance of a two-sided chamfer where neither of an edge's two looks up most
+/// (behaviour decision 288).
+pub use chamfer_first::{FirstSide, FirstSidesScope, TieRule, TiedEdge, first_side, first_sides_scope, tied_first_faces};
 pub use continuity::ContinuityReport;
 pub use continuity::ContinuityTolerances;
 pub use continuity::DEFAULT_SAMPLES;
@@ -472,7 +524,7 @@ pub use curvature_comb::edge_middle;
 pub use curvature_comb::edge_middle_offset;
 pub use curvature_comb::face_min_radius;
 pub use curvature_comb::iso_comb;
-pub use delete_face::{Grown, Growth, delete_faces, delete_faces_grown, knowing_earlier_bodies};
+pub use delete_face::{Grown, Growth, delete_faces, delete_faces_closed_in, delete_faces_grown, knowing_earlier_bodies};
 pub use distance::BodyDistance;
 pub use distance::DistanceShape;
 pub use distance::Members;
@@ -498,6 +550,7 @@ pub use distance::recentred_pair;
 pub use distance::segment_closest;
 pub use distance::solid_gap_at;
 pub use distance::whole_body_overlap_contradicted;
+pub use distance::{path_closest, path_point_closest, paths_closest};
 pub use dome::dome;
 pub use draft_corners::CornerFill;
 pub use draft_corners::CornerOption;
@@ -541,9 +594,12 @@ pub use fill::patch_edges_across;
 pub use fill::patch_edges_crowned;
 pub use fill::patch_edges_report;
 pub use fill::patch_edges_with;
+pub use fill::patch_loops_across;
+pub use fill::{PastHeights, PastLoop, patch_path};
 pub use flat_region::flat_space_region;
 pub use helix::HELIX_CURVE_MAX_TURNS;
 pub use helix::MAX_HELIX_TURNS;
+pub use helix::SCREW_TOO_FINE;
 pub use helix::helix_curve;
 pub use helix::require_unfolded_screw_section;
 pub use iges_in::MAX_IGES_BYTES;
@@ -569,7 +625,7 @@ pub use loft_centerline::loft_rail_runs_through_middles;
 pub use loft_centerline::loft_sheet_along_centerline;
 pub use loft_rails::loft_rails_meet;
 pub use loft_shape::{
-    LoftAngleRule, LoftArrowsGiven, LoftEndFrame, LoftLeave, LoftPoint, LoftShape, LoftShown, loft_arrow_angle, loft_end_arrows,
+    LoftAngleRule, LoftArrowsGiven, LoftEndFrame, LoftLeave, LoftPoint, LoftShape, LoftShown, LoftSkinRules, loft_arrow_angle, loft_end_arrows,
     loft_outline_lengths, loft_outline_place, loft_paired_points, loft_rail_chord, loft_section_point, profile_curve_fraction, profile_curve_point,
     space_loft_rail_chord,
 };
@@ -593,7 +649,9 @@ pub use measure::measure_mass_many;
 pub use measure::past_plane_by_box_or_vertex;
 pub use measure::reach_past;
 pub use measure::reaches_past_plane;
+pub use measure::{SaidVolume, Unsaid, volume_to_say};
 pub use measure::{faces_on_pull_plane, normals_past, pull_side_facts, settle_tangent};
+pub use meshbody::BAD_EDGE;
 pub use meshbody::MAX_TRIANGLES;
 pub use meshbody::mesh_body;
 pub use meshbody::mesh_body_with_fan_diagonals;
@@ -607,14 +665,18 @@ pub use native::native_preview_mesh;
 pub use native::shared_brep_record;
 pub use native::{EncodedIdentity, encoded_identity};
 pub use native::{SavedBody, decode_native_body, decode_saved_body};
+#[doc(hidden)]
+pub use native::{UnwritableForTests, unwritable_for_tests};
 pub use offset::with_same_surface;
-pub use offset_backend::{KeptRounds, kept_rounds_scope};
+pub use offset_backend::{DraftFrom, INNER_SIDE_CLOSES, KeptRounds, NO_ROOM_INSIDE, kept_rounds_scope};
 pub use offset_curve::CurveSide;
 pub use offset_curve::FaceOffset;
 pub use offset_curve::OffsetFrom;
 pub use offset_curve::OffsetToward;
+pub use offset_curve::SolidcoreSide;
 pub use offset_curve::offset_on_face;
 pub use offset_curve::offset_on_face_to;
+pub use offset_curve::solidcore_side;
 pub use ops::BoolOp;
 pub use ops::EndChamfer;
 pub use ops::chamfer_end;
@@ -624,6 +686,7 @@ pub use oversize::{BeadFit, Oversize};
 // split lines), its watch's cancel and its profiler span; it runs `route::boolean` inside.
 pub use bead::RunArc;
 pub use build::loft_sections_to_point;
+pub use closed_path::{path_at_profile, point_path_at_profile};
 pub use ops::apart;
 pub use ops::behind_planes;
 pub use ops::boolean;
@@ -639,6 +702,7 @@ pub use ops::transform;
 pub use ops::transform_matrix;
 pub use ops::union_all;
 pub use ops::union_apart;
+pub use path_beside::runs_beside;
 pub use placement::COORDINATE_CEILING;
 pub use planar_openings::{buffer_planar_path, offset_planar_regions, subtract_planar_openings};
 pub use point_path::EdgeLine;
@@ -657,19 +721,20 @@ pub use point_path::path_segs;
 pub use point_path::point_path_outline;
 pub use point_path::polyline_fraction_at;
 pub use point_path::polyline_point_at;
-pub use point_path::project_onto_face;
 pub use point_path::projection_folds;
 pub use point_path::sketch_record_curve;
 pub use point_path::sketch_record_ellipse;
 pub use point_path::sketch_record_spline;
 pub use point_path::space_loft_curve_point;
 pub use point_path::{PastFace, Turning, project_onto_face_with_turns, project_past_face, projection_hidden};
+pub use point_path::{drop_path_onto_face, project_onto_face, project_path_onto_face};
 pub use polybool::faceted_boolean;
 pub use polyhedron::HalfSpace;
 pub use polyhedron::convex_polyhedron;
 pub use polyhedron::offset_solid;
 pub use polyhedron::offset_tool;
 pub use polyhedron::shell_with_walls;
+pub use polyhedron::{shell_noted, shell_outward};
 pub use prism::PLANAR_FIT_TOL;
 pub use prism::bridge_walls;
 pub use prism::fill_channel;
@@ -698,7 +763,7 @@ pub use repair::SewnGap;
 pub use repair::repair;
 pub use route::Which;
 pub use route::affine;
-pub use route::axes::{revolution_axis, weld_section_ends};
+pub use route::axes::{farthest_turn_about, revolution_axis, weld_section_ends};
 pub use route::box_solid;
 pub use route::chamfer;
 pub use route::chamfer_carrying_face;
@@ -710,6 +775,7 @@ pub use route::cylinder;
 pub use route::developables;
 pub use route::draft;
 pub use route::draft_faces;
+pub use route::draft_from;
 pub use route::dxf;
 /// A surface's point at a parameter and a display plan's mesh, as `solidcraft_kernel::evaluate`.
 pub use route::evaluate;
@@ -772,9 +838,11 @@ pub use route::sweep_with;
 pub use route::swept_volume;
 pub use route::tessellate;
 pub use route::thicken;
+pub use route::thicken_to;
 pub use route::threads;
 pub use route::torus;
 pub use route::transform_face;
+pub use route::transform_face_at;
 pub use route::wedge;
 pub use route::which;
 pub use scx_bodyq::AxisSpan;
@@ -803,7 +871,7 @@ pub use solidcraft_geom::measure::directions_aligned;
 pub use solidcraft_kernel_api::PATH_JOIN;
 /// The cosine between two directions of any length: main's `solidcraft_kernel` name for it.
 pub use solidcraft_math::affine::direction_cosine;
-pub use support::{leaves_support_edge, trim_and_union};
+pub use support::{first_support_distance, leaves_support_edge, trim_and_union};
 pub use sweeps::{folded_sweep_said, folded_sweep_words};
 pub use swept_volume::{TURN_AXIS_INSIDE, TURN_CORNER, TURN_GAP, WHOLE_TURN_TILTED};
 pub use swept_volume::{swept_parts, swept_volume_along, swept_volume_direct};
@@ -839,6 +907,12 @@ pub mod form_maths {
     #[must_use]
     pub fn component_along(vector: Vec3, direction: Vec3) -> f64 {
         vector.dot(direction)
+    }
+
+    /// `point` moved by `delta` weighted by `weight` (a Form translation).
+    #[must_use]
+    pub fn translate(point: Vec3, delta: Vec3, weight: f64) -> Vec3 {
+        point + delta * weight
     }
 }
 
@@ -880,7 +954,7 @@ pub mod api {
     pub use crate::KernelCase;
     pub use solidcraft_kernel_api::*;
     /// The kernels a route names (main's `kernel_api::route`): the port has one, scx, and no
-    /// route to choose; main's preference names solidcore, which this build does not have.
+    /// route to choose. A saved Kernel preference may name main's.
     pub mod route {
         /// main's shipped kernel, as its routes name it: not in this build ([`crate::held_kernel::offered`]
         /// never lists it).
@@ -889,16 +963,18 @@ pub mod api {
 }
 /// Which of an edge's two faces a chamfer measures from ([`chamfer_sides`]): kernel-api's.
 pub use solidcraft_kernel_api::FirstFace;
-/// A wall Shell left thicker than asked ([`shell_with_walls`]): kernel-api's.
-pub use solidcraft_kernel_api::ThickWall;
 /// The facts about a body's faces against a pull: kernel-api's types.
 pub use solidcraft_kernel_api::pull_side;
+/// Points of a body's faces with the area each stands for ([`Body::area_samples`]), part by part.
+pub use solidcraft_kernel_api::{AreaPart, AreaPlace, AreaSample, AreaSamples};
 /// An offset wall's facts.
 pub use solidcraft_kernel_api::{AxialExtent, OffsetWall, WallLimits, WallRelation, WallSide};
 /// How Surface Offset moves faces across a sharp edge, and the faces it moved apart: kernel-api's.
 pub use solidcraft_kernel_api::{OffsetCorners, OffsetKeptApart, OffsetsCross};
 /// A body's planar faces parallel to a plane ([`parallel_faces`]).
 pub use solidcraft_kernel_api::{ParallelFace, ParallelFaces};
+/// A wall Shell left thicker than asked ([`shell_with_walls`]): kernel-api's.
+pub use solidcraft_kernel_api::{ShellNotes, ThickWall};
 /// The inner loops Untrim takes away: kernel-api's.
 pub use solidcraft_kernel_api::{UntrimHoles, UntrimOuter};
 /// A wall scan's question and answers (the probe's `wall_scan`, end-plate mating).
@@ -951,8 +1027,9 @@ pub fn kernel_case<T, E: std::fmt::Display>(
     run: impl FnOnce() -> std::result::Result<T, E>,
 ) -> std::result::Result<KernelCase, String> {
     let _ = (command, commit, run);
-    Err(scx::gaps::unported(scx::gaps::Gap::Helper, "a kernel case: the operation traced into a scx rig entry").to_string())
+    Err(scx::told::not_yet("a kernel case: the operation traced into a scx rig entry").to_string())
 }
+pub use scx::bends::InputCorners;
 /// How the rounds made while the scope is held end on a curved face that stops at the wall under
 /// them, as scx's `BlendOptions` takes it (scx PF6136, behaviour decision 182).
 pub use scx::ops::blend::ends::{EndRulesScope, end_rules_not_used, end_rules_scope, offered_ends};
@@ -1027,7 +1104,7 @@ pub fn offset_cause(e: &KernelError) -> Option<OffsetCause> {
 /// What a constant round bigger than a face beside its edge does at that face's far edge
 /// (#30466): kernel-api's value, the Fillet feature's setting.
 pub use solidcraft_kernel_api::modelling::{
-    BuiltEnds, ChamferCorner, ChamfersMeet, EndRule, EndRules, EndStyle, FilletOverflow, OfferedEnd, RoundEnd,
+    AtPlate, BuiltEnds, ChamferCorner, ChamfersMeet, EndRule, EndRules, EndStyle, FilletOverflow, OfferedEnd, RoundEnd,
 };
 /// How rounds close where they meet at a vertex, for the whole blend and per corner.
 pub use solidcraft_kernel_api::modelling::{CornerStyle, CornerStyles};
@@ -1056,6 +1133,8 @@ pub use route::split_faces;
 pub use route::split_faces_where_crossed;
 pub use route::split_faces_with_map;
 pub use route::trim_keep;
+pub use solidcraft_kernel_api::KernelForm;
+pub use solidcraft_kernel_api::{SweepOptions, SweepStation};
 pub use splitface::face_split_extended;
 pub use splitface::face_split_if_on_face;
 pub use splitface::has_cap_at;
@@ -1088,13 +1167,13 @@ pub use step_in::PartShape;
 pub use step_in::StepImport;
 pub use step_in::StepMetadata;
 pub use step_in::StepNode;
-pub use step_in::StepReadAs;
 pub use step_in::StepReading;
 pub use step_in::finish_kept_imports;
 pub use step_in::forget_recent_step_imports;
 pub use step_in::frozen::records_frozen;
 /// The memory a STEP file may need, checked before it is opened to warn about it (#15588).
 pub use step_in::p21::check_memory as step_check_memory;
+pub use step_in::p21::check_uncertainty as step_check_uncertainty;
 /// The largest STEP text the importer parses; `solidcraft_io::limits` keeps it at the limit in force (#13329).
 pub use step_in::p21::max_bytes as step_max_bytes;
 pub use step_in::p21::memory_to_spare as step_memory_to_spare;
@@ -1110,7 +1189,6 @@ pub use step_in::records::SharedRecords;
 pub use step_in::records::body_of_scx_record_text;
 pub use step_in::records::record_note;
 pub use step_in::records::records_digest;
-pub use step_in::records::records_from_bodies;
 pub use step_in::records::records_import;
 pub use step_in::records::records_import_shared;
 pub use step_in::records::records_import_shared_with_workers;
@@ -1118,6 +1196,7 @@ pub use step_in::records::records_noted;
 pub use step_in::records::records_stating_their_gaps;
 pub use step_in::records::records_text;
 pub use step_in::records::scx_record_text;
+pub use step_in::records::{can_be_recorded, records_from_bodies};
 pub use step_in::set_import_store;
 pub use step_in::step_cache_alive;
 pub use step_in::step_import;
@@ -1132,10 +1211,13 @@ pub use step_in::step_orientation_errors;
 pub use step_in::step_validate;
 pub use step_in::wait_for_kept_imports;
 pub use step_in::with_import_store;
+pub use step_in::{CalloutEvidence, CalloutText, StepTaskRecord, step_read_callout_text};
+pub use step_in::{StepReadAs, names_alternatives as step_names_alternatives};
 pub use step_out::Ap242Edition;
 pub use step_out::CurveSet;
 pub use step_out::ExportBody;
 pub use step_out::ExportProduct;
+pub use step_out::LengthUnit;
 pub use step_out::SetCurve;
 pub use step_out::StepExport;
 pub use step_out::StepHeader;
@@ -1165,7 +1247,9 @@ pub use step_pmi::PmiZone;
 pub use step_pmi::ReadPmi;
 pub use step_pmi::StepPmi;
 pub use step_pmi::step_read_pmi;
+pub use step_pmi::{TableLink, TableMeasure, TableSource};
 pub use stitch_split::stitch_split;
+pub use surface_bounds::BoundsApart;
 pub use surface_extend::ExtendLimit;
 pub use surface_extend::ExtendMode;
 pub use surface_extend::ExtendNote;
@@ -1219,10 +1303,15 @@ pub use surface_replace::replace_matched_face;
 pub use surface_ruled::Ruled;
 pub use surface_ruled::RuledCorners;
 pub use surface_ruled::RuledMode;
+pub use surface_ruled::RuledNote;
+pub use surface_ruled::ruled_chain_edge_direction;
+pub use surface_ruled::ruled_chain_ways;
 pub use surface_ruled::ruled_far_handles;
 pub use surface_ruled::ruled_surface;
-pub use surface_ruled::ruled_chain_ways;
+pub use surface_ruled::ruled_surface_noted;
 pub use surface_ruled::ruled_surface_with;
+pub use surface_ruled::ruled_way_at;
+pub use surface_trim::SecondTrim;
 pub use surface_trim::ToNextEnd;
 pub use surface_trim::TrimKeep;
 pub use surface_trim::UnprovedSide;
@@ -1230,6 +1319,7 @@ pub use surface_trim::extended_to_meet;
 pub use surface_trim::further_ends;
 pub use surface_trim::kept_ends_to_meet;
 pub use surface_trim::mutual_trim;
+pub use surface_trim::mutual_trim_extending_first_telling;
 pub use surface_trim::mutual_trim_noted;
 pub use surface_trim::mutual_trim_noted_telling;
 pub use surface_trim::mutual_trim_part_telling;
@@ -1240,11 +1330,12 @@ pub use surface_trim::trim;
 pub use surface_trim::trim_dropped_keep;
 pub use surface_trim::trim_sheet_keep;
 pub use surface_trim::{FurtherSide, OtherThere, ShortSides};
-pub use surface_trim::{extrude_to_next, wall_to_next};
+pub use surface_trim::{cut_to_next, extrude_to_next, wall_to_next};
 pub use surface_untrim::untrim;
 pub use surfaces::SheetFacings;
 pub use surfaces::SpaceLoftSection;
 pub use surfaces::as_surface;
+pub use surfaces::closed_sheet_records_its_inside;
 pub use surfaces::copy_faces;
 pub use surfaces::every_face_shown;
 pub use surfaces::extend;
@@ -1278,6 +1369,7 @@ pub use surfaces::revolve_sheet;
 pub use surfaces::revolve_sheet_legacy_sides;
 pub use surfaces::revolve_sheet_whole_curves;
 pub use surfaces::sheet_facings;
+pub use surfaces::sheet_facings_within;
 pub use surfaces::space_loft_section_closed;
 pub use surfaces::space_loft_section_meets;
 pub use surfaces::stitch;
@@ -1291,9 +1383,9 @@ pub use surfaces::sweep_sheet_points;
 pub use surfaces::sweep_sheet_points_with;
 pub use surfaces::sweep_sheet_whole_curves;
 pub use surfaces::sweep_sheet_with;
-pub use surfaces::thicken_opposite_sides;
 pub use surfaces::unstitch;
-pub use surfaces::{check_round_picks, face_pieces, faces_crossed_from, rounded_parts};
+pub use surfaces::{ThickenSide, thicken_one_by_one, thicken_opposite_sides};
+pub use surfaces::{check_round_picks, face_pieces, faces_crossed_from, rounded_parts, rounded_parts_land_on_faces};
 pub use surfaces::{loft_sheet_relimited, stitch_as_surface, stitch_order, stitch_ranked, unstitch_edges};
 pub use surfaces::{sewn_along_whole_edges, sewn_meet, sewn_seams};
 pub use sweep_path::RailFit;
@@ -1301,7 +1393,8 @@ pub use sweep_path::SweepControl;
 pub use sweep_path::SweepOrientation;
 pub use sweep_path::sweep_path;
 pub use sweep_path::sweep_path_with;
-pub use thicken_taper::thicken_tapered;
+pub use sweep_path::{sweep_over_faces, sweep_over_faces_point_path};
+pub use thicken_taper::{thicken_tapered, thicken_tapered_to};
 pub use tolerance_heal::CurveCuspHeal;
 pub use tolerance_heal::GapRepair;
 pub use tolerance_heal::HealFailure;
@@ -1331,6 +1424,7 @@ pub use topo::running_on_vertices;
 pub use topo::seam_face_pairs;
 pub use topo::seam_flags;
 pub use topo::whole_edge;
+pub use topo::{FlatHoleSupport, flat_hole_support};
 pub use tspline::fitted_nurbs_region_sheet;
 pub use tspline::fitted_nurbs_sheet;
 pub use tspline::nurbs_region_sheet;
@@ -1340,14 +1434,18 @@ pub use tspline::tspline_sheet;
 pub use validation::CheckFailure;
 pub use validation::FailedTest;
 pub use validation::KeptCheck;
+pub use validation::KeptFound;
 pub use validation::NotedFolds;
 pub use validation::Recorded;
 pub use validation::Validation;
 pub use validation::check_kept;
+pub use validation::check_kept_decided;
 pub use validation::check_kept_since;
 pub use validation::detach_kept;
 pub use validation::detach_kept_since;
+pub use validation::edges_wide;
 pub use validation::failing_check;
+pub use validation::fault_found;
 pub use validation::is_result_only_check_refusal;
 pub use validation::kept_check_intact;
 pub use validation::largest_gap;
@@ -1355,7 +1453,6 @@ pub use validation::not_recordable;
 pub use validation::noted_folds;
 pub use validation::signed_degrees;
 pub use validation::take_check_warnings;
-pub use validation::take_export_provenance;
 pub use validation::take_feature_notes;
 pub use validation::take_feature_notices;
 pub use validation::take_warning_places;
@@ -1363,10 +1460,12 @@ pub use validation::validating;
 pub use validation::validating_recorded;
 pub use validation::warned_at;
 pub use validation::warning_at;
+pub use validation::with_export_provenance;
 pub use validation::{Checked, NotChecked};
 pub use validation::{EndedWhat, FeatureNote, with_feature_notes};
 pub use validation::{FeatureNotes, noted, renote};
 pub use validation::{FullCheckReport, full_check_findings, full_check_report, with_full_check};
+pub use validation::{note_export_provenance, note_undecided};
 pub use validity::Validity;
 pub use validity::validity;
 pub use validity::{Crossing, crossing};
@@ -1420,10 +1519,11 @@ pub enum KernelError {
     /// What the kernel does not build yet.
     #[error("not supported yet: {0}")]
     Unsupported(String),
-    /// Not ported to scx: `gap` names the missing piece (`docs/scx-gaps.md`), `why` what the
-    /// operation needed of it.
-    #[error("unported ({gap}): {why}")]
-    Unported { gap: String, why: String },
+    /// The step needed more work than the kernel lets one step take, and was stopped
+    /// (behaviour decision 305). It says nothing of the input: the same step in smaller parts may
+    /// build. Not [`KernelError::Stopped`], which nobody is shown as an answer.
+    #[error("too much work: {0}")]
+    TooMuchWork(String),
     /// The kernel panicked; the model is unchanged.
     #[error("kernel internal error: {0}")]
     Internal(String),
@@ -1447,6 +1547,10 @@ pub enum KernelError {
     /// kernel names them. The same words as an invalid input.
     #[error("invalid input: {}", fold_words(.op, .largest, .at))]
     WallFolds { op: String, largest: Option<f64>, at: Option<[f64; 3]> },
+    /// An offset of a curve along a face that could only be brought within `deviation` mm of the
+    /// true one, where `tolerance` was asked (decision 277).
+    #[error("invalid input: {}", offset_curve::past_tolerance_words(*.deviation, *.tolerance))]
+    OffsetPastTolerance { deviation: f64, tolerance: f64 },
     /// A datum construction the inputs do not allow (parallel planes, a curve that is not a
     /// circle, ...), as scx states it: the caller words it for the construct asked.
     #[error("invalid input: {0}")]
@@ -1517,8 +1621,7 @@ pub type Result<T> = std::result::Result<T, KernelError>;
 /// The words each kind of the kernel's refusal or failure begins with ([`KernelError`]'s
 /// `Display`), other than a refusal of the input's values ("invalid input: "): for a caller that
 /// holds only an error's words, as a dialog does, to tell the kernel's answer by its kind.
-pub const KERNEL_ERROR_PREFIXES: [&str; 6] =
-    ["too large: ", "refused: ", "not supported yet: ", "unported (", "the operation failed", "kernel internal error"];
+pub const KERNEL_ERROR_PREFIXES: [&str; 5] = ["too large: ", "refused: ", "not supported yet: ", "the operation failed", "kernel internal error"];
 
 const BREP_COORDINATE_CEILING: &str = "non-finite or excessive coordinate";
 
@@ -1648,20 +1751,20 @@ impl KernelError {
             KernelError::Stopped(m) => KernelError::Stopped(m + words),
             KernelError::Refused(m) => KernelError::Refused(m + words),
             KernelError::Unsupported(m) => KernelError::Unsupported(m + words),
-            KernelError::Unported { gap, why } => KernelError::Unported { gap, why: why + words },
+            KernelError::TooMuchWork(m) => KernelError::TooMuchWork(m + words),
             e => e,
         }
     }
 
     /// Whether this is the operation's failure ([`KernelError::Failed`],
-    /// [`KernelError::Unsupported`], [`KernelError::Unported`]) or the geometry's refusal
+    /// [`KernelError::Unsupported`], [`KernelError::TooMuchWork`]) or the geometry's refusal
     /// ([`KernelError::Refused`]): not a refusal of the input's values or of its size, nor a
-    /// panic. All four were [`KernelError::Failed`] before decision 38 gave each its own kind, so
+    /// panic. All three were [`KernelError::Failed`] before decision 38 gave each its own kind, so
     /// a caller that tries another way to build where the operation failed (a face carried on,
-    /// a smaller size) reads all four alike.
+    /// a smaller size) reads all three alike.
     #[must_use]
     pub fn failed_or_refused(&self) -> bool {
-        matches!(self.peeled(), KernelError::Failed(_) | KernelError::Refused(_) | KernelError::Unsupported(_) | KernelError::Unported { .. })
+        matches!(self.peeled(), KernelError::Failed(_) | KernelError::Refused(_) | KernelError::Unsupported(_) | KernelError::TooMuchWork(_))
     }
 
     /// A kernel step's failure, `context` before its cause: a caught panic stays an internal
@@ -1835,11 +1938,38 @@ mod trimmed_face_mesh_tests;
 #[cfg(feature = "backend-occt")]
 pub use route::foreign;
 
-/// scx's results epoch (`scx_epoch::KEY`): the digest scx keeps of its own kernel source, which
-/// keys caches of its results.
+static SCX_KEY: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Records which scx the running program was built with, for [`scx_key`]. Each program stamps it in
+/// its own build script (apps/solidcraft-cli/evaluation_source.rs) and calls this when it starts, so
+/// another `Cargo.lock` rebuilds the program, not this crate and every crate above it. The first
+/// call wins.
+pub fn set_scx_key(key: &'static str) {
+    let _ = SCX_KEY.set(key);
+}
+
+/// Which scx the running program was built with, recorded by [`set_scx_key`]: its version and a
+/// digest of what fixes its code. `"unknown"` when no program set one (a test, an example) or the
+/// build could not tell.
 #[must_use]
-pub fn scx_epoch() -> String {
-    scx_epoch::KEY.to_string()
+pub fn scx_key() -> &'static str {
+    SCX_KEY.get().copied().unwrap_or("unknown")
+}
+
+/// What a stored result of this build's kernel is keyed by: [`scx_key`], and the digest of the
+/// reader of bodies saved before scx ([`solidcraft_solidcore_compat::SOURCE`]), which is not scx's
+/// source and can make another body of an old record while scx stays the same. An `unknown` scx is
+/// written as that word, so a design saves the same every time; whoever reads it takes no result by
+/// it ([`result_versions::from_tag`]), nor a body this run did not store itself.
+#[must_use]
+pub fn results_key() -> String {
+    results_key_of(scx_key(), solidcraft_solidcore_compat::SOURCE)
+}
+
+/// [`results_key`] of the scx key and the reader given.
+#[must_use]
+pub fn results_key_of(scx_key: &str, reader: &str) -> String {
+    format!("{scx_key} reader {reader}")
 }
 
 /// The selected geometry backend for this process, including the opt-in measurement backend: its
@@ -1875,20 +2005,24 @@ impl KernelRoute {
     }
 }
 
-/// This process's [`KernelRoute`]: the backend it runs ([`active_backend`]), which makes every
-/// body.
+/// The [`KernelRoute`] of the work under way: the kernel it runs on, which makes every body of it.
+/// In a design that runs on a kernel of its own ([`held_kernel::WorkKernel::run`]) that design's,
+/// else the program's: the one the composition root registered, or [`active_backend`].
 pub fn kernel_route() -> KernelRoute {
-    let backend = active_backend();
-    let versions = std::collections::BTreeMap::from([(backend.to_owned(), env!("CARGO_PKG_VERSION").to_owned())]);
-    KernelRoute { route: format!("all {backend}"), versions }
+    let (name, version) = match held_kernel::registered() {
+        Some(kernel) => (kernel.backend().0, kernel.version().unwrap_or_else(|| "unknown".to_owned())),
+        None => (active_backend(), env!("CARGO_PKG_VERSION").to_owned()),
+    };
+    KernelRoute { route: format!("all {name}"), versions: std::collections::BTreeMap::from([(name.to_owned(), version)]) }
 }
 
-/// The route this process runs, as a design records it (`docs/design/kernel-layer.md` §5): each
+/// The route of the work under way, as a design records it (`docs/design/kernel-layer.md` §5): each
 /// operation not on solidcore by name, `*` for the kernel asked first for the rest. Every
-/// operation runs on [`active_backend`] (scx unless a measurement backend is chosen), so it is
-/// `*` for that backend: a design built here records that it was not built on solidcore.
+/// operation runs on the one kernel [`kernel_route`] names, so it is `*` for that one: a design
+/// built here records that it was not built on solidcore.
 pub fn route_spelling() -> std::collections::BTreeMap<String, String> {
-    std::collections::BTreeMap::from([("*".to_owned(), active_backend().to_owned())])
+    let name = held_kernel::registered().map_or_else(active_backend, |kernel| kernel.backend().0);
+    std::collections::BTreeMap::from([("*".to_owned(), name.to_owned())])
 }
 
 /// A route a design records ([`route_spelling`]) in words, for what a report says: `all
@@ -1919,10 +2053,13 @@ pub fn persistent_cache_backend() -> Option<&'static str> {
 }
 
 /// The kernel a persistent geometry cache records as the one that computed it, and is taken only
-/// under: [`persistent_cache_backend`]. scx runs every operation on one route, so it is the
-/// backend's name alone, the name every cache has. `None` as [`persistent_cache_backend`].
+/// under: [`persistent_cache_backend`], with the route where the work under way runs on another
+/// kernel (`route:*=other`), so a model one kernel computed is not taken for another's. On the
+/// program's own kernel it is the backend's name alone, the name every cache has. `None` as
+/// [`persistent_cache_backend`].
 pub fn persistent_cache_kernel() -> Option<String> {
-    persistent_cache_backend().map(str::to_owned)
+    let backend = persistent_cache_backend()?;
+    Some(held_kernel::route_for_a_cache().map_or_else(|| backend.to_owned(), |route| format!("{backend} {route}")))
 }
 
 /// Shared compile-time input: `tests/step-regressions/block_edge_off_its_face.step`.

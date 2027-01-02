@@ -689,7 +689,7 @@ fn kernel_run(results: &[(String, Result<(Build, Build), String>)], kernel: &str
     let said = String::from_utf8_lossy(&run.stderr);
     let fell: Vec<&str> = said
         .lines()
-        .skip_while(|l| !(l.starts_with("kernel ") && l.contains("unported step(s)")))
+        .skip_while(|l| !(l.starts_with("kernel ") && l.contains("step(s) not made")))
         .take_while(|l| l.starts_with("kernel ") || l.starts_with("  "))
         .collect();
     let fell = if fell.is_empty() { String::new() } else { format!("{}\n", fell.join("\n")) };
@@ -1009,9 +1009,9 @@ fn check(designs: Vec<(String, Source)>, whole: bool) {
     }
     // What a registered kernel did not make, by kind: the operations it has yet to take.
     if let Some(kernel) = registered {
-        let unported = solidcraft_kernel::held_kernel::unported_counts();
-        eprintln!("kernel {kernel}: {} unported step(s)", unported.iter().map(|(_, n)| n).sum::<u64>());
-        for (what, n) in &unported {
+        let not_made = solidcraft_kernel::held_kernel::not_made_counts();
+        eprintln!("kernel {kernel}: {} step(s) not made", not_made.iter().map(|(_, n)| n).sum::<u64>());
+        for (what, n) in &not_made {
             eprintln!("  {n:>6}  {what}");
         }
     }

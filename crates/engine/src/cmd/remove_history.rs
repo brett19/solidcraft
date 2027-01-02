@@ -140,18 +140,73 @@ fn freeze_step(s: &Session, body: &ModelBody) -> Result<(Frozen, solidcraft_kern
     let [read] = imported.bodies.as_slice() else {
         return Err(bad(CMD, format!("{} did not read back as one body from its B-rep ({} bodies)", body.name, imported.bodies.len())));
     };
-    // A STEP face split at a seam does not identify just one imported face.
+    let faces = faces_read_back(body.body.face_count(), exported.face_ids.first().map_or(&[][..], Vec::as_slice), read);
+    let names = solidcraft_doc::naming::face_names(body);
+    let component = s.doc.model_body_component(body);
+    Ok((Frozen { payload: FrozenPayload::Step(step), faces, names, component }, read.body.clone()))
+}
+
+/// For each of a body's `count` faces, `written` with these STEP ids, the face of `read` it became. A STEP
+/// face split at a seam does not identify just one imported face.
+fn faces_read_back(count: usize, written: &[u64], read: &solidcraft_kernel::ImportedBody) -> Vec<Option<usize>> {
     let mut read_faces: BTreeMap<u64, Option<usize>> = BTreeMap::new();
     for (index, entity) in read.face_origin.iter().enumerate() {
         read_faces.entry(*entity).and_modify(|previous| *previous = None).or_insert(Some(index));
     }
-    let written = exported.face_ids.first().map_or(&[][..], Vec::as_slice);
-    let faces = (0..body.body.face_count())
-        .map(|k| written.get(k).filter(|entity| **entity != 0).and_then(|entity| read_faces.get(entity)).copied().flatten())
-        .collect();
-    let names = solidcraft_doc::naming::face_names(body);
-    let component = s.doc.model_body_component(body);
-    Ok((Frozen { payload: FrozenPayload::Step(step), faces, names, component }, read.body.clone()))
+    (0..count).map(|k| written.get(k).filter(|entity| **entity != 0).and_then(|entity| read_faces.get(entity)).copied().flatten()).collect()
+}
+
+/// Bodies kept as STEP text, each the same shape as before.
+pub(super) struct AsStepText {
+    pub(super) step: std::sync::Arc<str>,
+    pub(super) read: std::sync::Arc<solidcraft_kernel::StepImport>,
+    /// For each body, the face of the read one each of its faces became.
+    pub(super) faces: Vec<Vec<Option<usize>>>,
+}
+
+/// `bodies` as the STEP text of a part called `part`, for a place that keeps bodies as records: `None`
+/// where all of them can be, so that what refused them is something else. Where one can't be, they come
+/// as STEP text if each reads back as it is; else that body is named.
+pub(super) fn step_for_unrecordable(
+    part: &str,
+    bodies: &[solidcraft_kernel::NativeRecordBody<'_>],
+) -> Option<std::result::Result<AsStepText, String>> {
+    let lost: Vec<&str> = bodies.iter().filter(|b| !solidcraft_kernel::can_be_recorded(b.body)).map(|b| b.name.as_str()).collect();
+    if lost.is_empty() {
+        return None;
+    }
+    let lost = lost.join(", ");
+    // Records say what is wrong with a body; STEP text would bring it in as if nothing were.
+    if let Some((flawed, issue)) = bodies.iter().find_map(|b| Some((&b.name, b.issues.first()?))) {
+        let detail = &issue.detail;
+        return Some(Err(format!(
+            "the shape of {lost} can't be stored exactly. STEP text could hold it, but would no longer say what is wrong with {flawed} ({detail}). Repair that first. Nothing was changed"
+        )));
+    }
+    let as_step = || -> solidcraft_kernel::Result<Option<AsStepText>> {
+        let list: Vec<_> =
+            bodies.iter().map(|b| solidcraft_kernel::ExportBody { name: b.name.clone(), body: b.body, color: b.body.color() }).collect();
+        let header = solidcraft_kernel::StepHeader { organization: "SolidCraft".into(), file_name: part.into(), ..Default::default() };
+        let written = solidcraft_kernel::step_export_bodies_with_face_ids(&list, &header)?;
+        let read = solidcraft_kernel::step_import_shared(&written.text)?;
+        if !came_back(&bodies.iter().map(|b| b.body).collect::<Vec<_>>(), &read.bodies) {
+            return Ok(None);
+        }
+        let faces = bodies
+            .iter()
+            .zip(&read.bodies)
+            .enumerate()
+            .map(|(i, (was, now))| faces_read_back(was.body.face_count(), written.face_ids.get(i).map_or(&[][..], Vec::as_slice), now))
+            .collect();
+        Ok(Some(AsStepText { step: written.text.into(), read, faces }))
+    };
+    let kept = as_step().unwrap_or_else(|e| {
+        log::info!("{lost} can't be kept as STEP text either: {e}");
+        None
+    });
+    Some(kept.ok_or_else(|| {
+        format!("the shape of {lost} can't be stored exactly, neither as it is nor as STEP text, which gives another shape back. Nothing was changed")
+    }))
 }
 
 /// Whether `read`, the bodies a STEP text or records gave back, are `was`, one for one and in shape. That
@@ -206,6 +261,8 @@ const SAVED_GAP: f64 = 0.01;
 /// (#40692), or reads as another body, as of a solid with a face scx does not take (the others come
 /// in), is frozen as its own record where that comes back as it was saved: it is what the
 /// design was saved with, and the choice left is to show another body in its place.
+/// A surface whose STEP copy differs keeps its own records, including any repair issues, only
+/// where the records read back as the saved shape. Its tolerances are left as saved.
 pub(super) fn freeze_as_saved(s: &Session, body: &ModelBody) -> Result<Frozen> {
     let frozen = freeze(s, body);
     let back = match &frozen {
@@ -217,6 +274,21 @@ pub(super) fn freeze_as_saved(s: &Session, body: &ModelBody) -> Result<Frozen> {
     };
     if back {
         return frozen;
+    }
+    if body.body.is_surface() {
+        let kept = || {
+            let issues = super::component_link::record_issues(&s.model, &body.name, &body.body, true);
+            let entry = solidcraft_kernel::NativeRecordBody { name: body.name.clone(), body: &body.body, issues };
+            let (records, _) = solidcraft_kernel::records_from_bodies(&body.name, &[entry]).ok()?;
+            let read = solidcraft_kernel::records_import(&records).ok()?;
+            // A repair warning belongs to the saved surface too. The record reader checks its
+            // structure and geometry; the full comparison must still find the saved shape.
+            matches!(read.bodies.as_slice(), [read] if comes_back(body, &read.body)).then_some(FrozenPayload::Records(records))
+        };
+        return match kept() {
+            Some(payload) => Ok(as_records(s, body, payload)),
+            None => frozen,
+        };
     }
     let stated = || {
         let entry = solidcraft_kernel::NativeRecordBody { name: body.name.clone(), body: &body.body, issues: Vec::new() };
@@ -637,9 +709,13 @@ fn trial(
         f.closed_surface_models = records.is_none();
         f.main_shapes_only = records.is_none();
         f.construction_left_out = records.is_none();
+        f.complex_unit_factors = records.is_none();
+        f.file_numbers = records.is_none();
         f.kind = FeatureKind::Import { file, step, components: Vec::new(), skip: Vec::new(), records, body_index: None };
         f.body_names = vec![name.to_string()];
         f.requested_body_names.clear();
+        // The names below give each face of the frozen body its place in it.
+        f.link_face_numbers = Default::default();
         (orig_id, None)
     } else {
         // The body's creator stays: its body goes just before the base brings the frozen one in.

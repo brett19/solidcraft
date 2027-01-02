@@ -10,8 +10,13 @@ use scx_num::vector2d::Point2;
 use scx_num::vector3d::{Point3, Vec3};
 use solidcraft_values::{Region2, Vec2};
 
+mod curved;
 mod outline;
+mod root_fillet;
+use curved::Band;
+pub use curved::{CurvedSide, OutlineCorner, move_side_onto_line, without_slits_beside};
 pub use outline::{ClosingWall, RimPiece, SharedEdge, SheetOutline, exact_outline, sides_of};
+pub use root_fillet::{FilletWedge, RootFillet, fillet_end_planes, fillet_wedge_holds, fillet_wedge_interior, root_fillet, sharp_edge_meets_joint};
 
 pub use scx_bodyq::Near;
 
@@ -243,16 +248,72 @@ pub struct FacingCylinders {
     pub mid_radius: f64,
     pub axis_point: [f64; 3],
     pub axis: [f64; 3],
+    /// How far apart the two axes are (0 when they are one): the wall is `thickness` thick to within
+    /// this everywhere.
+    pub apart: f64,
 }
 
-/// The round wall between cylinders `a` and `b`; `None` where they make none.
+/// The round wall between cylinders `a` and `b`; `None` where they make none. Axes further apart than
+/// the zone, which `near` may still take for one on a large part, are [`facing_cylinders_within`]'s: it
+/// says how far apart they are.
 pub fn facing_cylinders(a: &CylinderFace, b: &CylinderFace, near: &Near) -> Result<Option<FacingCylinders>> {
+    let one_axis = |axis| (p3(a.axis_point) - p3(b.axis_point)).cross(axis).length() <= Resolution::DEFAULT.zone().mm();
     Ok(match bq::facing_cylinders(&a.x(), &b.x(), near)? {
-        bq::Facing::Pair(f) => {
-            Some(FacingCylinders { thickness: f.thickness.mm(), mid_radius: f.mid_radius.mm(), axis_point: ap(f.axis_point), axis: av(f.axis) })
-        }
+        bq::Facing::Pair(f) if one_axis(f.axis) => Some(FacingCylinders {
+            thickness: f.thickness.mm(),
+            mid_radius: f.mid_radius.mm(),
+            axis_point: ap(f.axis_point),
+            axis: av(f.axis),
+            apart: 0.0,
+        }),
         _ => None,
     })
+}
+
+/// The largest sine between two axes some way apart that are taken for parallel: they come closer or
+/// part by no more than a micrometre along a kilometre.
+const SIDE_BY_SIDE: f64 = 1e-9;
+
+/// [`facing_cylinders`], the two axes also taken for a wall's when they are parallel and no more than
+/// `apart` from each other (two rounds of a bend drawn a little off concentric):
+/// [`FacingCylinders::apart`] says how far they are, and so how far the wall departs from its
+/// thickness. `None` also where the axes are as far apart as the radii differ: the cylinders touch.
+///
+/// # Errors
+/// Values that are not finite, a radius not above zero, an axis of zero length, an `apart` that is
+/// negative.
+pub fn facing_cylinders_within(a: &CylinderFace, b: &CylinderFace, apart: f64) -> Result<Option<FacingCylinders>> {
+    let finite = |c: &CylinderFace| c.axis_point.iter().chain(&c.axis).chain([&c.radius]).all(|v| v.is_finite());
+    if !(finite(a) && finite(b) && a.radius > 0.0 && b.radius > 0.0) {
+        return Err(fail("a cylinder's point and axis must be finite and its radius above zero"));
+    }
+    if !(apart.is_finite() && apart >= 0.0) {
+        return Err(fail("how far apart the axes may be is a finite length, zero or more"));
+    }
+    let axis = |c: &CylinderFace| direction(v3(c.axis), "a cylinder's axis has zero length");
+    let (ua, ub) = (axis(a)?, axis(b)?);
+    let zone = Resolution::DEFAULT.zone().mm();
+    let sine = ua.cross(ub).length();
+    let between = (p3(a.axis_point) - p3(b.axis_point)).cross(ub).length();
+    // Axes that lean come further apart along the wall, so a distance here would bound nothing.
+    let parallel = if between > zone { SIDE_BY_SIDE } else { scx_num::fmath::sin(scx_num::consts::PARALLEL_ANGLE_RAD) };
+    if sine > parallel || between > apart.max(zone) {
+        return Ok(None);
+    }
+    let between = if between > zone { between } else { 0.0 };
+    let (outer, inner) = match (a.material_toward_axis, b.material_toward_axis) {
+        (true, false) => (a.radius, b.radius),
+        (false, true) => (b.radius, a.radius),
+        _ => return Ok(None),
+    };
+    let thickness = outer - inner;
+    Ok((thickness > between + zone).then(|| FacingCylinders {
+        thickness,
+        mid_radius: inner + 0.5 * thickness,
+        axis_point: a.axis_point,
+        axis: av(ua),
+        apart: between,
+    }))
 }
 
 /// Whether a cylinder's material lies toward its axis, from a point of it and the outward normal
@@ -339,12 +400,14 @@ pub fn planes_angle(a: &OutwardPlane, b: &OutwardPlane, near: &Near) -> Result<P
     Ok(PlanesAngle { angle, square, parallel: angle <= NO_ANGLE_RAD })
 }
 
-/// A flat sheet as [`joint_lines`] reads it: its corners in order and the halfway plane it lies
-/// in.
+/// A flat sheet as [`joint_lines`] reads it: its corners in order, its curved sides and the
+/// halfway plane it lies in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SheetOnPlane {
-    /// The polygon's corners, in order.
+    /// The outline's corners, in order.
     pub corners: Vec<[f64; 3]>,
+    /// The sides that are curved; the others run straight from corner to corner.
+    pub curves: Vec<CurvedSide>,
     /// The halfway plane the sheet lies in.
     pub plane: OutwardPlane,
 }
@@ -412,6 +475,8 @@ fn direction(v: Vec3, why: &str) -> Result<Vec3> {
     v.length_and_unit().map(|(_, u)| Vec3::from(u)).ok_or_else(|| fail(why))
 }
 
+const UNREAD_CURVE: &str = "joint lines: a sheet's curved side can't be read";
+
 /// Sheet `s` read against the line through `point` along the unit `along`; `None` when the line
 /// does not lie in the sheet's plane, or the sheet has no area.
 fn read_sheet(s: &SheetOnPlane, point: Vec3, along: Vec3, zone: f64, sine: f64) -> Result<Option<Reading>> {
@@ -430,7 +495,12 @@ fn read_sheet(s: &SheetOnPlane, point: Vec3, along: Vec3, zone: f64, sine: f64) 
     for i in 0..count {
         turn += (corner(i)? - first).cross(corner(i + 1)? - first);
     }
-    let sense = turn.dot(normal);
+    let mut sense = turn.dot(normal);
+    // A curved side sweeps more or less than its chord: twice the area between the two.
+    for c in &s.curves {
+        let area = c.beyond_its_chord().ok_or_else(|| fail(UNREAD_CURVE))?;
+        sense += 2.0 * area * v3(c.frame.x).cross(v3(c.frame.y)).dot(normal);
+    }
     if sense.abs() <= zone * zone {
         return Ok(None);
     }
@@ -441,6 +511,26 @@ fn read_sheet(s: &SheetOnPlane, point: Vec3, along: Vec3, zone: f64, sine: f64) 
     let mut crossings = Vec::new();
     for i in 0..count {
         let (a, b) = (corner(i)?, corner(i + 1)?);
+        // A curved side is never an edge on the line; where it crosses it is read along it by the
+        // rule below: an end within the zone counts with the side below. Between its ends it crosses
+        // midway from where it was last clear of the line to where it next is on the other side.
+        if let Some(curved) = s.curves.iter().find(|c| c.side == i) {
+            let run = curved.beside(point.to_point(), along, across, zone).ok_or_else(|| fail(UNREAD_CURVE))?;
+            let above = |p: Vec3| (p - point).dot(across) > zone;
+            let start = (a - point).dot(along);
+            let (mut was, mut left) = (above(a), (off_line(a) > zone).then_some(start));
+            for r in run.iter().filter(|r| r.band != Band::On) {
+                let now = r.band == Band::Above;
+                if now != was {
+                    crossings.push(left.map_or(start, |l| 0.5 * (l + r.from)));
+                }
+                (was, left) = (now, Some(r.to));
+            }
+            if above(b) != was {
+                crossings.push((b - point).dot(along));
+            }
+            continue;
+        }
         if off_line(a) <= zone && off_line(b) <= zone {
             if (b - a).length() > zone {
                 edges.push(OnLine { from: (a - point).dot(along), to: (b - point).dot(along), inward: normal.cross(b - a) * sense });
@@ -749,6 +839,11 @@ pub enum EdgeMove {
         /// The side that would be crossed.
         side: usize,
     },
+    /// Side `side`, the one moved or one beside it, is curved ([`CurvedSide`]): not moved.
+    Curved {
+        /// The curved side.
+        side: usize,
+    },
 }
 
 /// What [`sides_along`] looks for a polygon's sides along.
@@ -832,14 +927,60 @@ pub fn sides_on_line(polygon: &[[f64; 3]], line: &Line, near: &Near) -> Result<V
     sides_along(polygon, &Along::Line(*line), near.coincidence().mm())
 }
 
-/// `polygon` (a planar outline, no repeated closing point) without its slits: a slit is a side run
-/// out along a line and back, as a wall that starts at a sheet's edge and stops inside it leaves.
-/// `None` where there is none to take out.
+/// `polygon` (a planar outline, no repeated closing point) without its slits, as main's: a slit is a
+/// side run out along a line and back, as a wall that starts at a sheet's edge and stops inside it
+/// leaves. The corner a slit opened at goes with it where the side runs straight on through it; every
+/// other corner stays, the way round it was given. `None` where there is none to take out, and for
+/// an outline that is nothing but slits.
 ///
-/// scx has no such operation yet (PF9511), so none is ever taken out here: a sheet with a slit
-/// goes on to be built from its outline as it is, and is refused there as before (#38185).
-pub fn without_slits(_polygon: &[[f64; 3]]) -> Result<Option<Vec<[f64; 3]>>> {
-    Ok(None)
+/// scx takes the slits out (`scx_planar::outline_region`, which gives them as lines beside the region
+/// that is left). An outline it refuses for something else is left as it is, for the sheet built
+/// from it to say so.
+///
+/// # Errors
+/// Fewer than three corners, too many, or one that is not finite.
+pub fn without_slits(polygon: &[[f64; 3]]) -> Result<Option<Vec<[f64; 3]>>> {
+    let corners = corners_of(polygon)?;
+    let Some(flat) = laid_flat(&corners) else { return Ok(None) };
+    let res = Resolution::DEFAULT;
+    let Ok((region, lines)) = scx_planar::outline_region(&flat, &[], res) else { return Ok(None) };
+    if lines.is_empty() {
+        return Ok(None);
+    }
+    let zone = res.zone().mm();
+    // The region's corners are corners given, each in its place to the last digit.
+    let mut kept: Vec<usize> = Vec::new();
+    for s in region.outer().segments() {
+        let start = s.start();
+        let given = flat.iter().position(|p| p.x == start.x && p.y == start.y);
+        kept.push(given.ok_or_else(|| fail("a corner of the outline without its slits is none it was given"))?);
+    }
+    if region.outer_reversed() {
+        kept.reverse();
+    }
+    let opened = |p: &Point2| lines.iter().any(|l| l.ends.iter().zip(l.on_loop).any(|(end, on)| on && end.closer_than(zone, *p)));
+    let straight_through = |i: usize| {
+        let n = kept.len();
+        let at = |k: usize| kept.get(k % n).and_then(|&c| flat.get(c)).copied();
+        let (Some(a), Some(b), Some(c)) = (at(i + n - 1), at(i), at(i + 1)) else { return false };
+        // Strictly between its neighbours, on the line from one to the other.
+        let (off, along) = scx_num::line::segment_point_distance_2d(a, c, b);
+        opened(&b) && 0.0 < along && along < 1.0 && off <= zone
+    };
+    let whole: Vec<[f64; 3]> = kept.iter().enumerate().filter(|(i, _)| !straight_through(*i)).filter_map(|(_, &c)| polygon.get(c).copied()).collect();
+    Ok((whole.len() >= 3).then_some(whole))
+}
+
+/// The corners of a planar outline in its own plane, seen from the side it runs counter-clockwise
+/// about; `None` for one with no area.
+fn laid_flat(corners: &[Point3]) -> Option<Vec<Point2>> {
+    let origin = *corners.first()?;
+    // Measured from a corner of it: an outline far from the origin keeps its digits.
+    let beside: Vec<Point3> = corners.iter().map(|c| (*c - origin).to_point()).collect();
+    let normal = scx_num::polygon::vector_area(&beside);
+    let far = corners.iter().map(|c| *c - origin).max_by(|a, b| a.length().total_cmp(&b.length()))?;
+    let frame = scx_num::frame::Frame::new(origin, normal, far)?;
+    Some(corners.iter().map(|c| frame.to_local(*c)).map(|p| Point2::new(p.x, p.y)).collect())
 }
 
 /// `polygon` with its edge `edge` moved onto `line`, its neighbours stretched to meet it, or why
@@ -1082,6 +1223,32 @@ fn regions2(regions: &[scx_planar::Region]) -> Result<Vec<Region2>> {
 mod tests {
     use super::*;
 
+    /// A bend's rounds of radii 4 and 6 about axes 0.0015 apart: a wall 2 thick to within that, either
+    /// way round, for who lets them be that far apart and for nobody else. Axes that lean, or as far
+    /// apart as the radii differ, make none.
+    #[test]
+    fn rounds_a_little_off_concentric_pair_only_within_the_distance_asked_for() {
+        let round = |x: f64, lean: f64, radius: f64, outside: bool| CylinderFace {
+            axis_point: [x, 0.0, 0.0],
+            axis: [lean, 0.0, 1.0],
+            radius,
+            material_toward_axis: outside,
+        };
+        let (outside, inside) = (round(0.0015, 0.0, 6.0, true), round(0.0, 0.0, 4.0, false));
+        assert_eq!(facing_cylinders_within(&outside, &inside, 0.0014), Ok(None));
+        for (a, b) in [(&outside, &inside), (&inside, &outside)] {
+            let wall = facing_cylinders_within(a, b, 0.0016).unwrap().unwrap();
+            assert!((wall.thickness - 2.0).abs() < 1e-12 && (wall.mid_radius - 5.0).abs() < 1e-12, "{wall:?}");
+            assert!((wall.apart - 0.0015).abs() < 1e-12 && wall.axis_point == a.axis_point, "{wall:?}");
+        }
+        let one = facing_cylinders_within(&round(0.0, 0.0, 6.0, true), &inside, 1.0).unwrap().unwrap();
+        assert!(one.apart == 0.0, "{one:?}");
+        assert_eq!(facing_cylinders_within(&round(2.0, 0.0, 6.0, true), &inside, 10.0), Ok(None));
+        assert_eq!(facing_cylinders_within(&round(0.01, 0.004, 6.0, true), &inside, 0.02), Ok(None));
+        assert!(facing_cylinders_within(&outside, &inside, -1.0).is_err());
+        assert!(facing_cylinders_within(&outside, &inside, f64::NAN).is_err());
+    }
+
     /// Two sheets 10 x 4 that share the edge x = 0, y 0 to 10, the second tilted up `degrees`,
     /// each plane given by a point of that edge: they are two walls meeting in a corner at 0.3
     /// degrees as at 30, and one wall, so no joint, only when they lie in one plane.
@@ -1093,10 +1260,12 @@ mod tests {
                 (scx_num::fmath::sin(degrees * std::f64::consts::PI / 180.0), scx_num::fmath::cos(degrees * std::f64::consts::PI / 180.0));
             let flat = SheetOnPlane {
                 corners: vec![[-4.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 10.0, 0.0], [-4.0, 10.0, 0.0]],
+                curves: vec![],
                 plane: OutwardPlane { point: [0.0, 5.0, 0.0], outward: [0.0, 0.0, 1.0] },
             };
             let tilted = SheetOnPlane {
                 corners: vec![[0.0, 0.0, 0.0], [4.0 * cos, 0.0, 4.0 * sin], [4.0 * cos, 10.0, 4.0 * sin], [0.0, 10.0, 0.0]],
+                curves: vec![],
                 plane: OutwardPlane { point: [0.0, 5.0, 0.0], outward: [-sin, 0.0, cos] },
             };
             let line = Line { point: [0.0, 0.0, 0.0], direction: [0.0, 1.0, 0.0] };
@@ -1106,6 +1275,62 @@ mod tests {
         assert_eq!(read(30.0), vec![corner.clone()]);
         assert_eq!(read(0.3), vec![corner]);
         assert_eq!(read(0.0), vec![]);
+    }
+
+    /// A plate 100 x 60 at z = 2 whose outline runs in along a line and straight back, as a rib that
+    /// starts at its edge leaves it, is the plate without it: its four corners, 6000 mm², whichever
+    /// corner it is given from and either way round. As main's test of its own rule.
+    #[test]
+    fn a_slit_in_an_outline_is_taken_out_and_a_thin_notch_stays() {
+        let at = |c: &[[f64; 2]]| c.iter().map(|[x, y]| [*x, *y, 2.0]).collect::<Vec<_>>();
+        // Twice the area, positive counter-clockwise seen from above.
+        let twice = |c: &[[f64; 3]]| c.iter().zip(c.iter().cycle().skip(1)).map(|(a, b)| a[0] * b[1] - a[1] * b[0]).sum::<f64>();
+        let plate = at(&[[0.0, 0.0], [100.0, 0.0], [100.0, 60.0], [0.0, 60.0]]);
+        assert_eq!(without_slits(&plate), Ok(None));
+        let rest = [[50.0, 0.0], [100.0, 0.0], [100.0, 60.0], [0.0, 60.0]];
+        let slit = |inside: &[[f64; 2]]| at(&[&[[0.0, 0.0], [50.0, 0.0]], inside, &rest].concat());
+        let one = slit(&[[50.0, 40.0], [50.0, 40.0]]);
+        let bent = slit(&[[50.0, 40.0], [80.0, 40.0], [50.0, 40.0]]);
+        let branched = slit(&[[50.0, 40.0], [20.0, 40.0], [50.0, 40.0], [80.0, 40.0], [50.0, 40.0]]);
+        // Two from one side, one from its corner, and a corner at x = 80 where none opens: it stays.
+        let more = at(&[
+            [0.0, 0.0],
+            [20.0, 0.0],
+            [20.0, 30.0],
+            [20.0, 0.0],
+            [50.0, 0.0],
+            [50.0, 40.0],
+            [50.0, 0.0],
+            [80.0, 0.0],
+            [100.0, 0.0],
+            [70.0, 30.0],
+            [100.0, 0.0],
+            [100.0, 60.0],
+            [0.0, 60.0],
+        ]);
+        for (what, given, corners) in [("one", one, 4), ("bent", bent, 4), ("branched", branched, 4), ("more", more, 5)] {
+            for start in 0..given.len() {
+                for back in [false, true] {
+                    let mut turned = given.clone();
+                    turned.rotate_left(start);
+                    if back {
+                        turned.reverse();
+                    }
+                    let whole = without_slits(&turned).unwrap().unwrap_or_else(|| panic!("{what} from {start}"));
+                    assert_eq!(whole.len(), corners, "{what} from {start}: {whole:?}");
+                    assert!(plate.iter().all(|c| whole.contains(c)), "{what} from {start}: {whole:?}");
+                    assert_eq!(corners == 5, whole.contains(&[80.0, 0.0, 2.0]), "{what} from {start}: {whole:?}");
+                    let want = if back { -12_000.0 } else { 12_000.0 };
+                    assert!((twice(&whole) - want).abs() < 1e-9, "{what} from {start}, back {back}: {whole:?}");
+                }
+            }
+        }
+        // A notch a thousandth wide is a notch; nothing but a slit is no sheet.
+        let notch = at(&[[0.0, 0.0], [50.0, 0.0], [50.0, 40.0], [50.001, 40.0], [50.001, 0.0], [100.0, 0.0], [100.0, 60.0]]);
+        assert_eq!(without_slits(&notch), Ok(None));
+        assert_eq!(without_slits(&at(&[[0.0, 0.0], [50.0, 0.0], [20.0, 0.0]])), Ok(None));
+        assert!(without_slits(&plate[..2]).is_err());
+        assert!(without_slits(&[[0.0; 3], [1.0, f64::NAN, 0.0], [0.0, 1.0, 0.0]]).is_err());
     }
 
     /// A sheet's side read along an edge and moved onto a line (main's test of its shipped kernel,

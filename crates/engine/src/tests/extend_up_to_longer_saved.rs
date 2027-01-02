@@ -33,7 +33,8 @@ fn an_extension_up_to_a_plane_saved_by_0_70_0_takes_the_longer_length_when_rebui
     assert!((area(&s) - rebuilt).abs() < 1e-6, "rebuilt: {}", area(&s));
     assert!((2.0..2.11).contains(&(area(&s) - before)), "the strip: {}", area(&s) - before);
     let now = corners(&s);
-    let apart = |p: &solidcraft_values::Vec3, q: &solidcraft_values::Vec3| [p.x - q.x, p.y - q.y, p.z - q.z].map(|d| d * d).iter().sum::<f64>().sqrt();
+    let apart =
+        |p: &solidcraft_values::Vec3, q: &solidcraft_values::Vec3| [p.x - q.x, p.y - q.y, p.z - q.z].map(|d| d * d).iter().sum::<f64>().sqrt();
     let held = |(p, tp): &(solidcraft_values::Vec3, f64)| now.iter().any(|(q, tq)| apart(p, q) <= tp.max(*tq) + 1e-6);
     assert!(old.len() == now.len() && old.iter().all(held), "each corner is within its tolerance: {old:?} {now:?}");
 }

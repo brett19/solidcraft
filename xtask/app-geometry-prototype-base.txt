@@ -55,4 +55,9 @@
 # c39 (97225bb2a3): the merge commit, which carries the ledger; the sites are named in the base moves.
 # c38's closed lofts (round 51): the ledger commit; the sites are named in the base moves.
 # c40 (6589c047a1, on scx 0.2.0): the ledger commit after the merge; the sites are named in the base moves.
-345f0cd4ed
+# c41 (42939542c5, on scx 0.4.0): the ledger commit after the merge; the sites are named in the base moves.
+# round 56 (42939542c5, on scx 0.5.0): the ledger commit; its six sites are named in the base moves.
+# c42 (ad0b97bd24): the ledger commit after the merge; the sites are named in the base moves.
+# round 57 (ad0b97bd24, on scx 0.7.1): the ledger commit; its sites since round 56 are named in the base moves.
+# round 61 (b30d8bc706): the gate list commit; its sites since round 57 are named in the base moves.
+5b981b18e7

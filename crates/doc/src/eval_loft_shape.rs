@@ -162,7 +162,8 @@ fn on_section_tolerance(segs: &[Seg2]) -> f64 {
 }
 
 /// The kernel's shape control for a loft's `connectors` and `leave` on its `sections` (in the
-/// feature's order), its end angles held as its mark `angle_along_end` says ([`angle_rule`]).
+/// feature's order), its end angles held by `angle_rule`
+/// ([`angle_rule`] of its marks).
 ///
 /// # Errors
 /// A connector without one point a section, a point outside 0 to 1, or on a section picked from a
@@ -171,17 +172,25 @@ fn on_section_tolerance(segs: &[Seg2]) -> f64 {
 pub(crate) fn kernel_shape(
     connectors: &[LoftConnector],
     leave: &[Option<LoftEndLeave>; 2],
-    angle_along_end: bool,
+    angle_rule: kernel::LoftAngleRule,
     sections: &[ShapeSection],
 ) -> Result<kernel::LoftShape> {
     let connectors = connectors.iter().enumerate().map(|(c, connector)| resolved_connector(c, connector, sections)).collect::<Result<Vec<_>>>()?;
-    Ok(kernel::LoftShape { connectors, leave: kernel_leave(leave), angle_rule: angle_rule(angle_along_end), ..Default::default() })
+    Ok(kernel::LoftShape { connectors, leave: kernel_leave(leave), angle_rule, ..Default::default() })
 }
 
 /// Where along its ends a loft holds their angles: at every point with its mark `angle_along_end`,
-/// at the sections' control points without it, as lofts saved before it were made.
-fn angle_rule(angle_along_end: bool) -> kernel::LoftAngleRule {
-    if angle_along_end { kernel::LoftAngleRule::AlongEnd } else { kernel::LoftAngleRule::ControlPoints }
+/// at the sections' control points without it, as lofts saved before it were made. With
+/// `angle_by_normals` they are turned as solidcore turns them since 0.72.0, where an end of `leave`
+/// asks an angle: without one that is the same loft.
+pub(crate) fn angle_rule(angle_along_end: bool, angle_by_normals: bool, leave: &[Option<LoftEndLeave>; 2]) -> kernel::LoftAngleRule {
+    if angle_along_end {
+        kernel::LoftAngleRule::AlongEnd
+    } else if angle_by_normals && LoftEndLeave::any_angle(leave) {
+        kernel::LoftAngleRule::ControlNormals
+    } else {
+        kernel::LoftAngleRule::ControlPoints
+    }
 }
 
 /// Keep circle start points on a loft with no connector given: where every section is one whole
@@ -219,7 +228,7 @@ pub(crate) fn circle_start_connector(sections: &[ShapeSection]) -> Option<LoftCo
 fn kernel_shape_kept(
     connectors: &[LoftConnector],
     leave: &[Option<LoftEndLeave>; 2],
-    angle_along_end: bool,
+    angle_rule: kernel::LoftAngleRule,
     sections: &[ShapeSection],
 ) -> (kernel::LoftShape, Vec<usize>, Vec<String>) {
     let (mut kept, mut places, mut problems) = (Vec::new(), Vec::new(), Vec::new());
@@ -232,7 +241,6 @@ fn kernel_shape_kept(
             Err(e) => problems.push(e.to_string()),
         }
     }
-    let angle_rule = angle_rule(angle_along_end);
     (kernel::LoftShape { connectors: kept, leave: kernel_leave(leave), angle_rule, ..Default::default() }, places, problems)
 }
 
@@ -673,8 +681,8 @@ type EndFrames<'a> = Box<dyn FnOnce(&kernel::LoftShape, &[(Plane, Vec<Seg2>)]) -
 
 /// The handles of a loft through `sections` (in the feature's order) with `joins` (which segments
 /// of each section go on the drawn curve of the one before), `rails` (polylines), its stored
-/// `connectors` and `leave`, its mark `angle_along_end`, and the kernel's `frames` at its ends: the
-/// frames of the loft without end angles, the same with the mark or without it. `ring`: a surface
+/// `connectors` and `leave`, its `angle_rule`, and the kernel's `frames` at its ends: the
+/// frames of the loft without end angles, the same by every rule. `ring`: a surface
 /// loft with both ends g0, which takes closed sections in one plane ([`kernel::loft_shown`]).
 /// `steady_halves` as
 /// [`kernel::LoftShape::steady_halves`].
@@ -684,14 +692,14 @@ fn handles_of(
     rails: &[Vec<Vec3>],
     connectors: &[LoftConnector],
     leave: &[Option<LoftEndLeave>; 2],
-    angle_along_end: bool,
+    angle_rule: kernel::LoftAngleRule,
     frames: EndFrames,
     refused: &LeaveRefused,
     ring: bool,
     steady_halves: bool,
     at: Option<&LoftHandleAt>,
 ) -> Result<LoftHandles> {
-    let (shape, places, mut problems) = kernel_shape_kept(connectors, leave, angle_along_end, sections);
+    let (shape, places, mut problems) = kernel_shape_kept(connectors, leave, angle_rule, sections);
     let shape = kernel::LoftShape { steady_halves, ..shape };
     let secs: Vec<_> = sections.iter().map(|s| (s.ss.plane, s.segs.to_vec())).collect();
     // A loft that does not match its sections with these connectors still shows them, as stored.
@@ -787,7 +795,19 @@ fn rails_as_built(doc: &Document, st: &ModelState, rails: &[crate::SweepRail], c
 /// `at`, when given, asks for a new connector through that point ([`LoftHandles::proposed`]).
 pub fn loft_handles(doc: &Document, st: &ModelState, kind: &FeatureKind, component: u64, at: Option<&LoftHandleAt>) -> Result<LoftHandles> {
     match kind {
-        FeatureKind::Loft { sections, rails, centerline, connectors, leave, continuity, measured_spacing, angle_along_end, .. } => {
+        FeatureKind::Loft {
+            sections,
+            rails,
+            centerline,
+            connectors,
+            leave,
+            continuity,
+            measured_spacing,
+            angle_along_end,
+            angle_by_normals,
+            skin_rules,
+            ..
+        } => {
             if sections.iter().any(|s| s.point.is_some()) {
                 return Err(DocError::Invalid("a loft to a point has no connectors or end arrows".into()));
             }
@@ -802,11 +822,9 @@ pub fn loft_handles(doc: &Document, st: &ModelState, kind: &FeatureKind, compone
             for sec in sections {
                 let ss = super::require_sketch(doc, st, sec.sketch.0, "sketch")?;
                 let ss = super::sketch_in_feature_frame(doc, ss, component)?;
-                let regions = solidcraft_sketch::merge_regions(&super::select_profiles(&ss, &sec.profiles)?);
-                let [r] = &regions[..] else { return Err(DocError::Invalid("each loft section must be one profile".into())) };
+                let r = super::loft_section_region(&ss, &sec.profiles)?;
                 holes |= !r.holes.is_empty();
-                let segs = r.outer.segs.clone();
-                found.push((ss, segs));
+                found.push((ss, r.outer.segs));
             }
             let sections: Vec<ShapeSection> = found.iter().map(|(ss, segs)| ShapeSection { ss, segs: segs.as_slice() }).collect();
             let joins: Vec<Vec<bool>> = sections.iter().map(|s| super::surface::section_joins(s.ss, s.segs)).collect();
@@ -815,16 +833,13 @@ pub fn loft_handles(doc: &Document, st: &ModelState, kind: &FeatureKind, compone
             // with holes or rails takes no end angle, and has none).
             let plain = rails.is_empty() && !holes;
             let flat: Vec<bool> = joins.iter().flatten().copied().collect();
-            // Whether the loft asks for the spacing of before #33625. It has no effect on scx, which has
-            // the newer spacing only and by ruling gets no second one (behaviour decision 115): an old
-            // loft built again takes the new shape, and only its saved body keeps the old one.
-            let homogeneous_spacing = !*measured_spacing;
+            let (homogeneous_spacing, skin_rules) = (!*measured_spacing, *skin_rules);
             let frames: EndFrames = Box::new(move |shape: &kernel::LoftShape, secs: &[(Plane, Vec<Seg2>)]| {
                 if !plain {
                     return None;
                 }
                 let outlines: Vec<(Plane, Loop2)> = secs.iter().map(|(p, segs)| (*p, Loop2 { segs: segs.clone() })).collect();
-                let shape = kernel::LoftShape { homogeneous_spacing, ..shape.clone() };
+                let shape = kernel::LoftShape { homogeneous_spacing, skin_rules, ..shape.clone() };
                 kernel::loft_end_frames(&outlines, &flat, &shape).ok()
             });
             let refused = if !rails.is_empty() {
@@ -838,7 +853,19 @@ pub fn loft_handles(doc: &Document, st: &ModelState, kind: &FeatureKind, compone
             } else {
                 LeaveRefused::default()
             };
-            handles_of(&sections, &joins, &rails, connectors, leave, *angle_along_end, frames, &refused, false, false, at)
+            handles_of(
+                &sections,
+                &joins,
+                &rails,
+                connectors,
+                leave,
+                angle_rule(*angle_along_end, *angle_by_normals, leave),
+                frames,
+                &refused,
+                false,
+                false,
+                at,
+            )
         }
         FeatureKind::SurfaceLoft {
             sections,
@@ -851,7 +878,9 @@ pub fn loft_handles(doc: &Document, st: &ModelState, kind: &FeatureKind, compone
             measured_spacing,
             omit_construction,
             angle_along_end,
+            angle_by_normals,
             steady_halves,
+            skin_rules,
             ..
         } => {
             if centerline.is_some() {
@@ -890,12 +919,9 @@ pub fn loft_handles(doc: &Document, st: &ModelState, kind: &FeatureKind, compone
             // The frames of the sheet as it is built, through the same sections and rails.
             let fit = super::kernel_rail_fit(*rail_fit);
             let (frame_joins, frame_rails) = (joins.clone(), rails.clone());
-            // Whether the loft asks for the spacing of before #33625. It has no effect on scx, which has
-            // the newer spacing only and by ruling gets no second one (behaviour decision 115): an old
-            // loft built again takes the new shape, and only its saved body keeps the old one.
-            let homogeneous_spacing = !*measured_spacing;
+            let (homogeneous_spacing, skin_rules) = (!*measured_spacing, *skin_rules);
             let frames: EndFrames = Box::new(move |shape: &kernel::LoftShape, secs: &[(Plane, Vec<Seg2>)]| {
-                let shape = kernel::LoftShape { homogeneous_spacing, ..shape.clone() };
+                let shape = kernel::LoftShape { homogeneous_spacing, skin_rules, ..shape.clone() };
                 kernel::loft_sheet_end_frames(secs, &frame_joins, &frame_rails, fit, &shape).ok()
             });
             let refused = if !rails.is_empty() {
@@ -906,7 +932,19 @@ pub fn loft_handles(doc: &Document, st: &ModelState, kind: &FeatureKind, compone
                 LeaveRefused::default()
             };
             let ring = *continuity == [kernel::Continuity::G0; 2];
-            handles_of(&sections, &joins, &rails, connectors, leave, *angle_along_end, frames, &refused, ring, *steady_halves, at)
+            handles_of(
+                &sections,
+                &joins,
+                &rails,
+                connectors,
+                leave,
+                angle_rule(*angle_along_end, *angle_by_normals, leave),
+                frames,
+                &refused,
+                ring,
+                *steady_halves,
+                at,
+            )
         }
         _ => Err(DocError::Invalid("only a loft or a surface loft has connectors".into())),
     }

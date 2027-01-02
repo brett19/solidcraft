@@ -64,10 +64,13 @@ pub const TABLE: &[(&str, Class)] = &[
     ("bookmarks", Class::Standalone),
     // the profiler: timed spans for every layer, the kernel's calls to commands (no workspace dependencies)
     ("profile", Class::Standalone),
-    // a saved design's picture and summary for file browsers, read without the kernel (no workspace dependencies)
-    ("design-preview", Class::Standalone),
+    // a saved design's picture and summary for file browsers, read without the kernel (format only)
+    ("design-preview", Class::Layer(0)),
     // a picture file's header and EXIF orientation, for doc and render alike (no workspace dependencies)
     ("image-orientation", Class::Standalone),
+    // the reader of bodies saved before scx (solidcore's records), on scx's and external crates alone
+    // (SAVED_BODY_READER; Standalone allows no path dependency, so not scx's crates either)
+    ("solidcore-compat", Class::Shared),
     ("sketch", Class::Layer(1)),
     // one crate a feature area: SolidCraft's own code on plain values and the shared maths, reaching the
     // kernel only through the adapter's router (above it in the same layer, INTRA_LAYER_ORDER)
@@ -85,6 +88,8 @@ pub const TABLE: &[(&str, Class)] = &[
     ("feature-route", Class::Layer(1)),
     ("feature-shaft-spline", Class::Layer(1)),
     ("feature-mesh-fit", Class::Layer(1)),
+    // tolerance analysis on plain numbers: no kernel, no document
+    ("feature-tolerance", Class::Layer(1)),
     ("feature-plastic", Class::Layer(1)),
     // weld symbols and their drawing, on geom's shapes; spot, seam and projection weld bodies through the kernel adapter
     ("feature-weld", Class::Layer(1)),
@@ -938,8 +943,10 @@ pub const SCX_BASE_LIST: &str = "xtask/scx-base.txt";
 /// anything that touches a body goes through the kernel. scx's own list holds both since scx
 /// 38785afab (c11), in its order here; its field crates joined it by scx 822abaf35b (c23), and
 /// scx-base, what scx-num's memory and error types stand on, by scx 893e3fc449 (c38).
+/// scx-fmath, scx-num's elementary functions in a crate of their own, is in it since scx 0.11.0.
 pub const SCX_BASE: &[&str] = &[
     "scx-base",
+    "scx-fmath",
     "scx-num",
     "scx-field",
     "scx-field-eval",
@@ -967,6 +974,28 @@ pub const SCX_ADAPTER: &str = "crates/kernel";
 /// foundation (`solidcraft-kernel-services`, which only `crates/geom` and the adapter take; see
 /// [`no_solidcore_check`]), which hands `crates/geom` scx's forms and mesh services.
 pub const SCX_ADAPTER_PACKAGES: &[&str] = &[SCX_ADAPTER, "crates/kernel/services"];
+
+/// The reader of bodies SolidCraft saved before scx, which builds scx bodies itself: outside
+/// [`scx_base_check`]'s rule for the crates of [`SAVED_BODY_READER_USES`] and in no other way.
+pub const SAVED_BODY_READER: &str = "crates/solidcore-compat";
+
+/// The scx crates beyond [`SCX_BASE`] that [`SAVED_BODY_READER`] may use: to build and sew a body,
+/// and in its tests alone to cut, check, make, measure and repair one.
+pub const SAVED_BODY_READER_USES: &[(&str, bool)] = &[
+    // (the crate, whether only the tests may use it)
+    ("scx-brep", false),
+    ("scx-stitch", false),
+    ("scx-boolean", true),
+    ("scx-check", true),
+    ("scx-make", true),
+    ("scx-mass", true),
+    ("scx-repair", true),
+];
+
+/// Whether `d` is a use [`SAVED_BODY_READER_USES`] allows the crate at `path`.
+fn saved_body_reader_use(path: &str, d: &Dep) -> bool {
+    path == SAVED_BODY_READER && SAVED_BODY_READER_USES.iter().any(|(name, tests_only)| *name == d.name && (!tests_only || d.kind == DepKind::Dev))
+}
 
 /// Whether a package name is one of scx's crates.
 fn is_scx_name(name: &str) -> bool {
@@ -1019,13 +1048,16 @@ pub fn scx_base_check(crates: &[Crate], allow: &str) -> Vec<String> {
 }
 
 /// Each (crate path, scx crate) outside [`SCX_ADAPTER_PACKAGES`] on an scx crate beyond
-/// [`SCX_BASE`], once, sorted.
+/// [`SCX_BASE`], once, sorted; what [`SAVED_BODY_READER_USES`] allows is left out.
 pub fn scx_beyond_base(crates: &[Crate]) -> Vec<(String, String)> {
     let mut used: Vec<(String, String)> = crates
         .iter()
         .filter(|c| !SCX_ADAPTER_PACKAGES.contains(&c.path.as_str()))
         .flat_map(|c| {
-            c.deps.iter().filter(|d| is_scx_name(&d.name) && !SCX_BASE.contains(&d.name.as_str())).map(|d| (c.path.clone(), d.name.clone()))
+            c.deps
+                .iter()
+                .filter(|d| is_scx_name(&d.name) && !SCX_BASE.contains(&d.name.as_str()) && !saved_body_reader_use(&c.path, d))
+                .map(|d| (c.path.clone(), d.name.clone()))
         })
         .collect();
     used.sort();
@@ -1379,6 +1411,26 @@ mod tests {
     }
 
     #[test]
+    fn cad_values_names_no_solidcore_crate() {
+        let today = std::fs::read_to_string(crate::root().join(CAD_VALUES_MANIFEST)).unwrap_or_default();
+        assert!(today.contains("[dependencies]"), "read {CAD_VALUES_MANIFEST}");
+        assert_eq!(cad_values_deps(&today), Vec::<String>::new());
+        let plain = "[dependencies]\nserde = \"1\"\n[dev-dependencies]\nserde_json = \"1\"\n";
+        assert!(cad_values_deps(plain).is_empty());
+        for bad in [
+            "[dependencies]\nsolidcore-record = { path = \"../solidcore-record\" }\n",
+            "[dev-dependencies]\nsolidcore-ops = \"0.1\"\n",
+            "[build-dependencies]\nsolidcore = \"1\"\n",
+            "[target.'cfg(unix)'.dependencies]\nsolidcore-kernel = \"1\"\n",
+            "[dependencies]\nrecord = { package = \"solidcore-record\", version = \"1\" }\n",
+        ] {
+            assert_eq!(cad_values_deps(bad).len(), 1, "{bad}");
+        }
+        // not even the open maths crates: cad-values computes nothing
+        assert_eq!(cad_values_deps("[dependencies]\nsolidcore-numerics = \"1\"\n").len(), 1);
+    }
+
+    #[test]
     fn plugin_crates_must_not_reach_solidcraft_indirectly() {
         let classes = |pkg: &str| if pkg == "generic-helper" { Some(Class::Shared) } else { classify(pkg) };
         let g = [
@@ -1470,6 +1522,45 @@ mod tests {
         let gone = scx_base_check(&[scx_crate("crates/doc", "scx-num", Normal)], list);
         assert!(gone.len() == 1 && gone[0].contains("no longer used"), "{gone:?}");
         assert_eq!(scx_base_check(&[], "crates/doc -> scx-brep\n").len(), 1, "a line needs a reason");
+    }
+
+    #[test]
+    fn the_reader_of_old_bodies_uses_the_scx_crates_named_for_it_and_no_others() {
+        let uses = |path: &str, dep: &str, kind| scx_base_check(&[scx_crate(path, dep, kind)], "").len();
+        for (dep, tests_only) in SAVED_BODY_READER_USES {
+            assert_eq!(uses(SAVED_BODY_READER, dep, Dev), 0, "{dep}");
+            for kind in [Normal, Build] {
+                assert_eq!(uses(SAVED_BODY_READER, dep, kind), usize::from(*tests_only), "{dep} {kind:?}");
+            }
+            for kind in [Normal, Dev, Build] {
+                assert_eq!(uses("crates/doc", dep, kind), 1, "no other crate: {dep} {kind:?}");
+            }
+        }
+        for kind in [Normal, Dev, Build] {
+            assert_eq!(uses(SAVED_BODY_READER, "scx-local", kind), 1);
+        }
+        // It keeps every other rule: no layered crate of the app under it, and no solidcore.
+        assert_eq!(classify("solidcraft-solidcore-compat"), Some(Class::Shared));
+        assert!(!check(&[c("solidcraft-solidcore-compat", &[("solidcraft-geom", Normal, true)]), c("solidcraft-geom", &[])]).is_empty());
+        assert_eq!(no_solidcore_check(&[app_crate(SAVED_BODY_READER, "solidcore-topo", Normal)]).len(), 1);
+    }
+
+    /// Narrower than its class, which would allow it the other shared crates too, UI ones among them.
+    #[test]
+    fn the_reader_of_old_bodies_depends_on_scx_and_external_crates_only() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap().parse::<toml::Table>().unwrap();
+        let workspace = read("Cargo.toml");
+        let workspace = workspace["workspace"]["dependencies"].as_table().unwrap();
+        let deps = manifest_dep_entries(&read(&format!("{SAVED_BODY_READER}/Cargo.toml")));
+        assert!(deps.iter().any(|(_, name, _)| name == "scx-brep"), "its manifest is read: {deps:?}");
+        for (table, name, spec) in &deps {
+            let inherited = spec.get("workspace").and_then(toml::Value::as_bool) == Some(true);
+            let spec = if inherited { &workspace[name] } else { spec };
+            if let Some(path) = spec.get("path").and_then(toml::Value::as_str) {
+                assert!(path.starts_with("../scx/crates/"), "{table} {name}: {path} is a crate of this workspace");
+            }
+        }
     }
 
     #[test]

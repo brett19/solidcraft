@@ -195,35 +195,86 @@ fn a_g2_fillet_beside_a_plain_hole_is_built() {
     assert_eq!(run(&mut s, "inspect.measure", json!({}))["bodies"][0]["faces"], 11);
 }
 
-/// The step's wall is `h` high and stands `w` back from the block's front, and both its long edges
-/// are rounded by `r` at once, 2 `r` being more than `h`: the top edge's round takes the wall's
-/// upper part away, and the round at its foot rolls onto that round, behind the wall's plane. The
-/// two circles touch halfway up, their centres 2 `r` apart. The foot's round runs past the block's
-/// front, which cuts it off. SolidCraft 0.70.0 built these; main refused them for the material
-/// behind the wall's plane.
+/// The volume of a block 30 x 20 x 10 with a step on it, 30 long, `h` high and `w` back from the block's front, both
+/// long edges of the step's wall rounded by `r`, `r` being more than `w`: the floor is too narrow for the foot's ball
+/// to touch, so it rests on the floor's front edge and touches the wall's plane, its centre `w - r` along and
+/// `sqrt(r² - (w - r)²)` up. The top's ball touches the step's top and the wall; where that would lie lower on the wall
+/// than the foot's, it touches the foot's ball instead, 2 `r` from its centre, and the rounds meet halfway between them.
+fn low_step_with_its_foot_at_rest(w: f64, h: f64, r: f64) -> f64 {
+    let square = |x: f64| x * x;
+    let (foot, up) = (w - r, (square(r) - square(w - r)).sqrt());
+    let meet = up > h - r;
+    let top = if meet { foot + (square(2.0 * r) - square(h - r - up)).sqrt() } else { w + r };
+    let (foot_ends, top_starts) = if meet { ((up + h - r) / 2.0, (up + h - r) / 2.0) } else { (up, h - r) };
+    // the section over the floor in strips up the wall: where its front is, from the block's front
+    let strips = 200_000_u32;
+    let section: f64 = (0..strips)
+        .map(|i| {
+            let z = h * (f64::from(i) + 0.5) / f64::from(strips);
+            let front = if z < foot_ends {
+                foot + (square(r) - square(z - up)).sqrt()
+            } else if z < top_starts {
+                w
+            } else {
+                top - (square(r) - square(z - (h - r))).sqrt()
+            };
+            (20.0 - front) * h / f64::from(strips)
+        })
+        .sum();
+    30.0 * (200.0 + section)
+}
+
+/// A low step whose wall is `h` high and stands `w` back from the block's front, both its long edges rounded by `r` at
+/// once: the rounds meet on the wall, and the foot's is wider than its floor. It rests on the floor's front edge, as it
+/// does alone, the top's round moves to meet it, and the fillet says so.
+///
+/// Test change (behaviour decision 267, scx D165 and PF10632): main builds the foot's round past the block's front,
+/// which cuts it off: 10111.3153 and 9425.8233 mm³ for 10073.1105 and 9452.9901.
 #[test]
 fn both_edges_of_a_low_step_are_rounded_where_the_rounds_meet() {
     for (w, h, r) in [(1.742_f64, 7.558_f64, 4.355_f64), (2.409, 6.598, 4.818)] {
         let mut s = Session::default();
         run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 30, "width": 20, "height": 10, "body_name": "A"}));
         run(&mut s, "solid.box", json!({"corner": [0, w, 10], "length": 30, "width": 20.0 - w, "height": h, "operation": "join", "targets": ["A"]}));
-        run(&mut s, "solid.fillet", json!({"edges": [[5, w, 10], [5, w, 10.0 + h]], "radius": r}));
-        // the section over the floor in strips up the wall: where its front is, `y` from the
-        // block's front
-        let square = |x: f64| x * x;
-        let top = w + r;
-        let foot = top - (square(2.0 * r) - square(h - 2.0 * r)).sqrt();
-        let strips = 200_000_u32;
-        let section: f64 = (0..strips)
-            .map(|i| {
-                let z = h * (f64::from(i) + 0.5) / f64::from(strips);
-                let front = if z < h / 2.0 { foot + (square(r) - square(z - r)).sqrt() } else { top - (square(r) - square(z - (h - r))).sqrt() };
-                (20.0 - front.max(0.0)) * h / f64::from(strips)
-            })
-            .sum();
-        let expected = 30.0 * (200.0 + section);
-        let built = volume(&mut s);
+        let made = run(&mut s, "solid.fillet", json!({"edges": [[5, w, 10], [5, w, 10.0 + h]], "radius": r}));
+        let said = made["warning"].as_str().unwrap_or_default();
+        assert!(said.contains(&format!("is {w} mm wide")) && said.contains("so that round kept its place"), "{w}: {made}");
+        let (built, expected) = (volume(&mut s), low_step_with_its_foot_at_rest(w, h, r));
         assert!((built - expected).abs() < 1e-3, "{built} against {expected}");
+    }
+}
+
+/// `low-step-rounds-0.77.0.sc`, saved by SolidCraft 0.77.0, and `low-step-rounds-0.77.0-scx-0.4.0.sc`, saved by a build
+/// on scx 0.4.0 (both `solidcraft-cli run --save`): the two steps above, First and Second (50 further along x), with
+/// the foot's round cut off at the block's front. The bodies stay as saved and the design says they came out
+/// differently; Undo shows the rebuild, whose fillets say what they did (behaviour decision 267). The second has a
+/// Third, 100 along, like First but 9 high, so that its rounds don't meet: scx 0.4.0 cut its foot's round off too. Its
+/// fillet is built as SolidCraft 0.77.0 builds it now and has nothing to say, so only the opening tells of the change.
+#[test]
+fn low_steps_saved_with_the_foot_s_round_cut_off_are_kept_and_said() {
+    let steps = [
+        ("First", 1.742, 7.558, 4.355, 10_111.315_336),
+        ("Second", 2.409, 6.598, 4.818, 9_425.823_258),
+        ("Third", 1.742, 9.0, 4.355, 10_907.896_802),
+    ];
+    for (file, steps) in [("low-step-rounds-0.77.0.sc", &steps[..2]), ("low-step-rounds-0.77.0-scx-0.4.0.sc", &steps[..])] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures").join(file);
+        let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+        run(&mut s, "doc.open", json!({"path": path}));
+        let of = |s: &mut Session, body: &str| run(s, "inspect.measure", json!({"bodies": [body]}))["total"]["volume_mm3"].as_f64().unwrap();
+        let said = s.settle_recheck(true).join(" ");
+        for &(body, _, _, _, saved) in steps {
+            assert!(said.contains(&format!("{body} came out differently")), "{file}: {said}");
+            assert!((of(&mut s, body) - saved).abs() < 1e-5, "{file}: {body} is kept as saved");
+        }
+        run(&mut s, "edit.undo", json!({}));
+        for &(body, w, h, r, _) in steps {
+            let (built, expected) = (of(&mut s, body), low_step_with_its_foot_at_rest(w, h, r));
+            assert!((built - expected).abs() < 1e-3, "{file}: {body} {built} against {expected}");
+            let name = format!("{body} Rounds");
+            let warning = s.model.results.iter().find(|r| r.name == name).and_then(|r| r.warning.clone()).unwrap_or_default();
+            assert_eq!(warning.contains("so that round kept its place"), body != "Third", "{file}: {name}: {warning}");
+        }
     }
 }
 
@@ -359,15 +410,53 @@ fn both_rounds_of_a_low_step_are_whole_beside_a_hole() {
 /// Built with the floor carried on, the foot's round fills the hole from the floor's height up.
 /// Built with the wall carried on instead, it stopped where the flat wall does, 0.421 above the
 /// floor, and 72.304 mm³ of the 8554.584 were missing with no message. Neither is the part asked
-/// for (the section less the hole's column), so the fillet is refused and the part stays as it was.
+/// for (the section less the hole's column).
+///
+/// Test change (PF11545): main refuses the fillet. scx builds the part asked for, with the hole open.
 #[test]
 fn a_low_step_s_rounds_over_a_hole_are_refused_not_cut_short() {
     let mut s = low_step(Some(8.728));
     let before = drilled_low_step();
     assert!((volume(&mut s) - before).abs() < 1e-5);
-    let made = s.execute("solid.fillet", &json!({"edges": [[5, 8.114, 10], [5, 8.114, 17.728]], "radius": 7.307}));
-    assert!(made.is_err(), "built with {} mm³", volume(&mut s));
-    assert!((volume(&mut s) - before).abs() < 1e-5, "the part is as it was: {}", volume(&mut s));
+    run(&mut s, "solid.fillet", json!({"edges": [[5, 8.114, 10], [5, 8.114, 17.728]], "radius": 7.307}));
+    let right = rolled_low_step([20.0, 8.114, 7.728], [17.0, 8.728, 0.17], 7.307);
+    assert!((volume(&mut s) - right).abs() < 1e-4, "{} against {right}", volume(&mut s));
+}
+
+/// The volume of a block 30 long and `width` wide from z = -10 up to `height` over its underside at
+/// each `y`, less the column of a hole through it all at `y` of `radius`. The strips are a multiple of three,
+/// so that a wall a third of the width in stands on the border of two: inside one it was 0.0032 mm³ off.
+fn drilled_section(width: f64, height: impl Fn(f64) -> f64, [y, radius]: [f64; 2]) -> f64 {
+    let strips = 300_000_u32;
+    let part = |i: u32| (f64::from(i) + 0.5) / f64::from(strips);
+    let section: f64 = (0..strips).map(|i| height(width * part(i)) * width / f64::from(strips)).sum();
+    let column: f64 = (0..strips)
+        .map(|i| {
+            let across = radius * (2.0 * part(i) - 1.0);
+            height(y + across) * 2.0 * (radius * radius - across * across).sqrt() * 2.0 * radius / f64::from(strips)
+        })
+        .sum();
+    30.0 * section - column
+}
+
+/// The volume of [`step_with_hole`] with both long edges of its step rounded by `r`, more than half
+/// its height, by hand: the section times the length, less the hole's column. The two circles'
+/// centres are 2 r apart and they touch halfway.
+fn rolled_low_step([width, wall, high]: [f64; 3], [_, y, radius]: [f64; 3], r: f64) -> f64 {
+    let top_y = wall + r;
+    let foot_y = top_y - (4.0 * r * r - (2.0 * r - high) * (2.0 * r - high)).sqrt();
+    let height = |y: f64| {
+        10.0 + if y < foot_y {
+            0.0
+        } else if y < (foot_y + top_y) / 2.0 {
+            r - (r * r - (y - foot_y) * (y - foot_y)).sqrt()
+        } else if y < top_y {
+            high - r + (r * r - (top_y - y) * (top_y - y)).sqrt()
+        } else {
+            high
+        }
+    };
+    drilled_section(width, height, [y, radius])
 }
 
 /// A block 30 long, `width` wide and 10 high below z = 0, with a step `high` on it from `wall` to its
@@ -391,8 +480,10 @@ fn step_with_hole([width, wall, high]: [f64; 3], [x, y, radius]: [f64; 3]) -> Se
 /// #38792: both long edges of a low step rounded, the hole's mouth where the foot's round touches the
 /// top one. The hole stops the round, and with the floor carried on it stops it too. With the wall
 /// carried on instead, the round was kept only as high as the flat wall, `high` less `r`: 72.312 and
-/// 6.545 mm³ too little. None is the part asked for, so the fillet is refused and the part stays as it
-/// was, with both edges picked at once and with the top one rounded before.
+/// 6.545 mm³ too little.
+///
+/// Test change (PF11545): main refuses these fillets. scx builds the part asked for, with both edges
+/// picked at once and with the top one rounded before.
 #[test]
 fn a_low_step_s_rounds_the_hole_stops_are_refused_not_cut_short() {
     for (step, hole, r) in [
@@ -406,22 +497,21 @@ fn a_low_step_s_rounds_the_hole_stops_are_refused_not_cut_short() {
         let before = 30.0 * (width * 10.0 + (width - wall) * high) - PI * hole[2] * hole[2] * (10.0 + high);
         let mut s = step_with_hole(step, hole);
         assert!((volume(&mut s) - before).abs() < 1e-5, "{step:?}");
-        let made = s.execute("solid.fillet", &json!({"edges": [foot, top], "radius": r}));
-        assert!(made.is_err(), "{step:?}, {hole:?}: built with {} mm³", volume(&mut s));
-        assert!((volume(&mut s) - before).abs() < 1e-5, "{step:?}: the part is as it was");
+        let right = rolled_low_step(step, hole, r);
+        run(&mut s, "solid.fillet", json!({"edges": [foot, top], "radius": r}));
+        assert!((volume(&mut s) - right).abs() < 1e-4, "{step:?}, {hole:?}: {} against {right}", volume(&mut s));
 
-        run(&mut s, "solid.fillet", json!({"edges": [top], "radius": r}));
-        let rounded = volume(&mut s);
-        let made = s.execute("solid.fillet", &json!({"edges": [foot], "radius": r}));
-        assert!(made.is_err(), "{step:?}, {hole:?}: the foot alone built with {} mm³", volume(&mut s));
-        assert!((volume(&mut s) - rounded).abs() < 1e-9, "{step:?}: the part is as it was");
+        let mut s = step_with_hole(step, hole);
+        for edge in [top, foot] {
+            run(&mut s, "solid.fillet", json!({"edges": [edge], "radius": r}));
+        }
+        assert!((volume(&mut s) - right).abs() < 1e-4, "{step:?}, {hole:?}, the top first: {} against {right}", volume(&mut s));
     }
 }
 
 /// Two low steps whose hole's mouth reaches over the line where the rounds touch, and the first part of
 /// the test above with its hole 0.8 from the wall instead of 0.848: the rounds are built whole, with
-/// both edges picked at once and with the top one rounded before. By hand: the section times the
-/// length, less the hole's column. The two circles' centres are 2 r apart and they touch halfway.
+/// both edges picked at once and with the top one rounded before, by hand ([`rolled_low_step`]).
 #[test]
 fn a_low_step_s_rounds_past_a_hole_are_whole() {
     for (step, hole, r) in [
@@ -429,31 +519,8 @@ fn a_low_step_s_rounds_past_a_hole_are_whole() {
         ([9.25858, 5.237359, 2.461561], [14.922623, 5.381040663, 0.041934], 1.870414),
         ([20.0, 8.114, 7.728], [17.0, 9.514, 0.6], 7.307),
     ] {
-        let [width, wall, high] = step;
-        let top_y = wall + r;
-        let foot_y = top_y - (4.0 * r * r - (2.0 * r - high) * (2.0 * r - high)).sqrt();
-        // over the block's underside
-        let height = |y: f64| {
-            10.0 + if y < foot_y {
-                0.0
-            } else if y < (foot_y + top_y) / 2.0 {
-                r - (r * r - (y - foot_y) * (y - foot_y)).sqrt()
-            } else if y < top_y {
-                high - r + (r * r - (top_y - y) * (top_y - y)).sqrt()
-            } else {
-                high
-            }
-        };
-        let strips = 200_000_u32;
-        let part = |i: u32| (f64::from(i) + 0.5) / f64::from(strips);
-        let section: f64 = (0..strips).map(|i| height(width * part(i)) * width / f64::from(strips)).sum();
-        let column: f64 = (0..strips)
-            .map(|i| {
-                let across = hole[2] * (2.0 * part(i) - 1.0);
-                height(hole[1] + across) * 2.0 * (hole[2] * hole[2] - across * across).sqrt() * 2.0 * hole[2] / f64::from(strips)
-            })
-            .sum();
-        let expected = 30.0 * section - column;
+        let [_, wall, high] = step;
+        let expected = rolled_low_step(step, hole, r);
         let (foot, top) = ([2.0, wall, 0.0], [2.0, wall, high]);
         for picks in [vec![vec![foot, top]], vec![vec![top], vec![foot]]] {
             let mut s = step_with_hole(step, hole);
@@ -466,10 +533,260 @@ fn a_low_step_s_rounds_past_a_hole_are_whole() {
     }
 }
 
+/// The second part of #38739: a step 4.6 high on a 30 x 20 x 10 block, its wall 9.89 from the front, and
+/// a blind hole of radius 0.22 in the wall, 1.75 up and 4.6 deep. It is not rounded yet.
+fn low_step_with_a_blind_hole(drilled: bool) -> Session {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 30, "width": 20, "height": 10, "operation": "new", "body_name": "P"}));
+    run(&mut s, "solid.box", json!({"corner": [0, 9.89, 10], "length": 30, "width": 10.11, "height": 4.6, "operation": "join", "targets": ["P"]}));
+    if drilled {
+        drill_the_blind_hole(&mut s);
+    }
+    s
+}
+
+fn drill_the_blind_hole(s: &mut Session) {
+    run(
+        s,
+        "solid.cylinder",
+        json!({"radius": 0.22, "height": 14.49, "base": [15, 0, 11.75], "axis": [0, 1, 0], "operation": "cut", "targets": ["P"]}),
+    );
+}
+
+/// [`low_step_with_a_blind_hole`] by hand, before any fillet.
+fn blind_hole_volume() -> f64 {
+    30.0 * (200.0 + 10.11 * 4.6) - PI * 0.22 * 0.22 * 4.6
+}
+
+/// The area between a circle of radius `r` and its diameter, from its centre out to `u`.
+fn under_arc(r: f64, u: f64) -> f64 {
+    0.5 * (u * (r * r - u * u).max(0.0).sqrt() + r * r * (u / r).det_asin())
+}
+
+/// The volume of a round hole of `radius` that is `deep` at each distance off its axis, across the
+/// direction in which its depth changes.
+fn hole_column(radius: f64, deep: impl Fn(f64) -> f64) -> f64 {
+    let strips = 20_000_u32;
+    let sum: f64 = (0..strips)
+        .map(|i| {
+            let turn = PI * ((f64::from(i) + 0.5) / f64::from(strips) - 0.5);
+            let half = radius * turn.det_cos();
+            2.0 * half * half * deep(radius * turn.det_sin())
+        })
+        .sum();
+    sum * PI / f64::from(strips)
+}
+
+/// [`low_step_with_a_blind_hole`] with both edges rounded by 4.28, by hand, the hole open: the section
+/// times the length, less the hole's column from the rounds to its floor at y = 14.49. The two circles'
+/// centres are 8.56 apart and they touch halfway, 2.3 above the floor.
+fn blind_hole_rounded() -> f64 {
+    let (r, high) = (4.28_f64, 4.6_f64);
+    let top_y = 9.89 + r;
+    let foot_y = top_y - (4.0 * r * r - (2.0 * r - high) * (2.0 * r - high)).sqrt();
+    let half = (top_y - foot_y) / 2.0;
+    let section = 200.0 + r * half - under_arc(r, half) + (high - r) * half + under_arc(r, half) + high * (20.0 - top_y);
+    // where the rounds are at a height over the floor
+    let front = |z: f64| {
+        if z < high / 2.0 { foot_y + (r * r - (r - z) * (r - z)).sqrt() } else { top_y - (r * r - (z - high + r) * (z - high + r)).sqrt() }
+    };
+    30.0 * section - hole_column(0.22, |up| 14.49 - front(1.75 + up))
+}
+
+/// #38739: with both long edges of a low step rounded by 4.28, the hole in its wall comes out in the
+/// top round, and the foot's round, which rolls on over that one, closed it with no message. The hole
+/// stays open, both edges at once or one after the other, and the part is the one with the hole cut
+/// last ([`blind_hole_rounded`]); closed, it would have 0.678 mm³ more.
+///
+/// Test change: main refuses the fillet and names the hole. scx builds the part asked for, with the
+/// hole open (decision 266).
+#[test]
+fn a_low_step_s_rounds_do_not_close_a_hole_that_comes_out_in_the_top_one() {
+    let (foot, top) = ([5.0, 9.89, 10.0], [5.0, 9.89, 14.6]);
+    let right = blind_hole_rounded();
+    let holds = |s: &mut Session, when: &str| {
+        full_check_clean(s);
+        let got = sound_volume(s, "P");
+        assert!((got - right).abs() < 1e-4, "{when}: {got} against {right}");
+    };
+    let mut s = low_step_with_a_blind_hole(true);
+    assert!((volume(&mut s) - blind_hole_volume()).abs() < 1e-4, "{}", volume(&mut s));
+    run(&mut s, "solid.fillet", json!({"edges": [foot, top], "radius": 4.28}));
+    holds(&mut s, "both edges at once");
+
+    let mut s = low_step_with_a_blind_hole(true);
+    run(&mut s, "solid.fillet", json!({"edges": [top], "radius": 4.28}));
+    run(&mut s, "solid.fillet", json!({"edges": [foot], "radius": 4.28}));
+    holds(&mut s, "the top first");
+
+    let mut s = low_step_with_a_blind_hole(false);
+    run(&mut s, "solid.fillet", json!({"edges": [foot, top], "radius": 4.28}));
+    drill_the_blind_hole(&mut s);
+    holds(&mut s, "drilled last");
+}
+
+/// A hole in a face the round runs on into, clear of the round, is in nobody's way: a block with an
+/// upright edge rounded by 6 and a hole of radius 1.2 square into that round, whose top edge is
+/// rounded by 3 down to 0.8 above the hole. The fillet takes away what it does without the hole.
+#[test]
+fn a_hole_beside_a_round_in_the_face_it_runs_on_into_is_no_reason_to_refuse() {
+    let block = |drilled: bool| {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 40, "width": 30, "height": 20, "operation": "new", "body_name": "P"}));
+        run(&mut s, "solid.fillet", json!({"edges": [[0, 0, 10]], "radius": 6}));
+        if drilled {
+            let hole = json!({"radius": 1.2, "height": 12, "base": [-4, -4, 15], "axis": [1, 1, 0], "operation": "cut", "targets": ["P"]});
+            run(&mut s, "solid.cylinder", hole);
+        }
+        let before = volume(&mut s);
+        run(&mut s, "solid.fillet", json!({"edges": [[20, 0, 20]], "radius": 3}));
+        before - volume(&mut s)
+    };
+    let (plain, drilled) = (block(false), block(true));
+    // along the straight front edge alone, 34 of it, the round takes 9 (1 - pi / 4) off the section
+    assert!(plain > 34.0 * 9.0 * (1.0 - PI / 4.0), "{plain}");
+    assert!((plain - drilled).abs() < 1e-6, "{plain} without the hole, {drilled} with it");
+}
+
+/// A hole in the floor before the step is no hole in the way of the round rolled on over the top one:
+/// both rounds build beside it, the hole's column cut from them. The volume is the section times its
+/// length less that column, integrated apart from the kernel.
+#[test]
+fn a_low_step_s_rounds_beside_a_hole_in_the_floor_build() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "YZ", "name": "S"}));
+    run(&mut s, "sketch.line", json!({"points": [[0, 0], [0, 10], [7.935, 10], [7.935, 17.273], [30, 17.273], [30, 0]], "closed": true}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 30, "operation": "new", "body_name": "P"}));
+    run(
+        &mut s,
+        "solid.cylinder",
+        json!({"radius": 1.331, "height": 60, "base": [23.422, 5.457, 5.336], "axis": [0, 0, 1], "operation": "cut", "targets": ["P"]}),
+    );
+    for edge in [[2.0, 7.935, 17.273], [2.0, 7.935, 10.0]] {
+        run(&mut s, "solid.fillet", json!({"edges": [edge], "radius": 3.999}));
+    }
+    assert!((volume(&mut s) - 13782.816584).abs() < 1e-5, "{}", volume(&mut s));
+}
+
+/// The foot's round given by its chord, over a hole in the wall. 4.10118 mm from contact to contact is a
+/// ball of 2.9 mm, which ends 0.1 mm short of the top round, so it builds, the hole open through it: the
+/// flat volume, less the top round, plus the foot's, less the hole's column integrated apart from the
+/// kernel.
+#[test]
+fn a_low_step_s_chord_round_that_ends_short_of_the_top_one_builds() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 40, "width": 30, "height": 10, "operation": "new", "body_name": "P"}));
+    run(&mut s, "solid.box", json!({"corner": [0, 12, 10], "length": 40, "width": 18, "height": 8, "operation": "join", "targets": ["P"]}));
+    run(
+        &mut s,
+        "solid.cylinder",
+        json!({"radius": 1.2, "height": 60, "base": [25, -5, 11.5], "axis": [0, 1, 0], "operation": "cut", "targets": ["P"]}),
+    );
+    run(&mut s, "solid.fillet", json!({"edges": [[3, 12, 18]], "radius": 5}));
+    run(&mut s, "solid.fillet", json!({"edges": [[3, 12, 10]], "type": "chord", "radius": 4.10118}));
+    assert!((volume(&mut s) - 17534.072894).abs() < 1e-3, "{}", volume(&mut s));
+}
+
+/// The same with the floor for the wall: a tread 5.36 wide before a wall, its front edge rounded by 4.55, and a blind
+/// hole in the tread that comes out partly in that round. The round at the wall's foot closed it. The
+/// hole stays open, and the part is the one with the hole cut last; closed, it would have 1.386 mm³ more.
+///
+/// By hand: the foot's ball stands 0.32 from the tread's front, its centre 9.59 from the front round's,
+/// and the two touch on the line of their centres. The section under both arcs and the wall behind it
+/// times the length, less the hole's column from its floor at z = 4 up to the arcs.
+///
+/// Test change: main refuses the foot's fillet and names the hole. scx builds the part asked for, with
+/// the hole open (decision 266).
+#[test]
+fn a_narrow_tread_s_round_over_a_hole_in_it_is_refused() {
+    let hole = json!({"radius": 0.33, "height": 5, "base": [15, 3.37, 4], "axis": [0, 0, 1], "operation": "cut", "targets": ["P"]});
+    let tread = |s: &mut Session| {
+        run(s, "solid.box", json!({"corner": [0, 0, 0], "length": 30, "width": 13.36, "height": 8, "operation": "new", "body_name": "P"}));
+        run(s, "solid.box", json!({"corner": [0, 5.36, 8], "length": 30, "width": 8, "height": 14, "operation": "join", "targets": ["P"]}));
+    };
+    let (front, foot) = (json!({"edges": [[5, 0, 8]], "radius": 4.55}), json!({"edges": [[5, 5.36, 8]], "radius": 5.04}));
+
+    let (a, b, wall) = (4.55_f64, 5.04_f64, 5.36_f64);
+    let (low, back) = (8.0 - a, wall - b);
+    let high = low + ((a + b) * (a + b) - (a - back) * (a - back)).sqrt();
+    let touch = a + (back - a) * a / (a + b);
+    let section =
+        low * touch + under_arc(a, a) - under_arc(a, a - touch) + high * (wall - touch) - under_arc(b, b) + under_arc(b, touch - back) + 8.0 * 22.0;
+    let height = |y: f64| if y < touch { low + (a * a - (a - y) * (a - y)).sqrt() } else { high - (b * b - (y - back) * (y - back)).sqrt() };
+    let right = 30.0 * section - hole_column(0.33, |off| height(3.37 + off) - 4.0);
+    let holds = |s: &mut Session, when: &str| {
+        full_check_clean(s);
+        let got = sound_volume(s, "P");
+        assert!((got - right).abs() < 1e-4, "{when}: {got} against {right}");
+    };
+
+    let mut s = Session::default();
+    tread(&mut s);
+    run(&mut s, "solid.cylinder", hole.clone());
+    run(&mut s, "solid.fillet", front.clone());
+    run(&mut s, "solid.fillet", foot.clone());
+    holds(&mut s, "drilled first");
+
+    let mut s = Session::default();
+    tread(&mut s);
+    run(&mut s, "solid.fillet", front);
+    run(&mut s, "solid.fillet", foot);
+    run(&mut s, "solid.cylinder", hole);
+    holds(&mut s, "drilled last");
+}
+
+/// A round at the foot that runs only 0.01 past the flat tread still builds over the hole in it, as
+/// in 0.70.0: it ends 0.00001 above the tread there. By hand: the two boxes, the two rounds, and the
+/// hole's column from its floor up to the round.
+#[test]
+fn a_round_that_just_passes_the_tread_s_flat_part_builds_over_a_hole() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 30, "width": 13.29, "height": 8, "operation": "new", "body_name": "P"}));
+    run(&mut s, "solid.box", json!({"corner": [0, 5.29, 8], "length": 30, "width": 8, "height": 14, "operation": "join", "targets": ["P"]}));
+    run(
+        &mut s,
+        "solid.cylinder",
+        json!({"radius": 0.37, "height": 5, "base": [15, 4.22, 4], "axis": [0, 0, 1], "operation": "cut", "targets": ["P"]}),
+    );
+    run(&mut s, "solid.fillet", json!({"edges": [[5, 0, 8]], "radius": 0.46}));
+    run(&mut s, "solid.fillet", json!({"edges": [[5, 5.29, 8]], "radius": 4.84}));
+    let got = volume(&mut s);
+    assert!((got - 6_696.550).abs() < 5e-3, "{got}");
+}
+
+/// [`low_step_with_a_blind_hole`] and its fillet, saved by SolidCraft 0.70.0 (`solidcraft-cli run --save`)
+/// with the hole closed. Opened, it is shown as saved, and the rebuild says it came out differently
+/// and keeps the saved one. Undo shows the rebuild, with the hole open.
+///
+/// Test change: main's rebuild refuses the fillet. scx builds the part asked for, with the hole open
+/// ([`blind_hole_rounded`], decision 266).
+#[test]
+fn a_low_step_0_70_0_closed_a_hole_in_says_so_when_opened() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/fillet-low-step-hole-closed-0.70.0.sc");
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    run(&mut s, "doc.open", json!({"path": path}));
+    assert!((volume(&mut s) - 7328.1768).abs() < 1e-3, "as saved: {}", volume(&mut s));
+    let said = s.settle_recheck(true).join(" ");
+    assert!(said.contains("came out differently"), "{said}");
+    assert!((volume(&mut s) - 7328.1768).abs() < 1e-3, "kept: {}", volume(&mut s));
+    run(&mut s, "edit.undo", json!({}));
+    let errors: Vec<&String> = s.model.results.iter().filter_map(|r| r.error.as_ref()).collect();
+    assert!(errors.is_empty(), "the fillet builds: {errors:?}");
+    full_check_clean(&s);
+    let (got, right) = (sound_volume(&s, "P"), blind_hole_rounded());
+    assert!((got - right).abs() < 1e-4, "{got} against {right}");
+}
+
 /// The same with the floor for the wall: a step cut out of a block, its floor 5 deep and rounded by 3
 /// at the front, so that a round of 4 at the wall's foot rolls on over that round. A hole comes up
 /// through the front round, and the foot's round was kept only as far as the flat floor, 15.4 mm³ too
-/// much of it, with no message. It is refused, and the part stays as it was.
+/// much of it, with no message.
+///
+/// By hand: the round's ball touches the wall at y = 5 and the front round, whose circle is 3 about
+/// (3, -3): its centre is at y = 1, 7 from (3, -3), and they touch 3 of those 7 along, at y = 15 / 7.
+///
+/// Test change (PF11546): main refuses the round. scx builds the part asked for, with the hole open.
 #[test]
 fn a_foot_s_round_a_hole_in_the_floor_s_front_stops_is_refused() {
     let mut s = Session::default();
@@ -481,10 +798,19 @@ fn a_foot_s_round_a_hole_in_the_floor_s_front_stops_is_refused() {
         "solid.cylinder",
         json!({"radius": 0.3, "height": 80, "base": [17, 2, -30], "axis": [0, 0, 1], "operation": "cut", "targets": ["A"]}),
     );
-    let before = volume(&mut s);
-    let made = s.execute("solid.fillet", &json!({"edges": [[15, 5, 0]], "radius": 4}));
-    assert!(made.is_err(), "built with {} mm³", volume(&mut s));
-    assert!((volume(&mut s) - before).abs() < 1e-9, "the part is as it was");
+    run(&mut s, "solid.fillet", json!({"edges": [[15, 5, 0]], "radius": 4}));
+    let centre = 45.0_f64.sqrt() - 3.0;
+    let height = |y: f64| {
+        10.0 + if y < 15.0 / 7.0 {
+            (9.0 - (3.0 - y) * (3.0 - y)).sqrt() - 3.0
+        } else if y < 5.0 {
+            centre - (16.0 - (y - 1.0) * (y - 1.0)).sqrt()
+        } else {
+            8.0
+        }
+    };
+    let right = drilled_section(15.0, height, [2.0, 0.3]);
+    assert!((volume(&mut s) - right).abs() < 1e-4, "{} against {right}", volume(&mut s));
 }
 
 /// A 30 x 26 x 10 plate below z = 0 with an 8 high step on it from y = 14 to its back and from x =
@@ -634,12 +960,28 @@ fn blends_at_the_foot_of_a_low_step_roll_on_over_its_top_round() {
 
 /// The part above, its step longer than the plate and its top round reached by a hole of radius 0.02
 /// with its axis 0.03 behind the wall: it comes out 5 + 3 - sqrt(9 - 2.97^2) = 5.42 up, on the way of a
-/// round or chamfer of 10 that rolls on up to 5 + 3 / 13 * 5 = 6.15. Whichever of the two bodies is
-/// made first, and mirrored too, that is refused and the part stays as it was: the direction the
-/// foot's edge is kept in decided whether it was, or was cut off at the end of the flat wall instead,
-/// with a ledge and no message.
+/// round of 10 that rolls on up to 5 + 3 / 13 * 5 = 6.15. Whichever of the two bodies is made first, and mirrored
+/// too, the round is built whole and leaves the hole open: its ball's centre is 9 before the wall and 10 up, 13 from
+/// the top round's axis, and the hole takes what of it stands in the way. A curvature round and a chamfer that
+/// large, which have no place there without the hole either, are refused, and the part stays as it was.
+///
+/// Test change (behaviour decision 266): main refuses the round as well. With the hole made after it, it is this body.
 #[test]
 fn a_foot_s_blend_a_hole_stops_is_refused_however_the_part_was_made() {
+    // between the round's front, 9 before the wall and 10 up, and the wall, flat to 5 and then on the top's round
+    let front = |z: f64| -9.0 + (100.0 - (z - 10.0) * (z - 10.0)).sqrt();
+    let wall = |z: f64| if z < 5.0 { 0.0 } else { 3.0 - (9.0 - (z - 5.0) * (z - 5.0)).sqrt() };
+    let sum = |from: f64, to: f64, f: &dyn Fn(f64) -> f64| -> f64 {
+        let n = 200_000_u32;
+        (0..n).map(|i| f(from + (to - from) * (f64::from(i) + 0.5) / f64::from(n))).sum::<f64>() * (to - from) / f64::from(n)
+    };
+    let round = 30.0 * (sum(0.0, 5.0, &|z| wall(z) - front(z)) + sum(5.0, 5.0 + 15.0 / 13.0, &|z| wall(z) - front(z)));
+    // the hole through it, `y` behind the wall, from the top's round up to the new one
+    let hole = sum(0.01, 0.05, &|y| {
+        let across = 2.0 * (0.02_f64 * 0.02 - (y - 0.03) * (y - 0.03)).max(0.0).sqrt();
+        across * ((10.0 - (100.0 - (y + 9.0) * (y + 9.0)).sqrt()) - (5.0 + (9.0 - (3.0 - y) * (3.0 - y)).sqrt()))
+    });
+    let expected = round - hole;
     for mirrored in [false, true] {
         for step_first in [false, true] {
             let y = |from: f64, to: f64| if mirrored { [-to, -from] } else { [from, to] };
@@ -677,7 +1019,6 @@ fn a_foot_s_blend_a_hole_stops_is_refused_however_the_part_was_made() {
             );
             let before = volume(&mut s);
             for (command, params) in [
-                ("solid.fillet", json!({"edges": [[5, 0, 0]], "radius": 10})),
                 ("solid.fillet", json!({"edges": [[5, 0, 0]], "radius": 10, "type": "curvature"})),
                 ("solid.chamfer", json!({"edges": [[5, 0, 0]], "distance": 10})),
             ] {
@@ -685,6 +1026,9 @@ fn a_foot_s_blend_a_hole_stops_is_refused_however_the_part_was_made() {
                 assert!(s.execute(command, &params).is_err(), "{what}: adds {}", volume(&mut s) - before);
                 assert!((volume(&mut s) - before).abs() < 1e-9, "{what}: the part is as it was");
             }
+            run(&mut s, "solid.fillet", json!({"edges": [[5, 0, 0]], "radius": 10}));
+            let added = volume(&mut s) - before;
+            assert!((added - expected).abs() < 1e-5, "mirrored {mirrored}, the step first {step_first}: adds {added} against {expected}");
         }
     }
 }
@@ -750,12 +1094,16 @@ fn every_fillet_rolls_on_over_a_hole_in_a_low_step_s_wall_and_leaves_it_open() {
 }
 
 /// The same step longer than the plate, and a pin or a block 20 high on the floor beside it. A chamfer
-/// that rolls on over the top round takes away what stands out of it: the pin was gone from the part,
-/// with no message, where the chamfer cut off at the end of the flat wall had kept it. It is refused, as
-/// the rounds beside such a pin are, and the part stays as it was, 20 high.
+/// that rolls on over the top round fills the corner and leaves what stands out of it as it was (#43467):
+/// once the pin was gone from the part, with no message, and later the chamfer was refused.
+///
+/// By hand: the chamfer adds its section times the plate's 30, less what it buries of the pin. Its front is
+/// flat between the ball's two contacts, c before the wall on the floor and `deep` behind it, `high` up, so
+/// over the pin's middle, 3 before the wall, it is `(c - 3) / (c + deep) * high` high, and it buries that
+/// times the pin's area. Above the step and the chamfer, from 9 up, all 11 of the pin still stand.
 #[test]
-fn a_chamfer_at_the_foot_of_a_low_step_takes_no_pin_away() {
-    for stands in [json!({"radius": 1}), json!({"radius": 0.3}), json!({"length": 4, "width": 2})] {
+fn a_chamfer_at_the_foot_of_a_low_step_keeps_the_pin_beside_it() {
+    for (stands, area) in [(json!({"radius": 1}), PI), (json!({"radius": 0.3}), 0.09 * PI), (json!({"length": 4, "width": 2}), 8.0)] {
         for ends in [[-3.0, 33.0], [0.0, 33.0]] {
             let mut s = step_with_a_round_top(ends);
             let round = stands.get("radius").is_some();
@@ -772,9 +1120,19 @@ fn a_chamfer_at_the_foot_of_a_low_step_takes_no_pin_away() {
             let before = volume(&mut s);
             for distance in [5.1, 5.75, 6.75] {
                 let what = format!("{distance} beside {stands}, the step from {ends:?}");
-                let chamfer = json!({"edges": [[5, 14, 0]], "distance": distance});
-                assert!(s.execute("solid.chamfer", &chamfer).is_err(), "{what}: adds {}", volume(&mut s) - before);
-                assert!((volume(&mut s) - before).abs() < 1e-9, "{what}: the part is as it was");
+                let (c, u) = rolled_ball(distance);
+                let (deep, high) = (3.0 - 3.0 * u.det_cos(), 5.0 + 3.0 * u.det_sin());
+                let expected = 30.0 * rolled_chamfer_section(distance) - area * (c - 3.0) / (c + deep) * high;
+                run(&mut s, "solid.chamfer", json!({"edges": [[5, 14, 0]], "distance": distance}));
+                let added = volume(&mut s) - before;
+                assert!((added - expected).abs() < 1e-5, "{what}: adds {added} against {expected}");
+                let above = json!({"corner": [0, 0, 9], "length": 30, "width": 26, "height": 30, "operation": "intersect", "targets": ["A"]});
+                run(&mut s, "solid.box", above);
+                let stands_out = volume(&mut s);
+                assert!((stands_out - 11.0 * area).abs() < 1e-6, "{what}: {stands_out} of the pin above 9");
+                run(&mut s, "edit.undo", json!({}));
+                run(&mut s, "edit.undo", json!({}));
+                assert!((volume(&mut s) - before).abs() < 1e-9, "{what}: undone");
             }
         }
     }
@@ -839,8 +1197,9 @@ fn a_later_feature_keeps_its_face_as_a_low_step_s_fillet_grows() {
 /// `fillet-low-step-bore-filled-0.69.0.sc`, saved by SolidCraft 0.69.0 (`solidcraft-cli run
 /// --save`): the part of the test above, whose fillet filled the hole from the floor's height up,
 /// so that only its 10 below the floor are open. Opened, it is shown as saved. The rebuild says it
-/// came out differently and keeps the saved one. Undo shows the rebuild: the fillet refused, and
-/// the part as it was before it.
+/// came out differently and keeps the saved one. Undo shows the rebuild.
+///
+/// Test change (PF11545): main's rebuild refuses the fillet. scx's has the hole open.
 #[test]
 fn a_low_step_0_69_0_filled_a_hole_in_says_so_when_opened() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/fillet-low-step-bore-filled-0.69.0.sc");
@@ -854,8 +1213,9 @@ fn a_low_step_0_69_0_filled_a_hole_in_says_so_when_opened() {
     assert!((volume(&mut s) - saved).abs() < 1e-4, "kept: {}", volume(&mut s));
     run(&mut s, "edit.undo", json!({}));
     let errors: Vec<&String> = s.model.results.iter().filter_map(|r| r.error.as_ref()).collect();
-    assert_eq!(errors.len(), 1, "the fillet is refused: {errors:?}");
-    assert!((volume(&mut s) - drilled_low_step()).abs() < 1e-5, "{}", volume(&mut s));
+    assert!(errors.is_empty(), "{errors:?}");
+    let right = rolled_low_step([20.0, 8.114, 7.728], [17.0, 8.728, 0.17], 7.307);
+    assert!((volume(&mut s) - right).abs() < 1e-4, "{} against {right}", volume(&mut s));
 }
 
 /// The foot of a wall that leans over the floor by 130 degrees, rounded over a bore square to the
@@ -1285,6 +1645,109 @@ fn a_shallow_hole_in_a_lip_on_a_long_plate_does_not_change_its_foot_s_round() {
     holes_in_a_lip_on_a_long_plate("solid.fillet", &json!({"edges": [[2, 0, 0]], "radius": 10}));
 }
 
+/// #41502: a fillet at the foot of a 6 mm low wall rolls onto the wall's sharp top edge whether
+/// the wall face is whole, split along its length below the top (once at z = 4.2, or twice at
+/// z = 2.0 and z = 4.2), the floor is split along its length (once, twice, combined with a wall
+/// split, or between the rolled and unrolled reach at y = -8.7), or there is a hole in the wall
+/// (below the split, above it, or crossing the split). Without the fix a split wall or floor
+/// either built a 123.532 mm³ ledge at the wall's top or was refused.
+#[test]
+fn a_split_low_wall_s_foot_round_keeps_no_ledge_with_or_without_a_hole() {
+    let run_case = |wall_splits: &[f64], floor_splits: &[f64], hole_z: Option<f64>| -> f64 {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"corner": [0, -60, -20], "length": 40, "width": 68, "height": 20, "operation": "new", "body_name": "P"}));
+        run(&mut s, "solid.box", json!({"corner": [0, 0, -20], "length": 40, "width": 8, "height": 26, "operation": "join", "targets": ["P"]}));
+        for &z in wall_splits {
+            // pick the wall piece spanning z
+            run(
+                &mut s,
+                "solid.split_face",
+                json!({"faces": [[2.0, 0.0, z]], "body": "P", "plane": {"origin": [0.0, 0.0, z], "normal": [0.0, 0.0, 1.0]}}),
+            );
+        }
+        for &y in floor_splits {
+            // pick the floor piece spanning y
+            run(
+                &mut s,
+                "solid.split_face",
+                json!({"faces": [[2.0, y, 0.0]], "body": "P", "plane": {"origin": [0.0, y, 0.0], "normal": [0.0, 1.0, 0.0]}}),
+            );
+        }
+        if let Some(hz) = hole_z {
+            run(
+                &mut s,
+                "solid.cylinder",
+                json!({"base": [20.0, 10.0, hz], "axis": [0, -1, 0], "radius": 1.0, "height": 20.0, "operation": "cut", "targets": ["P"]}),
+            );
+        }
+        run(&mut s, "solid.fillet", json!({"edges": [[2, 0, 0]], "radius": 9}));
+        volume(&mut s)
+    };
+
+    // Analytic closed-form volume for r = 9 on wall height h = 6 (length 40):
+    // base + wall = 56320; circle of radius 9 tangent to floor z = 0 through top rim (0, 6)
+    let r = 9.0_f64;
+    let h = 6.0_f64;
+    let yc = (r * r - (r - h) * (r - h)).sqrt();
+    let expected = 56_320.0 + 40.0 * (yc * r - 0.5 * r * r * ((r - h) / r).det_acos() - 0.5 * yc * (r - h));
+    assert!((expected - 56_871.430_156).abs() < 1e-5, "{expected}");
+
+    for (wall_splits, floor_splits) in [
+        (&[][..], &[][..]),
+        (&[4.2][..], &[][..]),
+        (&[2.0, 4.2][..], &[][..]),
+        (&[][..], &[-4.0][..]),
+        (&[][..], &[-2.0, -5.0][..]),
+        (&[][..], &[-2.0, -8.4553][..]),
+        (&[][..], &[-2.0, -8.4848][..]),
+        (&[][..], &[-2.0, -8.4858][..]),
+        (&[][..], &[-2.0, -8.4953][..]),
+        (&[][..], &[-2.0, -8.5553][..]),
+        (&[4.2][..], &[-4.0][..]),
+        (&[][..], &[-8.7][..]),
+    ] {
+        let got = run_case(wall_splits, floor_splits, None);
+        assert!((got - expected).abs() < 1e-4, "wall_splits={wall_splits:?} floor_splits={floor_splits:?}: {got} against {expected}");
+    }
+
+    // With a hole of radius 1.0 in the wall: below the split (z = 2.5), crossing it (z = 4.2),
+    // and above a lower split (z = 4.5 with split at 2.0). Each must match the unsplit wall with
+    // the same hole.
+    for (splits, hz) in [(&[4.2][..], 2.5), (&[4.2][..], 4.2), (&[2.0][..], 4.5)] {
+        let whole = run_case(&[], &[], Some(hz));
+        let split = run_case(splits, &[], Some(hz));
+        assert!((split - whole).abs() < 1e-4, "splits={splits:?} hole_z={hz}: {split} against {whole}");
+    }
+
+    // Floor split directly on (or within the narrow tolerance band of) the line where the rolled
+    // fillet ends: wall 2 + R5 (splits -2, -4 -> 40896.352 mm³) and wall 6 + R9 (splits -sqrt(72)/2,
+    // -sqrt(72) -> 42951.430 mm³) build the exact rolled solid, and no offset near that line ever
+    // silently falls back to a flat ledge.
+    for &(h, r) in &[(2.0_f64, 5.0_f64), (6.0, 9.0)] {
+        let d = (r * r - (r - h) * (r - h)).sqrt();
+        let expected_sized = 40.0 * 50.0 * 20.0 + 40.0 * 10.0 * h + 40.0 * (d * r - 0.5 * r * r * ((r - h) / r).det_acos() - 0.5 * d * (r - h));
+        for dy in [-7e-5_f64, -4e-5, -2e-5, -1e-5, 0.0, 1e-5, 2e-5, 4e-5, 5e-5, 7e-5] {
+            let mut s = Session::default();
+            run(&mut s, "solid.box", json!({"corner": [0, -40, -20], "length": 40, "width": 50, "height": 20, "operation": "new", "body_name": "P"}));
+            run(
+                &mut s,
+                "solid.box",
+                json!({"corner": [0, 0, -20], "length": 40, "width": 10, "height": 20.0 + h, "operation": "join", "targets": ["P"]}),
+            );
+            for y in [-0.5 * d, -d + dy] {
+                run(
+                    &mut s,
+                    "solid.split_face",
+                    json!({"faces": [[3.0, y, 0.0]], "body": "P", "plane": {"origin": [0.0, y, 0.0], "normal": [0.0, 1.0, 0.0]}}),
+                );
+            }
+            s.execute("solid.fillet", &json!({"edges": [[3, 0, 0]], "radius": r})).unwrap_or_else(|e| panic!("h={h} r={r} dy={dy}: {e}"));
+            let got = volume(&mut s);
+            assert!((got - expected_sized).abs() < 1e-3, "h={h} r={r} dy={dy}: {got} against {expected_sized}");
+        }
+    }
+}
+
 /// #39498: the opening the round has over a hole that leans by 0.3 degrees runs along the hole's axis,
 /// not straight out of the wall (0.195 mm³ apart here), however shallow the hole is.
 #[test]
@@ -1311,6 +1774,121 @@ fn the_opening_over_a_hole_that_leans_a_little_runs_along_its_axis() {
         let (after, before) = (part(true), part(false));
         assert!((after - before).abs() < 1e-3, "{deep} deep: {after} against {before}");
     }
+}
+
+/// The part of #41435: a floor and a wall 7.2969 high that leans 1.7119 over it, 40 long. A round at its
+/// foot fits on the wall up to a radius of 5.94014.
+fn leaning_low_wall() -> Session {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "S"}));
+    let outline = [[-12.0, -5.0], [16.77, -5.0], [16.77, 0.0], [0.0, 0.0], [1.7119, 7.2969], [-12.0, 7.2969]];
+    run(&mut s, "sketch.line", json!({"points": outline, "closed": true}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 40, "operation": "new", "body_name": "P"}));
+    s
+}
+
+/// What a round of radius `r`, too large for the wall of [`leaning_low_wall`], adds, by hand: its circle
+/// lies on the floor and touches the wall's top edge, so its centre is `r` up and `r` from that edge.
+/// The quadrilateral of the foot, the floor's contact, the centre and the edge, less the sector.
+fn rolled_onto_the_leaning_wall(r: f64) -> f64 {
+    let (x, h) = (1.7119, 7.2969);
+    let ahead = (r * r - (h - r) * (h - r)).sqrt();
+    let centre = x + ahead;
+    let turned = PI / 2.0 + ((h - r) / r).det_asin();
+    40.0 * (0.5 * (centre * r + centre * h - x * r) - 0.5 * r * r * turned)
+}
+
+/// #41435: a round only just too large for a leaning wall ended beside the wall's top edge, 0.004 to 0.099
+/// mm³ too large, from 5.96 on with a ledge less than 0.001 wide between the two. It ends on the edge
+/// from the first radius that does not fit on the wall, and leaves no face of the wall or a ledge.
+#[test]
+fn a_round_just_too_large_for_a_leaning_wall_ends_on_its_top_edge() {
+    for r in [5.941, 5.945, 5.95, 5.96, 5.98, 5.99, 6.05] {
+        let mut s = leaning_low_wall();
+        let before = volume(&mut s);
+        run(&mut s, "solid.fillet", json!({"edges": [[0, -20, 0]], "radius": r}));
+        let (added, expected) = (volume(&mut s) - before, rolled_onto_the_leaning_wall(r));
+        assert!((added - expected).abs() < 1e-6, "{r}: {added} against {expected}");
+    }
+}
+
+/// [`leaning_low_wall`] with a round of 5.98 saved by SolidCraft 0.73.0 (`solidcraft-cli run --save`), its
+/// ledge beside the wall's top edge. Opened, it is shown as saved, and the rebuild says it came out differently and
+/// keeps the saved one. Undo shows the rebuild.
+#[test]
+fn a_round_0_73_0_ended_beside_a_wall_s_top_edge_says_so_when_opened() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/fillet-just-too-large-for-its-wall-0.73.0.sc");
+    let wall = volume(&mut leaning_low_wall());
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    run(&mut s, "doc.open", json!({"path": path}));
+    assert!((volume(&mut s) - 10_022.924).abs() < 1e-3, "as saved: {}", volume(&mut s));
+    let said = s.settle_recheck(true).join(" ");
+    assert!(said.contains("came out differently"), "{said}");
+    assert!((volume(&mut s) - 10_022.924).abs() < 1e-3, "kept: {}", volume(&mut s));
+    run(&mut s, "edit.undo", json!({}));
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
+    let expected = wall + rolled_onto_the_leaning_wall(5.98);
+    assert!((volume(&mut s) - expected).abs() < 1e-6, "{} against {expected}", volume(&mut s));
+}
+
+/// A rib 3 high on a plate's side, 2.5 beside a slot 4.4 wide that ends `above` its top (#43680).
+fn rib_beside_a_slot(above: f64) -> Session {
+    let mut s = Session::default();
+    let mut bar = |name: &str, y: f64, [x0, x1]: [f64; 2], [z0, z1]: [f64; 2], extrude: serde_json::Value| {
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, y, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": name}));
+        run(&mut s, "sketch.line", json!({"points": [[x0, z0], [x1, z0], [x1, z1], [x0, z1]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", extrude);
+    };
+    bar("Plate", 0.0, [-15.0, 25.0], [0.0, 9.0], json!({"sketch": "Plate", "distance": 12, "operation": "new", "body_name": "P"}));
+    bar("Slot", 3.0, [2.5, 6.9], [-1.0, 5.0 + above], json!({"sketch": "Slot", "distance": 8, "operation": "cut", "targets": ["P"]}));
+    bar("Rib", 8.0, [-4.0, 0.0], [2.0, 5.0], json!({"sketch": "Rib", "distance": 8.5, "operation": "join", "targets": ["P"]}));
+    s
+}
+
+/// What a round of radius `r`, more than the 2.5 to the slot, adds at the foot of [`rib_beside_a_slot`], by
+/// hand: its circle touches the rib and the slot's near edge, so its centre is `r` from the rib and `up`
+/// over the plate's side. The 2.5 x `up` under it less the part of its disc there.
+fn round_ending_on_the_slot(r: f64) -> f64 {
+    let past = r - 2.5;
+    let up = (r * r - past * past).sqrt();
+    let disc = 0.5 * (r * r * (PI / 2.0 - (past / r).det_asin()) - past * up);
+    3.0 * (2.5 * up - disc)
+}
+
+/// #43680: beside a slot that ends just above a rib's top, or whose far side is less than two radii from the
+/// rib, a round at the rib's foot was built on the plate as if there were no slot, and cut off at the slot: 7.742
+/// for 6.648 mm³ at a radius of 3.5, with no message.
+#[test]
+fn a_foot_round_beside_a_slot_ends_on_the_slots_near_edge() {
+    for (above, r) in [(0.001, 3.1), (0.02, 3.1), (0.05, 3.1), (0.09, 3.1), (0.2, 3.1), (1.0, 3.4), (1.0, 3.5), (1.0, 3.6), (1.0, 4.4)] {
+        let mut s = rib_beside_a_slot(above);
+        let before = volume(&mut s);
+        run(&mut s, "solid.fillet", json!({"edges": [[0, 0, 3.5]], "radius": r}));
+        let (added, expected) = (volume(&mut s) - before, round_ending_on_the_slot(r));
+        assert!((added - expected).abs() < 1e-5, "{above} above, {r}: {added} against {expected}");
+    }
+}
+
+/// [`rib_beside_a_slot`], the slot 1 above the rib, with a round of 3.6 saved by SolidCraft 0.76.0
+/// (`solidcraft-cli run --save`), 1.291 mm³ too large. Opened, it is shown as saved, and the rebuild says it came
+/// out differently and keeps the saved one. Undo shows the rebuild.
+#[test]
+fn a_foot_round_0_76_0_built_over_a_slot_says_so_when_opened() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/fillet-foot-beside-a-slot-0.76.0.sc");
+    let plain = volume(&mut rib_beside_a_slot(1.0));
+    let saved = plain + 8.156_18;
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    run(&mut s, "doc.open", json!({"path": path}));
+    assert!((volume(&mut s) - saved).abs() < 1e-3, "as saved: {}", volume(&mut s));
+    let said = s.settle_recheck(true).join(" ");
+    assert!(said.contains("came out differently"), "{said}");
+    assert!((volume(&mut s) - saved).abs() < 1e-3, "kept: {}", volume(&mut s));
+    run(&mut s, "edit.undo", json!({}));
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
+    let expected = plain + round_ending_on_the_slot(3.6);
+    assert!((volume(&mut s) - expected).abs() < 1e-5, "{} against {expected}", volume(&mut s));
 }
 
 /// `steps` (commands with their parameters) on a new design, and its volume.
@@ -1711,18 +2289,15 @@ fn a_blend_a_hole_stops_on_a_step_past_its_plate_says_to_make_the_hole_after_it(
     }
 }
 
-/// Where no hole is in the way of such a blend, its refusal is the one it was: a pin on the plate is no
-/// hole, nor is the gap under a step that runs past its plate. Such a step has no chamfer of 5.001 mm with
+/// Where no hole is in the way of such a blend, its refusal is the one it was: the gap under a step that
+/// runs past its plate is no hole. Such a step has no chamfer of 5.001 mm with
 /// or without a hole: nobody is told to make the hole after it, and no size is named, for the 3.399 mm under it is not the largest.
 #[test]
 fn a_blend_past_a_low_wall_names_no_hole_that_is_not_in_its_way() {
-    let pin = ("solid.cylinder", json!({"radius": 0.5, "height": 20, "base": [17, -3, 0], "axis": [0, 0, 1], "operation": "join", "targets": ["B"]}));
     let chamfer = |d: f64| ("solid.chamfer", json!({"edges": [[5, 0, 0]], "distance": d}));
     let refusal = |steps: &[(&str, serde_json::Value)]| built(steps).unwrap_err().to_string();
-    for steps in [vec![pin, chamfer(5.5)], vec![chamfer(5.001)]] {
-        let refused = refusal(&[step_with_a_flat_wall(3.0, false), steps].concat());
-        assert!(!refused.contains("hole") && refused.contains("the largest distance that fits is 5 mm"), "{refused}");
-    }
+    let refused = refusal(&[step_with_a_flat_wall(3.0, false), vec![chamfer(5.001)]].concat());
+    assert!(!refused.contains("hole") && refused.contains("the largest distance that fits is 5 mm"), "{refused}");
     let refused = refusal(&[step_with_a_flat_wall(3.0, true), vec![chamfer(5.001)]].concat());
     assert!(refused.ends_with("the chamfer does not build at this size beside the hole at (17.000, 0.000, 3.000)"), "{refused}");
     // a pin 1 in radius that touches the end of the plate's flat, 5 in front of the step, stops both of
@@ -1809,6 +2384,282 @@ fn a_round_past_a_low_step_s_flat_fills_no_hole_in_a_boss_beside_it() {
                         assert!((volume(&mut s) - asked).abs() < 1e-9, "{what}: the part is as it was");
                     }
                 }
+            }
+        }
+    }
+}
+
+/// A step with a short tube inside a fillet of 5 at its foot, the tube's hole ending level with the
+/// floor, and a slot further along whose near side the fillet runs over (#43900, #44189).
+///
+/// The slot with upright sides keeps the fillet, and the tube's hole stays open. By hand: the step
+/// less the slot, plus the fillet's section times 40, less what of it lies over the slot (from 4.5 to
+/// 5 off the wall) and over the hole. The tube itself is inside the fillet. Beside a slot whose sides
+/// lean out the fillet is refused, and the part stays as it was: it was built with upright ends over
+/// the slot, 0.225 mm³ too large.
+#[test]
+fn a_fillet_over_a_short_tube_beside_a_slot_keeps_the_hole_or_is_refused() {
+    let part = |leaning: bool| {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"corner": [0, -30, 0], "length": 40, "width": 30, "height": 10, "body_name": "P"}));
+        run(&mut s, "solid.box", json!({"corner": [0, -10, 10], "length": 40, "width": 10, "height": 12, "operation": "join"}));
+        run(&mut s, "solid.cylinder", json!({"base": [10, -11.5, 9], "radius": 0.5, "height": 1.4, "operation": "join"}));
+        run(&mut s, "solid.cylinder", json!({"base": [10, -11.5, 10], "radius": 0.25, "height": 30, "operation": "cut"}));
+        if leaning {
+            let plane = json!({"origin": [0, -12, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]});
+            run(&mut s, "sketch.create", json!({"plane": plane, "name": "S"}));
+            run(&mut s, "sketch.line", json!({"points": [[24, 6], [27, 6], [28.6, 10], [22.4, 10]], "closed": true}));
+            run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 5, "operation": "cut"}));
+        } else {
+            run(&mut s, "solid.box", json!({"corner": [24, -17, 6], "length": 3, "width": 2.5, "height": 40, "operation": "cut"}));
+        }
+        s
+    };
+    let fillet = json!({"edges": [[3, -10, 10]], "radius": 5});
+
+    let mut s = part(false);
+    run(&mut s, "solid.fillet", fillet.clone());
+    // how high the fillet stands at `y` off the wall
+    let high = |y: f64| 5.0 - (25.0 - (5.0 - y) * (5.0 - y)).sqrt();
+    let strips = 20_000_u32;
+    let hole: f64 = (0..strips)
+        .map(|i| {
+            let across = 0.25 * (2.0 * (f64::from(i) + 0.5) / f64::from(strips) - 1.0);
+            high(1.5 + across) * 2.0 * (0.0625 - across * across).sqrt() * 0.5 / f64::from(strips)
+        })
+        .sum();
+    let over_the_slot = 3.0 * (2.5 - 0.5 * (0.5 * 24.75_f64.sqrt() + 25.0 * 0.1_f64.det_asin()));
+    let want = 16_800.0 - 30.0 + 40.0 * 25.0 * (1.0 - PI / 4.0) - over_the_slot - hole;
+    let got = volume(&mut s);
+    assert!((got - want).abs() < 1e-5, "{got} against {want}");
+
+    let mut s = part(true);
+    let before = volume(&mut s);
+    let refused = s.execute("solid.fillet", &fillet).expect_err("the ends would stand upright");
+    assert!(refused.to_string().contains("would remove the hole inside its band"), "{refused}");
+    assert!((volume(&mut s) - before).abs() < 1e-9);
+}
+
+/// #41569 / #43742: a 35 mm round at the foot of a 34 mm rib (wall split at 10 mm) beside a
+/// slot 25 mm away stops at the slot's near edge (6,647.72 mm³) with a whole floor, and is
+/// refused cleanly (rather than carrying the floor over the slot and leaving a 7,727.87 mm³
+/// ridge) when the floor is also split at 15 mm or when the rib is too short (20 mm) for the
+/// round on the slot's edge.
+#[test]
+fn a_foot_round_beside_a_slot_with_split_wall_stops_at_the_slot_or_refuses() {
+    let build = |rib_h: f64, split_floor: Option<f64>, right_first: bool| -> Session {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "A"}));
+        run(&mut s, "sketch.line", json!({"points": [[-200, 0], [200, 0], [200, 90], [-200, 90]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "A", "distance": 120, "operation": "new", "body_name": "P"}));
+        let mut slots = [
+            ("S0", json!([[25.0, -10], [69.0, -10], [69.0, 60], [25.0, 60]])),
+            ("S1", json!([[-109.0, -10], [-65.0, -10], [-65.0, 60], [-109.0, 60]])),
+        ];
+        if !right_first {
+            slots.reverse();
+        }
+        for (name, pts) in slots {
+            run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 30, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": name}));
+            run(&mut s, "sketch.line", json!({"points": pts, "closed": true}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "solid.extrude", json!({"sketch": name, "distance": 80, "operation": "cut", "targets": ["P"]}));
+        }
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, rib_h, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "R"}));
+        run(&mut s, "sketch.line", json!({"points": [[-40, 20], [0, 20], [0, 50], [-40, 50]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "R", "distance": rib_h + 5.0, "operation": "join", "targets": ["P"]}));
+        run(&mut s, "solid.split_face", json!({"faces": [[0, 5.0, 35.0]], "body": "P", "plane": {"origin": [0, 10, 0], "normal": [0, 1, 0]}}));
+        if let Some(sx) = split_floor {
+            run(
+                &mut s,
+                "solid.split_face",
+                json!({"faces": [[sx * 0.5, 0.0, 35.0]], "body": "P", "plane": {"origin": [sx, 0, 0], "normal": [1, 0, 0]}}),
+            );
+        }
+        s
+    };
+
+    let (wall, r) = (25.0_f64, 35.0_f64);
+    let past = r - wall;
+    let up = (r * r - past * past).sqrt();
+    let disc = 0.5 * (r * r * (PI / 2.0 - (past / r).det_asin()) - past * up);
+    let want = 30.0 * (wall * up - disc);
+
+    for right_first in [true, false] {
+        for rib_h in [34.0, 80.0] {
+            let mut s = build(rib_h, None, right_first);
+            let before = volume(&mut s);
+            run(&mut s, "solid.fillet", json!({"edges": [[0, 0, 35.0]], "radius": r}));
+            let added = volume(&mut s) - before;
+            assert!((added - want).abs() < 1e-2, "rib_h={rib_h} right_first={right_first}: added={added:.4} want={want:.4}");
+        }
+    }
+
+    // With the floor also split at 15 mm (as main refuses), the round must be refused cleanly
+    // rather than carrying the floor over the slot and leaving a 7,727.87 mm³ ridge.
+    for (label, rib_h, split_floor) in [("rib34 wall10 floor15", 34.0, Some(15.0)), ("rib20 wall10 floor15", 20.0, Some(15.0))] {
+        let mut s = build(rib_h, split_floor, true);
+        let before = volume(&mut s);
+        let res = s.execute("solid.fillet", &json!({"edges": [[0, 0, 35.0]], "radius": r}));
+        assert!(res.is_err(), "{label}: expected refusal, got added={:.4}", volume(&mut s) - before);
+    }
+
+    // #41569 review cases: a rib 80 mm high with wall split twice (4 and 16 mm) beside a slot
+    // 20 mm away, rounded R30 (by hand 6,127.00 mm³). Whole floor builds exact; floor split at
+    // 12 mm either builds exact or refuses cleanly (never the 7,499.58 mm³ ridge over the slot).
+    for (label, split_floor) in [("rib80 wall4+16 whole floor", None), ("rib80 wall4+16 floor12", Some(12.0))] {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "A"}));
+        run(&mut s, "sketch.line", json!({"points": [[-200, 0], [200, 0], [200, 46], [-200, 46]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "A", "distance": 60, "operation": "new", "body_name": "P"}));
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 15, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "S0"}));
+        run(&mut s, "sketch.line", json!({"points": [[20, -1], [50.0, -1], [50.0, 42.2], [20, 42.2]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "S0", "distance": 40, "operation": "cut", "targets": ["P"]}));
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 15, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "S1"}));
+        run(&mut s, "sketch.line", json!({"points": [[-54.0, -1], [-24, -1], [-24, 42.2], [-54.0, 42.2]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "S1", "distance": 40, "operation": "cut", "targets": ["P"]}));
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 80, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "R"}));
+        run(&mut s, "sketch.line", json!({"points": [[-4, 2], [0, 2], [0, 42], [-4, 42]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "R", "distance": 80.5, "operation": "join", "targets": ["P"]}));
+        run(&mut s, "solid.split_face", json!({"faces": [[0, 8.0, 22.0]], "body": "P", "plane": {"origin": [0, 16.0, 0], "normal": [0, 1, 0]}}));
+        run(&mut s, "solid.split_face", json!({"faces": [[0, 2.0, 22.0]], "body": "P", "plane": {"origin": [0, 4.0, 0], "normal": [0, 1, 0]}}));
+        if let Some(sx) = split_floor {
+            run(
+                &mut s,
+                "solid.split_face",
+                json!({"faces": [[sx * 0.5, 0, 22.0]], "body": "P", "plane": {"origin": [sx, 0, 0], "normal": [1, 0, 0]}}),
+            );
+        }
+        let before = volume(&mut s);
+        let (w, r80) = (20.0_f64, 30.0_f64);
+        let p = r80 - w;
+        let u = (r80 * r80 - p * p).sqrt();
+        let d = 0.5 * (r80 * r80 * (PI / 2.0 - (p / r80).det_asin()) - p * u);
+        let want80 = 40.0 * (w * u - d);
+        match s.execute("solid.fillet", &json!({"edges": [[0, 0, 22.0]], "radius": r80})) {
+            Ok(_) => {
+                let added = volume(&mut s) - before;
+                assert!((added - want80).abs() < 1e-2, "{label}: added={added:.4} want={want80:.4}");
+            }
+            Err(_) => {
+                assert!(split_floor.is_some(), "{label}: whole floor must build exact {want80:.4}");
+                assert!((volume(&mut s) - before).abs() < 1e-9, "{label}: body changed on refusal");
+            }
+        }
+    }
+
+    // #41569 review case (whole floor, 22/103): rib 5.1726 mm long and 8 mm high, wall split at
+    // 0.5749 and 1.9344 mm, slot at 2.5389 mm, round of 3.8955 mm (by hand 13.079 mm³). Must
+    // either build exact or refuse cleanly (never the 16.282 mm³ ridge over the slot).
+    {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "A"}));
+        run(&mut s, "sketch.line", json!({"points": [[-40, 0], [40, 0], [40, 12], [-40, 12]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "A", "distance": 12, "operation": "new", "body_name": "P"}));
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 3, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "S0"}));
+        run(&mut s, "sketch.line", json!({"points": [[2.5389, -1], [8.0, -1], [8.0, 9.0], [2.5389, 9.0]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "S0", "distance": 8, "operation": "cut", "targets": ["P"]}));
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 8, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "R"}));
+        run(&mut s, "sketch.line", json!({"points": [[-2, 2], [0, 2], [0, 2.0 + 5.1726], [-2, 2.0 + 5.1726]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "R", "distance": 8.5, "operation": "join", "targets": ["P"]}));
+        run(&mut s, "solid.split_face", json!({"faces": [[0, 1.0, 4.5]], "body": "P", "plane": {"origin": [0, 1.9344, 0], "normal": [0, 1, 0]}}));
+        run(&mut s, "solid.split_face", json!({"faces": [[0, 0.3, 4.5]], "body": "P", "plane": {"origin": [0, 0.5749, 0], "normal": [0, 1, 0]}}));
+        let before = volume(&mut s);
+        let (w, r_s) = (2.5389_f64, 3.8955_f64);
+        let p = r_s - w;
+        let u = (r_s * r_s - p * p).sqrt();
+        let d = 0.5 * (r_s * r_s * (PI / 2.0 - (p / r_s).det_asin()) - p * u);
+        let want_s = 5.1726 * (w * u - d);
+        match s.execute("solid.fillet", &json!({"edges": [[0, 0, 4.5]], "radius": r_s})) {
+            Ok(_) => {
+                let added = volume(&mut s) - before;
+                assert!((added - want_s).abs() < 1e-3, "rib8 wall0.57+1.93: added={added:.4} want={want_s:.4}");
+            }
+            Err(_) => {
+                assert!((volume(&mut s) - before).abs() < 1e-9, "rib8 wall0.57+1.93: body changed on refusal");
+            }
+        }
+    }
+
+    // #41569 review case 1 (256 low-rib split-floor cases): rib 1 mm high, 4 mm long, slot 3 mm
+    // away, floor split at 0.5 mm, round of 4 mm. The round rolls onto the rib's top and ends on
+    // the floor at sqrt(4^2 - 3^2) = 2.646 mm < 3 mm, never reaching the slot (by hand 3.330 mm³).
+    {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "A"}));
+        run(&mut s, "sketch.line", json!({"points": [[-20, 0], [20, 0], [20, 10], [-20, 10]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "A", "distance": 12, "operation": "new", "body_name": "P"}));
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 3, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "S0"}));
+        run(&mut s, "sketch.line", json!({"points": [[3, -1], [6, -1], [6, 6.2], [3, 6.2]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "S0", "distance": 8, "operation": "cut", "targets": ["P"]}));
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 3, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "S1"}));
+        run(&mut s, "sketch.line", json!({"points": [[-10, -1], [-7, -1], [-7, 6.2], [-10, 6.2]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "S1", "distance": 8, "operation": "cut", "targets": ["P"]}));
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 1, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "R"}));
+        run(&mut s, "sketch.line", json!({"points": [[-4, 2], [0, 2], [0, 6], [-4, 6]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "R", "distance": 1.5, "operation": "join", "targets": ["P"]}));
+        run(&mut s, "solid.split_face", json!({"faces": [[0.25, 0, 4.0]], "body": "P", "plane": {"origin": [0.5, 0, 0], "normal": [1, 0, 0]}}));
+        let before = volume(&mut s);
+        run(&mut s, "solid.fillet", json!({"edges": [[0, 0, 4.0]], "radius": 4}));
+        let added = volume(&mut s) - before;
+        let (h, r_low) = (1.0_f64, 4.0_f64);
+        let p = r_low - h;
+        let u = (r_low * r_low - p * p).sqrt();
+        let d = 0.5 * (r_low * r_low * (PI / 2.0 - (p / r_low).det_asin()) - p * u);
+        let want_low = 4.0 * (h * u - d);
+        assert!((added - want_low).abs() < 1e-3, "low rib split floor: added={added:.4} want={want_low:.4}");
+    }
+
+    // #41569 review case 2: rib 11 mm high and 5 mm long, wall split at 1 mm, slot 12 mm away,
+    // round of 16 mm (reaches both the rib's top and the slot at once; by hand 207.479 mm³).
+    // Must either build exact or refuse cleanly (never the 222.294 mm³ ridge).
+    {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "A"}));
+        run(&mut s, "sketch.line", json!({"points": [[-20, 0], [20, 0], [20, 11], [-20, 11]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "A", "distance": 12, "operation": "new", "body_name": "P"}));
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 3, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "S0"}));
+        run(&mut s, "sketch.line", json!({"points": [[12, -1], [15, -1], [15, 8], [12, 8]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "S0", "distance": 8, "operation": "cut", "targets": ["P"]}));
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 3, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "S1"}));
+        run(&mut s, "sketch.line", json!({"points": [[-19, -1], [-16, -1], [-16, 8], [-19, 8]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "S1", "distance": 8, "operation": "cut", "targets": ["P"]}));
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 11, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "R"}));
+        run(&mut s, "sketch.line", json!({"points": [[-4, 2], [0, 2], [0, 7], [-4, 7]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "R", "distance": 11.5, "operation": "join", "targets": ["P"]}));
+        run(&mut s, "solid.split_face", json!({"faces": [[0, 0.5, 4.5]], "body": "P", "plane": {"origin": [0, 1, 0], "normal": [0, 1, 0]}}));
+        let before = volume(&mut s);
+        // Closed-form area of a ball of radius 16 resting on both (0, 11) and (12, 0):
+        // chord = sqrt(11^2 + 12^2) = sqrt(265), half-angle = asin(sqrt(265) / 32),
+        // area = 0.5 * 11 * 12 - (16^2 * half_angle - 0.5 * sqrt(265) * sqrt(16^2 - 265/4)) = 41.4958 mm^2 -> * 5 = 207.479 mm^3.
+        let chord = (11.0_f64 * 11.0 + 12.0 * 12.0).sqrt();
+        let half_angle = (chord / 32.0).det_asin();
+        let seg = 256.0 * half_angle - 0.5 * chord * (256.0 - 0.25 * chord * chord).sqrt();
+        let want_both = 5.0 * (0.5 * 11.0 * 12.0 - seg);
+        match s.execute("solid.fillet", &json!({"edges": [[0, 0, 4.5]], "radius": 16})) {
+            Ok(_) => {
+                let added = volume(&mut s) - before;
+                assert!((added - want_both).abs() < 1e-2, "rib11 split1 slot12 r16: added={added:.4} want={want_both:.4}");
+            }
+            Err(_) => {
+                assert!((volume(&mut s) - before).abs() < 1e-9, "rib11 split1 slot12 r16: body changed on refusal");
             }
         }
     }

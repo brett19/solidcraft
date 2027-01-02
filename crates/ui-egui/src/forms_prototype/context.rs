@@ -93,7 +93,7 @@ fn browser_simple_body(body: &doc::kernel::Body) -> bool {
 
     let Ok(view) = body.view() else { return false };
     !body.is_mesh()
-        && view.face_count() <= 12
+        && (1..=12).contains(&view.face_count())
         && view.edge_count() <= 32
         && view.vertex_count() <= 32
         && view.shell_count() <= 2
@@ -369,8 +369,11 @@ pub(super) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
         let wake = ctx.clone();
         match solidcraft_engine::kernel::kernel_thread("form-context-preview").spawn(move || {
             // A ghost that can't be built is left out: the context still shows.
-            let _ = ghost_tx.send(ghosts(&session).unwrap_or_default());
-            let _ = tx.send(build(session, other, tolerance, matching));
+            let runs_on = session.doc.runs_on.clone();
+            runs_on.run(|| {
+                let _ = ghost_tx.send(ghosts(&session).unwrap_or_default());
+                let _ = tx.send(build(session, other, tolerance, matching));
+            });
             wake.request_repaint();
         }) {
             Ok(_) => state.pending = Some(Pending { key: requested, done: rx }),
@@ -380,7 +383,8 @@ pub(super) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = ctx;
-        match build(session, other, tolerance, matching) {
+        let runs_on = session.doc.runs_on.clone();
+        match runs_on.run(|| build(session, other, tolerance, matching)) {
             Ok(entries) => {
                 state.entries = entries;
                 state.ready = Some(requested);
@@ -419,8 +423,11 @@ pub(super) fn render_entries(app: &SolveApp) -> impl Iterator<Item = &Entry> {
 /// Boolean replacement meshes include the authored Form/cutter itself: its editing
 /// handles retain their existing overlay semantics, rather than guessing triangle ownership.
 pub(super) fn occludes(app: &SolveApp, origin: Vec3, direction: Vec3, depth: f64) -> bool {
+    let section = crate::viewport::section_planes(app);
     retained_entries(app).any(|entry| {
-        let Some((hit, _)) = entry.index.as_ref().and_then(|index| index.face_hit(&entry.mesh, origin, direction)) else { return false };
+        let Some((hit, _)) = entry.index.as_ref().and_then(|index| super::surface::kept_hit(&section, index, &entry.mesh, origin, direction)) else {
+            return false;
+        };
         // Only arithmetic roundoff at a coincident hit is allowed, independent of fit
         // tolerance, camera pixel size or a world-space geometry/display lift.
         crate::forms_prototype::form_queries::view::occludes(origin, depth, hit)
@@ -469,6 +476,19 @@ mod tests {
         assert!(browser_mesh_fits(&mesh, 0, 0));
         assert!(!browser_mesh_fits(&mesh, 16_384, 0));
         assert!(!browser_mesh_fits(&mesh, 0, 32_768));
+    }
+
+    #[test]
+    fn browser_context_counts_a_closed_void_as_a_third_region() {
+        use solidcraft_kernel::{BoolOp, boolean, box_solid};
+
+        let outer = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
+        let inner = box_solid(Vec3::new(3.0, 3.0, 3.0), Vec3::new(7.0, 7.0, 7.0)).unwrap();
+        let hollow = boolean(&outer, &inner, BoolOp::Cut).unwrap().unwrap();
+        let t = hollow.topology();
+        assert_eq!((t.face_count(), t.edge_count(), t.vertex_count(), t.shell_count()), (12, 24, 16, 2));
+        assert_eq!((t.material_region_count(), t.void_faces().len()), (1, 1));
+        assert!(!browser_simple_body(&hollow));
     }
 
     #[test]
@@ -654,6 +674,23 @@ mod tests {
                 assert!(surface::visible(&app, &above, point));
                 assert_eq!(surface::nearest_with(&app, &above, above.to_screen(point).unwrap(), Pick::Vertex), Some(Element::Vertex(id)));
             }
+            // #43453: a section between the two points hides one of them from the view and from picks.
+            let x = (points[0].x + points[1].x) / 2.0;
+            app.session.execute("inspect.section", &json!({"plane": {"origin": [x, 0, 0], "normal": [1, 0, 0]}})).unwrap();
+            let section = crate::viewport::section_planes(&app);
+            let kept = points.map(|p| crate::view_pick::section_keeps(&section, p));
+            assert_ne!(kept[0], kept[1]);
+            for ((id, point), kept) in [5, 6].into_iter().zip(points).zip(kept) {
+                assert_eq!(surface::visible(&app, &above, point), kept);
+                let picked = surface::nearest_with(&app, &above, above.to_screen(point).unwrap(), Pick::Vertex);
+                assert_eq!(picked == Some(Element::Vertex(id)), kept);
+            }
+            // What a box or a lasso asks takes only the kept one too.
+            let mesh = app.session.forms_prototype.as_ref().unwrap().surface.mesh.clone();
+            super::super::live_cad::install_occlusion_for_test(&mut app, mesh);
+            let seen = super::super::region_geometry::snapshot_visible_for_test(&app, &above, &points);
+            assert_eq!(seen, kept);
+            app.session.execute("inspect.section", &json!({"clear": true})).unwrap();
             // The edit-only switch removes the same occluder for drawing and picking
             // without changing the support's visibility in the document.
             app.session.execute("form.prototype.isolate", &json!({"isolated":true})).unwrap();

@@ -177,6 +177,7 @@ fn renamed(what: &str, made: Arc<dyn HeldBody>, numbers: Option<&[Vec<usize>]>, 
             joins: std::sync::OnceLock::new(),
             display_holes: Arc::default(),
             folded: b.folded.clone(),
+            creases_read: b.creases_read,
         }),
     )
 }
@@ -210,6 +211,100 @@ pub(crate) fn fold_words(fold: &scx_paths::Fold) -> (String, Placed) {
         ),
         Site::at([x, y, z]),
     )
+}
+
+/// scx's refusal of a sweep for a piece of its path, or two that run into each other, in the user's
+/// words (behaviour decision 264): scx numbers the pieces from 0 along the path as it was given, the
+/// user reads them from 1 (decision 98). It carries the place where scx gives one. `None` for a
+/// refusal that is no piece's.
+pub(crate) fn path_refused(e: &scx_make::MakeError) -> Option<solidcraft_kernel_api::BackendError> {
+    use scx_make::{MakeError, Refusal as R, Unsupported as U};
+    use solidcraft_kernel_api::BackendError;
+    let mm = crate::blend::trimmed_mm;
+    let shown = solidcraft_values::numbering::shown;
+    let percent = |fraction: f64| crate::blend::trimmed_mm((fraction * 1000.0).round() / 10.0);
+    let invalid = |said: String| Some(BackendError::Invalid(said));
+    match e {
+        MakeError::Refused(refusal) => match *refusal {
+            R::TightArc { piece, radius, reach } => invalid(format!(
+                "the profile reaches too far into a bend in the path: in piece {} of the path the radius is {} mm and the profile reaches {} mm towards the inside of the bend: keep it within the radius there, or widen the bend",
+                shown(piece),
+                mm(radius),
+                mm(reach)
+            )),
+            R::MitresMeet { piece } => invalid(format!(
+                "piece {} of the path is too short for the corners at its two ends: the profile's walls would fold there. Make that piece longer or the profile narrower",
+                shown(piece)
+            )),
+            R::ShortPiece { piece, length } => invalid(format!(
+                "piece {} of the path is too short to sweep: it carries a corner of the profile only {} mm along. Make that piece longer, or leave it out",
+                shown(piece),
+                mm(length)
+            )),
+            R::ArcTurn { piece, angle } => invalid(format!(
+                "the arc in piece {} of the path turns by {}°, a whole turn or nearly one, so the sweep would run into itself: shorten the arc",
+                shown(piece),
+                mm(angle.to_degrees())
+            )),
+            R::HelixStations { piece, .. } => {
+                invalid(format!("the helix in piece {} of the path has too many turns for one sweep: use fewer turns, or sweep it in parts", shown(piece)))
+            }
+            R::HelixPrecision { piece } => invalid(format!(
+                "the helix in piece {} of the path is too small beside the rest of the path to be swept with it: sweep it on its own",
+                shown(piece)
+            )),
+            R::CoilsMeet { piece, pitch, clear_at } => invalid(format!(
+                "the coils of the helix in piece {} of the path would run into each other: it rises {} mm a turn, and a pitch of {} mm keeps them apart. Use a larger pitch or a smaller profile",
+                shown(piece),
+                mm(pitch),
+                mm(clear_at)
+            )),
+            R::MeetsItself { first, second } => invalid(format!(
+                "the sweep may run into itself: the path comes back near itself at {}% and {}% of its length. Lead the path farther from itself there, or make the profile smaller",
+                percent(first),
+                percent(second)
+            )),
+            R::PiecesMeet { first, second, at } => Some(
+                BackendError::Invalid(format!(
+                    "the sweep runs into itself: piece {} of the path meets piece {} at ({}, {}, {}). Lead the path farther from itself there, or make the profile smaller",
+                    shown(second),
+                    shown(first),
+                    mm(at.x),
+                    mm(at.y),
+                    mm(at.z)
+                ))
+                .at(Site::at([at.x, at.y, at.z]).into()),
+            ),
+            R::PiecesUndecided { first, second } => invalid(format!(
+                "pieces {} and {} of the path come so near each other that it can't be told whether the sweep runs into itself there. Lead them farther apart, or make the profile smaller",
+                shown(first),
+                shown(second)
+            )),
+            _ => None,
+        },
+        MakeError::Unsupported(unsupported) => {
+            let said = match *unsupported {
+                U::WallsBesideAxis { piece, reach, .. } => format!(
+                    "the profile reaches {} mm past the middle of the bend in piece {} of the path, and the walls on either side of the bend lie on each other there: widen the bend or make the profile narrower",
+                    mm(reach),
+                    shown(piece)
+                ),
+                U::HelixPiece { piece } => format!("piece {} of the path is a helix, which can't be swept together with the rest of this path", shown(piece)),
+                U::EndsWallLost { piece } => {
+                    format!("the ends of the sweep lie against each other, and the wall along piece {} of the path is lost where they join", shown(piece))
+                }
+                U::CornerWallLost { piece } => {
+                    format!("the wall along piece {} of the path is lost at a corner beside an arc: make the corner round, or the profile narrower", shown(piece))
+                }
+                U::CornerOnArc { corner } | U::CornerCurved { corner } => {
+                    format!("corner {} of the path is beside an arc, and the sweep's walls can't be joined there: make the corner round", shown(corner))
+                }
+                _ => return None,
+            };
+            Some(BackendError::Failed(format!("not supported yet: {said}")))
+        }
+        _ => None,
+    }
 }
 
 /// `body`, `what` made from no operands, with the history scx gave it as the body's own
@@ -437,7 +532,7 @@ pub(crate) fn revolve(plane: &Plane, pieces: &[Piece], origin: Vec3, axis: Vec3,
 }
 
 fn plain_options(orientation: crate::SweepOrientation) -> SweepOptions {
-    SweepOptions { orientation, twist: 0.0, scale: 1.0, rails: Vec::new(), rail_fit: crate::RailFit::Scale }
+    SweepOptions { orientation, ..SweepOptions::default() }
 }
 
 /// The profile `pieces` on `plane` swept along `path`, turning with it, or only moving along it
@@ -450,17 +545,18 @@ pub(crate) fn sweep(plane: &Plane, pieces: &[Piece], path: &[crate::PathSeg], tr
 /// The profile `region` on `plane` swept along `path` by the sweep options `ctl` (orientation,
 /// twist, end scale, guide rails).
 pub(crate) fn sweep_controlled(plane: &Plane, region: &NumberedRegion, path: &[crate::PathSeg], ctl: &crate::SweepControl) -> Result<Body> {
-    swept(plane, &pieces(region.loops()), path, &crate::sweep_api::options(ctl))
+    swept(plane, &pieces(region.loops()), path, ctl)
 }
 
 /// The profile `pieces` on `plane` swept along `path` by the sweep options `ctl`.
 pub(crate) fn sweep_pieces_controlled(plane: &Plane, pieces: &[Piece], path: &[crate::PathSeg], ctl: &crate::SweepControl) -> Result<Body> {
-    swept(plane, pieces, path, &crate::sweep_api::options(ctl))
+    swept(plane, pieces, path, ctl)
 }
 
 fn swept(plane: &Plane, pieces: &[Piece], path: &[crate::PathSeg], options: &SweepOptions) -> Result<Body> {
     let region = region_of(pieces)?;
-    let made = xsweeps::sweep(plane, &region, &joins_of(pieces)?, &crate::sweep_api::spans(path), options)?;
+    let (plane, options) = crate::sweep_api::leaned(plane, path, options)?;
+    let made = xsweeps::sweep(&plane, &region, &joins_of(pieces)?, &crate::sweep_api::spans(path), &options)?;
     renamed("a sweep", made, Some(&numbers_of(pieces)), false)
 }
 

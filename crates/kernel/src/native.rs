@@ -114,6 +114,7 @@ pub fn encoded_identity(body: &Body) -> EncodedIdentity {
         taken: _,
         mass: _,
         volume: _,
+        said_volume: _,
         bounds: _,
         placed: _,
         topo: _,
@@ -137,10 +138,50 @@ pub fn encoded_identity(body: &Body) -> EncodedIdentity {
 /// The first eight bytes of a stored body ([`encode_held`]).
 pub(crate) const HELD_MAGIC: &[u8; 8] = b"SCHELD02";
 
+/// What `write` writes of `body`, but for a body a test has refused ([`unwritable_for_tests`]).
+pub(crate) fn written<T>(body: &Body, write: impl FnOnce() -> Result<T>) -> Result<T> {
+    let refused = f64::from_bits(UNWRITABLE.load(std::sync::atomic::Ordering::Relaxed));
+    if refused > 0.0 && crate::measure(body).is_ok_and(|m| (m.volume - refused).abs() <= 1e-6 * refused) {
+        return Err(invalid("a test has this body refused"));
+    }
+    write()
+}
+
 /// What the kernel holding `body` stores it as ([`solidcraft_kernel_api::HeldBody::store`]),
 /// with its name. A kernel that fails to store its body, or stores none, is a cache miss: the
 /// body is left out and replayed.
 fn held_store(body: &Body) -> Result<(&'static str, solidcraft_kernel_api::StoredBody)> {
+    written(body, || stored_by_its_kernel(body))
+}
+
+/// The volume (its bits) of the bodies a test has every writer refuse ([`unwritable_for_tests`]):
+/// zero, which no body has, outside such a test.
+static UNWRITABLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Until it drops, bodies of `volume` (mm³, to a millionth of it) can't be written, neither in the
+/// form of the model cache nor as a record: a test of what is done with a body its kernel can't
+/// write then doesn't hang on a shape the kernel happens not to write yet. Of the whole process, as
+/// a cache is encoded on several threads: give a volume no other test's body has. A second call waits
+/// for the first one's value to drop.
+#[doc(hidden)]
+pub fn unwritable_for_tests(volume: f64) -> UnwritableForTests {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let held = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    UNWRITABLE.store(volume.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    UnwritableForTests(held)
+}
+
+/// See [`unwritable_for_tests`].
+#[doc(hidden)]
+pub struct UnwritableForTests(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+impl Drop for UnwritableForTests {
+    fn drop(&mut self) {
+        UNWRITABLE.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn stored_by_its_kernel(body: &Body) -> Result<(&'static str, solidcraft_kernel_api::StoredBody)> {
     let held = body.held_body().ok_or_else(|| invalid("a body no kernel holds"))?;
     match held.store() {
         None => Err(invalid(format!("{}: the kernel does not store its bodies", held.backend()))),
@@ -208,7 +249,7 @@ fn decode_held(bytes: &[u8], by_any: bool) -> Result<SavedBody> {
         body.size = size;
     }
     metadata::apply(&mut body, saved)?;
-    Ok(SavedBody { body, same_faces: true, whole, shown_wrong: false })
+    Ok(SavedBody { body, same_faces: true, whole, shown_wrong: false, open_corner: None })
 }
 
 /// The last record format of scx's that builds which counted poles as edges wrote (round 41).
@@ -271,10 +312,10 @@ fn restore(kernel: &str, stored: &solidcraft_kernel_api::StoredBody) -> Result<B
 }
 
 /// A saved body's value tree as JSON, the form its metadata's records read from. A float JSON
-/// cannot hold (not finite) would become null, but `scx_import_sc`'s reader refuses those before
+/// cannot hold (not finite) would become null, but `solidcraft_solidcore_compat`'s reader refuses those before
 /// this sees the tree, so none reaches here.
-fn json_of_saved(v: &scx_import_sc::Value) -> serde_json::Value {
-    use scx_import_sc::Value as V;
+fn json_of_saved(v: &solidcraft_solidcore_compat::Value) -> serde_json::Value {
+    use solidcraft_solidcore_compat::Value as V;
     match v {
         V::Null => serde_json::Value::Null,
         V::Bool(b) => (*b).into(),
@@ -359,6 +400,10 @@ pub struct SavedBody {
     /// Whether the version that saved it showed it at another size than it has: it trimmed a rounded
     /// face further than once round (#42759). It is read at its right size.
     pub shown_wrong: bool,
+    /// How far (mm) the saved shape leaves an edge short of its corner, where that is no
+    /// tolerance: its faces do not say what closes it there, so that what is read is not
+    /// certain to be the shape the design showed.
+    pub open_corner: Option<f64>,
 }
 
 /// Decode bounded untrusted data. Validate indices before topology extraction.
@@ -377,7 +422,7 @@ pub fn decode_native_body(bytes: &[u8]) -> Result<Body> {
 /// One another version on scx wrote is read where scx reads its record (behaviour decision 174).
 /// scx proves a surface's net again on reading: one it cannot prove is refused, never another shape.
 ///
-/// A body saved before scx is opened by `scx_import_sc` ([`crate::scx::read_saved`]). Its metadata
+/// A body saved before scx is opened by `solidcraft_solidcore_compat` ([`crate::scx::read_saved`]). Its metadata
 /// (face sources, history, paint) counts the record's own faces and edges: one that does not fit
 /// the record is corrupt and refused. Opening the shape may join or cut faces and edges; a body is
 /// never lost for its history then: the shape is kept, and what counts the changed faces or edges
@@ -399,11 +444,11 @@ fn decode(bytes: &[u8], by_any: bool) -> Result<SavedBody> {
         return guard("decode native B-rep", || {
             let opened = crate::scx::read_saved(bytes)?;
             let mut body = Body::of_scx(opened.body);
-            // `read_saved` above has already required `metadata` and `runtime` (scx_import_sc's
+            // `read_saved` above has already required `metadata` and `runtime` (solidcraft_solidcore_compat's
             // `Saved` reads both), so a record without them never opens, as before this change.
-            let tree = scx_import_sc::decode_value(bytes, &scx_import_sc::Limits::FORMAT).map_err(invalid)?;
+            let tree = solidcraft_solidcore_compat::decode_value(bytes, &solidcraft_solidcore_compat::Limits::FORMAT).map_err(invalid)?;
             let field = |key: &str| match &tree {
-                scx_import_sc::Value::Object(o) => o.get(key).map(json_of_saved),
+                solidcraft_solidcore_compat::Value::Object(o) => o.get(key).map(json_of_saved),
                 _ => None,
             };
             let mut saved: wire::Metadata = serde_json::from_value(field("metadata").ok_or_else(|| invalid("saved metadata"))?).map_err(invalid)?;
@@ -425,7 +470,7 @@ fn decode(bytes: &[u8], by_any: bool) -> Result<SavedBody> {
                 body.size = size;
             }
             metadata::apply(&mut body, saved)?;
-            Ok(SavedBody { body, same_faces: opened.faces, whole, shown_wrong: opened.past_a_turn })
+            Ok(SavedBody { body, same_faces: opened.faces, whole, shown_wrong: opened.past_a_turn, open_corner: opened.open_corner })
         });
     }
     Err(invalid("version or size"))
@@ -476,7 +521,7 @@ mod tests {
         let body = crate::box_solid(Vec3::ZERO, Vec3::new(10., 20., 30.)).unwrap();
         let bytes = encode_native_body(&body).unwrap();
         let stored_by = |who: &str| {
-            let here = format!("scx {} {}", env!("CARGO_PKG_VERSION"), crate::scx_epoch());
+            let here = format!("scx {} {}", env!("CARGO_PKG_VERSION"), crate::results_key());
             let at = bytes.windows(here.len()).position(|w| w == here.as_bytes()).unwrap();
             assert!(who.len() <= here.len());
             let mut other = bytes.clone();
@@ -489,6 +534,11 @@ mod tests {
         assert!(read.same_faces && read.whole);
         equal(&body, &read.body);
         assert!(decode_saved_body(&stored_by("another kernel 1")).is_err());
+        // The same scx with another reader of bodies saved before scx: that body may have come from it.
+        let other_reader = crate::results_key_of(crate::scx_key(), &"0".repeat(32));
+        let other = stored_by(&format!("scx {} {other_reader}", env!("CARGO_PKG_VERSION")));
+        assert!(decode_native_body(&other).is_err());
+        assert!(decode_saved_body(&other).unwrap().same_faces);
     }
 
     /// A ball, as a build that counted poles as edges saved it: its history has an entry more for each

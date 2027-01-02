@@ -71,7 +71,7 @@ added, 768 MiB by default. These limits guard opening a file. A save is written 
 whatever its size. There are at most 65,534 entries, one for each
 different embedded mesh among them; 0.70 and earlier read at most 10,000. A
 [signed](formats/cose-provenance.md) save holds at most 10,000 signed parts.
-Duplicate/ambiguous entry names, path traversal, ZIP64 and multi-disk packages are
+Duplicate/ambiguous entry names, path traversal, damaged lists of entries and multi-disk packages are
 refused. Entries are read in memory; no archive paths are extracted to the filesystem. Exact part lengths and ZIP CRCs are
 checked, along with blob hashes. Hashes detect correspondence and corruption, not trust.
 
@@ -218,7 +218,20 @@ with no measurable change to its save (about 0.2 s, most of it not compression).
 nine gives 1.00 MB and 303 ms for the large design. Every release reads any Deflate level,
 so this is no format change (#19988).
 
-`cache/bodies.bin` holds every distinct body once, in
+The bodies after each feature repeat most of the bodies before it, often megabytes back,
+and Deflate finds a repeat at most 32 KB back. So the repeats are taken out first
+(`crates/io/src/design/repeats.rs`). `cache/bodies.bin` starts with the length of a list of
+copies (u64, little-endian). The list follows, and then the bytes that no copy gives. A copy
+is three numbers: how many of those bytes come before it, how many bytes it copies, and how
+far back they start. Each number is in seven-bit groups, the lowest first, with the high bit
+set on all but the last. `unpacked` in `cache/model.json` is the length of the bodies, and
+`payload` the SHA-256 of the entry as stored. The limits on a saved model count its bodies
+unpacked. This is `solidcraft-model-cache/12`, or `/13` for a design with an inclined Rib or
+Web. Releases up to 0.77.0 wrote `/10` and `/11` for the same two, whose bodies are not packed
+and which have no `unpacked`. Both are still read; those releases skip a `/12` or `/13` cache
+and evaluate the design.
+
+Unpacked, `cache/bodies.bin` holds every distinct body once, in
 [SolidCraft's native B-rep encoding](native-brep.md), as contiguous slices. The
 encoding is exact: a decoded body is the body that was saved, number for number
 (procedural intersection curves, placed revolutions and planes are stored as the
@@ -235,9 +248,9 @@ Before #9170 one mesh body left the cache out for the whole model. As for a B-re
 mesh body is kept only when its slice reads back as the same vertices, bit for bit, the
 same triangles, colour and paint; the picture shown while opening draws its triangles.
 
-`cache/model.json` records `solidcraft-model-cache/10`, the producer revision
+`cache/model.json` records `solidcraft-model-cache/12`, the producer revision
 `solidcraft-truck-adapter/4`, the application version, the build (source commit,
-CPU architecture and OS), the evaluation source (below, with scx's results epoch, the CPU architecture
+CPU architecture and OS), the evaluation source (below, with the key of the scx the build has, the CPU architecture
 and OS), the geometry kernel that computed it (`solidcore`; earlier builds could write `smlib`, a cache this build evaluates again), the SHA-256 of the exact `document.json` (whose blob references pin every
 STEP, mesh and image payload) and of `cache/bodies.bin`, the slices, each kernel
 body's slice and display share, and the model's records. A cache is read back only
@@ -248,6 +261,9 @@ The model of a design with something an older version would build otherwise name
 so a version that doesn't know it evaluates the design again: drafted or separate ribs
 (`+rib-draft`, `+rib-new-body`), and distances beside a feature's one distance, such as a thickness
 that varies (`+own-distances`; `own_distances` in the records lists the kinds of features).
+So does a model whose final state lacks bodies the kernel could not write (`+bodies-not-stored`;
+`not_stored` in the records names them): the other bodies are there to compare a rebuild with, and
+the state is never taken for the design's.
 
 Because the whole of `document.json` is hashed, a tool that edits it in place, even only its
 `metadata` (a PDM or ERP updating a description or a part number), leaves the cache unused: the
@@ -258,7 +274,7 @@ which keeps the cache:
 solidcraft-cli exec --in part.scprt --save part.scprt document.metadata.set '{"values": {"description": "Bracket"}}'
 ```
 
-A model with a custom Rib or Web growth direction uses `solidcraft-model-cache/11` and
+A model with a custom Rib or Web growth direction uses `solidcraft-model-cache/13` and
 records the direction capability even in a partial cache. Earlier builds skip that
 cache, so opening and saving cannot replace the inclined wall with a fixed import.
 On return, a build that understands the direction rebuilds a model saved without
@@ -305,6 +321,15 @@ with each state naming its entries as sorted runs of table positions. These are 
 found before a feature ran: a pattern or mirror of a cut needs them when the cut split its
 target face. Thinning keeps and budgets the whole table. A cache without this table is
 discarded, so opening rebuilds the points from the design's history.
+The bodies each feature made or changed (`feature_bodies`) are stored the same way since 0.77,
+as a list of `[feature, body names]` that the states name by runs of places. Versions 0.68 to
+0.76 wrote the entries into every state after the feature, which grew with the square of the
+features (160 of the 182 MB of a 5,484-feature design's records). Caches written that way are
+still read. Those versions discard a cache with the list and evaluate the design.
+What a feature says on its timeline row beside warnings and errors is kept in the same way
+(`feature_notes`, a list of `[feature, notes]`): the pieces a cut split a body into, how the
+bodies touch that a join kept apart, and how far a hole's start moved to the face. The list is
+left out when no feature says any. A cache without it reads as before, with none of the three.
 When the rest of the
 manifest (the bodies' table, the slices) then leaves too little room, the choice
 is made again within that much less, and the final state alone is always tried.
@@ -352,9 +377,12 @@ fingerprints the features the same way, otherwise only the model's final state
 saved). The status line says it is rebuilding and shows the saved model. That
 design is `provisional`: view only. Only the view's commands, what the document
 says of itself and the commands that open another design run; everything else
-(edits, saves, exports, picks, measurements, plugins) is refused
-(`PROVISIONAL_REFUSAL`), so nothing acts on, saves or exports a body another
-build computed. The moment the evaluation is done the evaluated design takes the
+(edits, saves, exports, picks, measurements, plugins) waits for the rebuild and
+runs once it is done, in the order asked (`wait_for_rebuild`), so nothing acts
+on, saves or exports a body another build computed. The status line keeps
+saying that it waits; an export says "Exported" with its warnings only when
+its file is written, and one whose tab closed first is reported in Messages as
+not written. Past 1000 waiting commands, one is refused (`PROVISIONAL_REFUSAL`). The moment the evaluation is done the evaluated design takes the
 same tab, keeping the view, also while another tab is shown; a cancelled or
 failed open closes it and says why. A signed file shows nothing, as it adopts no
 cache.
@@ -379,8 +407,29 @@ kernel that saved it, and its length. Every later save carries both on, also one
 `cache: false` and a recovery copy. They are no part of the document: no hash or signature
 covers them, keeping them is no unsaved change, and a release that does not know them opens the
 file as before (and leaves them out when it saves). A plain JSON design cannot hold them, so
-saving one as JSON is refused. A signed file's cache is never read as its model, so nothing is
+saving one as JSON is refused.
+
+As long as the design builds what it built when such a shape was saved (no feature, parameter,
+component or placement was changed since the design was opened, or the change was undone), a save
+adds `"steps": "unchanged"` to its entry, and in `"record"` what the saved model said of the body
+and its faces. A version that can read the shape then takes it for the body's saved one, in place of
+the one the cache holds, compares it with the rebuild as always, and leaves the kept bytes out of its
+own save. Once the steps are changed, a save leaves the shape out where the design still has the
+body. An entry without those two fields (an earlier version wrote it) is only compared with what the
+design shows; a difference is told once.
+
+A signed file's cache is never read as its model, so nothing is
 told of it.
+
+A cache in a form that came after this version (a later number than those above, a mark after it
+that this version does not write, or another word) is not read at all: the design is rebuilt from
+its timeline, and opening it says so once and names the features that failed. The two entries are
+kept as they are, and a save writes them back as the file's model cache, with the digest of the
+new `document.json` in place of the old one in the manifest and no other change. This version's
+own cache is then left out. Once a feature, parameter, component or placement differs from the
+design as it was opened, a save leaves the entries out, says so once, and writes its own cache.
+They are no part of the document either, a signed file's are kept too, and saving as JSON is
+refused while they still fit the design.
 
 Before the session is ready the cache still supplies the picture (a bounded mesh
 of the placed bodies) shown while opening. Earlier `cache/key.json` and

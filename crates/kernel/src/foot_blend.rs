@@ -7,7 +7,7 @@ use scx_num::units::Length;
 use solidcraft_values::Vec3;
 
 use crate::body::Body;
-use crate::scx::gaps::{Gap, unported};
+use crate::scx::told::not_yet;
 use crate::{KernelError, Result, guard};
 
 const WHAT: &str = "foot blend";
@@ -15,7 +15,7 @@ const WHAT: &str = "foot blend";
 fn kernel_error(e: &scx_weld::BeadError) -> KernelError {
     match e.kind() {
         ErrorKind::Refused => KernelError::Invalid(format!("{WHAT}: {e}")),
-        ErrorKind::Unsupported => KernelError::from(unported(Gap::ScxRefuses, format!("{WHAT}: {e}"))),
+        ErrorKind::Unsupported => KernelError::from(not_yet(format!("{WHAT}: {e}"))),
         ErrorKind::Cancelled => crate::watch::cancelled_error(WHAT),
         ErrorKind::Defect => KernelError::Internal(format!("{WHAT}: {e}")),
         _ => KernelError::Failed(format!("{WHAT}: {e}")),

@@ -63,15 +63,9 @@ pub fn centre_between(a: [Vec2; 2], b: [Vec2; 2], tol: f64) -> Result<[Vec2; 2],
         }
         out.normalized().ok_or(NoCentre::NotFinite)
     };
-    let along = (way(mid_a, 0)? + way(mid_b, 1)?)
-        .normalized()
-        .ok_or(NoCentre::OneLine)?;
+    let along = (way(mid_a, 0)? + way(mid_b, 1)?).normalized().ok_or(NoCentre::OneLine)?;
     // The same line either way along it: take the way `a` runs, as parallel edges do.
-    let along = if along.dot(ua) < 0.0 {
-        along * -1.0
-    } else {
-        along
-    };
+    let along = if along.dot(ua) < 0.0 { along * -1.0 } else { along };
     clip(crossing, along, a, b, tol)
 }
 
@@ -126,11 +120,7 @@ pub fn crossing(a: [Vec2; 2], b: [Vec2; 2], tol: f64) -> Result<Vec2, NoFoot> {
         return Err(NoFoot::NotParallel);
     }
     let at = a[0] + ua * ((b[0] - a[0]).cross(ub) / sin);
-    if at.is_finite() {
-        Ok(at)
-    } else {
-        Err(NoFoot::NotFinite)
-    }
+    if at.is_finite() { Ok(at) } else { Err(NoFoot::NotFinite) }
 }
 
 /// Whether two lines `la` and `lb` long, the sine of the angle between them `sin`, are parallel:
@@ -149,11 +139,7 @@ fn no_foot(why: Option<NoCentre>, line: usize) -> NoFoot {
 }
 
 fn finite(t: f64) -> Result<f64, NoFoot> {
-    if t.is_finite() {
-        Ok(t)
-    } else {
-        Err(NoFoot::NotFinite)
-    }
+    if t.is_finite() { Ok(t) } else { Err(NoFoot::NotFinite) }
 }
 
 /// The unit direction of `edge` from its first end and its length. `Err(None)` when it is no
@@ -176,13 +162,7 @@ fn middle(edge: [Vec2; 2]) -> Vec2 {
 
 /// The line through `origin` along the unit `along`, cut to where the projections of `a` and `b`
 /// onto it overlap.
-fn clip(
-    origin: Vec2,
-    along: Vec2,
-    a: [Vec2; 2],
-    b: [Vec2; 2],
-    tol: f64,
-) -> Result<[Vec2; 2], NoCentre> {
+fn clip(origin: Vec2, along: Vec2, a: [Vec2; 2], b: [Vec2; 2], tol: f64) -> Result<[Vec2; 2], NoCentre> {
     let span = |edge: [Vec2; 2]| {
         let (s, t) = ((edge[0] - origin).dot(along), (edge[1] - origin).dot(along));
         (s.min(t), s.max(t))
@@ -217,11 +197,7 @@ mod tests {
     /// cover, never over all of either.
     #[test]
     fn parallel_edges_give_the_midline_over_their_overlap() {
-        let got = centre_between(
-            [v(0.0, 0.0), v(20.0, 0.0)],
-            [v(30.0, 10.0), v(5.0, 10.0)],
-            TOL,
-        );
+        let got = centre_between([v(0.0, 0.0), v(20.0, 0.0)], [v(30.0, 10.0), v(5.0, 10.0)], TOL);
         assert!(near(got.unwrap(), [v(5.0, 5.0), v(20.0, 5.0)]), "{got:?}");
         let slot = centre_between([v(0.0, 0.0), v(0.0, 8.0)], [v(6.0, 0.0), v(6.0, 8.0)], TOL);
         assert!(near(slot.unwrap(), [v(3.0, 0.0), v(3.0, 8.0)]), "{slot:?}");
@@ -231,48 +207,21 @@ mod tests {
     /// edges that only touch end to end (an overlap of nothing) have none either.
     #[test]
     fn parallel_edges_that_do_not_overlap_have_no_centre_line() {
-        let apart = centre_between(
-            [v(0.0, 0.0), v(10.0, 0.0)],
-            [v(15.0, 10.0), v(25.0, 10.0)],
-            TOL,
-        );
+        let apart = centre_between([v(0.0, 0.0), v(10.0, 0.0)], [v(15.0, 10.0), v(25.0, 10.0)], TOL);
         assert_eq!(apart, Err(NoCentre::NoOverlap));
-        let touching = centre_between(
-            [v(0.0, 0.0), v(10.0, 0.0)],
-            [v(10.0, 10.0), v(25.0, 10.0)],
-            TOL,
-        );
+        let touching = centre_between([v(0.0, 0.0), v(10.0, 0.0)], [v(10.0, 10.0), v(25.0, 10.0)], TOL);
         assert_eq!(touching, Err(NoCentre::NoOverlap));
     }
 
     /// Edges on one line, within the tolerance, are refused; just past it, they have a midline.
     #[test]
     fn edges_on_one_line_are_refused() {
-        let line = centre_between(
-            [v(0.0, 0.0), v(10.0, 0.0)],
-            [v(5.0, 0.0), v(20.0, 0.0)],
-            TOL,
-        );
+        let line = centre_between([v(0.0, 0.0), v(10.0, 0.0)], [v(5.0, 0.0), v(20.0, 0.0)], TOL);
         assert_eq!(line, Err(NoCentre::OneLine));
-        let within = centre_between(
-            [v(0.0, 0.0), v(10.0, 0.0)],
-            [v(5.0, TOL), v(20.0, TOL)],
-            TOL,
-        );
-        assert_eq!(
-            within,
-            Err(NoCentre::OneLine),
-            "exactly the tolerance apart is one line"
-        );
-        let past = centre_between(
-            [v(0.0, 0.0), v(10.0, 0.0)],
-            [v(5.0, 4.0 * TOL), v(20.0, 4.0 * TOL)],
-            TOL,
-        );
-        assert!(
-            near(past.unwrap(), [v(5.0, 2.0 * TOL), v(10.0, 2.0 * TOL)]),
-            "{past:?}"
-        );
+        let within = centre_between([v(0.0, 0.0), v(10.0, 0.0)], [v(5.0, TOL), v(20.0, TOL)], TOL);
+        assert_eq!(within, Err(NoCentre::OneLine), "exactly the tolerance apart is one line");
+        let past = centre_between([v(0.0, 0.0), v(10.0, 0.0)], [v(5.0, 4.0 * TOL), v(20.0, 4.0 * TOL)], TOL);
+        assert!(near(past.unwrap(), [v(5.0, 2.0 * TOL), v(10.0, 2.0 * TOL)]), "{past:?}");
     }
 
     /// An L corner: the 45 degree line out of the corner, as far as the shorter arm reaches along
@@ -283,10 +232,7 @@ mod tests {
         let got = centre_between([v(0.0, 0.0), v(10.0, 0.0)], [v(0.0, 6.0), v(0.0, 0.0)], TOL);
         assert!(near(got.unwrap(), [v(0.0, 0.0), v(3.0, 3.0)]), "{got:?}");
         let turned = centre_between([v(10.0, 0.0), v(0.0, 0.0)], [v(0.0, 0.0), v(0.0, 6.0)], TOL);
-        assert!(
-            near(turned.unwrap(), [v(3.0, 3.0), v(0.0, 0.0)]),
-            "{turned:?}"
-        );
+        assert!(near(turned.unwrap(), [v(3.0, 3.0), v(0.0, 0.0)]), "{turned:?}");
     }
 
     /// A slight taper either way keeps the ends in the order parallel edges give them, so an end a
@@ -297,10 +243,7 @@ mod tests {
         let parallel = centre_between(a, [v(0.0, 10.0), v(10.0, 10.0)], TOL).unwrap();
         for b in [[v(0.0, 10.0), v(10.0, 9.9)], [v(0.0, 9.9), v(10.0, 10.0)]] {
             let tapered = centre_between(a, b, TOL).unwrap();
-            assert!(
-                tapered[0].dist(parallel[0]) < 0.1 && tapered[1].dist(parallel[1]) < 0.1,
-                "{b:?}: {tapered:?} against {parallel:?}"
-            );
+            assert!(tapered[0].dist(parallel[0]) < 0.1 && tapered[1].dist(parallel[1]) < 0.1, "{b:?}: {tapered:?} against {parallel:?}");
         }
     }
 
@@ -313,39 +256,20 @@ mod tests {
             (crate::det::cos(radians), crate::det::sin(radians))
         };
         let ((c30, s30), (c15, s15)) = (turn(30.0), turn(15.0));
-        let got = centre_between(
-            [v(0.0, 0.0), v(20.0, 0.0)],
-            [v(0.0, 0.0), v(20.0 * c30, 20.0 * s30)],
-            TOL,
-        );
+        let got = centre_between([v(0.0, 0.0), v(20.0, 0.0)], [v(0.0, 0.0), v(20.0 * c30, 20.0 * s30)], TOL);
         let reach = 20.0 * c15;
-        assert!(
-            near(got.unwrap(), [v(0.0, 0.0), v(reach * c15, reach * s15)]),
-            "{got:?}"
-        );
+        assert!(near(got.unwrap(), [v(0.0, 0.0), v(reach * c15, reach * s15)]), "{got:?}");
     }
 
     /// Crossing edges (an X) take the line halving the angle towards both edges' middles, over both
     /// edges' overlap on it; an edge with its middle on the crossing gives no way to take.
     #[test]
     fn crossing_edges_take_the_bisector_towards_their_middles() {
-        let got = centre_between(
-            [v(-5.0, 0.0), v(15.0, 0.0)],
-            [v(0.0, -5.0), v(0.0, 10.0)],
-            TOL,
-        );
+        let got = centre_between([v(-5.0, 0.0), v(15.0, 0.0)], [v(0.0, -5.0), v(0.0, 10.0)], TOL);
         assert!(near(got.unwrap(), [v(-2.5, -2.5), v(5.0, 5.0)]), "{got:?}");
-        let middle = centre_between(
-            [v(-5.0, 0.0), v(5.0, 0.0)],
-            [v(0.0, -5.0), v(0.0, 10.0)],
-            TOL,
-        );
+        let middle = centre_between([v(-5.0, 0.0), v(5.0, 0.0)], [v(0.0, -5.0), v(0.0, 10.0)], TOL);
         assert_eq!(middle, Err(NoCentre::MiddleOnCrossing(0)));
-        let other = centre_between(
-            [v(-5.0, 0.0), v(15.0, 0.0)],
-            [v(0.0, -5.0), v(0.0, 5.0)],
-            TOL,
-        );
+        let other = centre_between([v(-5.0, 0.0), v(15.0, 0.0)], [v(0.0, -5.0), v(0.0, 5.0)], TOL);
         assert_eq!(other, Err(NoCentre::MiddleOnCrossing(1)));
     }
 
@@ -354,14 +278,8 @@ mod tests {
     #[test]
     fn an_edge_seen_end_on_is_refused() {
         let edge = [v(0.0, 0.0), v(10.0, 0.0)];
-        assert_eq!(
-            centre_between([v(3.0, 4.0); 2], edge, TOL),
-            Err(NoCentre::EndOn(0))
-        );
-        assert_eq!(
-            centre_between(edge, [v(3.0, 4.0); 2], TOL),
-            Err(NoCentre::EndOn(1))
-        );
+        assert_eq!(centre_between([v(3.0, 4.0); 2], edge, TOL), Err(NoCentre::EndOn(0)));
+        assert_eq!(centre_between(edge, [v(3.0, 4.0); 2], TOL), Err(NoCentre::EndOn(1)));
         let tol_long = [v(0.0, 4.0), v(TOL, 4.0)];
         assert_eq!(centre_between(tol_long, edge, TOL), Err(NoCentre::EndOn(0)));
     }
@@ -372,22 +290,11 @@ mod tests {
     /// are parallel and on one line.
     #[test]
     fn a_long_thin_wedge_meets_at_its_corner_whatever_its_scale() {
-        let long = centre_between(
-            [v(0.0, 0.0), v(1.0e6, 0.0)],
-            [v(0.0, 0.0), v(1.0e6, 1.0)],
-            TOL,
-        );
+        let long = centre_between([v(0.0, 0.0), v(1.0e6, 0.0)], [v(0.0, 0.0), v(1.0e6, 1.0)], TOL);
         let [start, end] = long.unwrap();
         assert!(start.dist(v(0.0, 0.0)) < 1e-9, "{start:?}");
-        assert!(
-            (end.y / end.x - 0.5e-6).abs() < 1e-12,
-            "halfway between the sides: {end:?}"
-        );
-        let short = centre_between(
-            [v(0.0, 0.0), v(1.0e-3, 0.0)],
-            [v(0.0, 0.0), v(1.0e-3, 1.0e-9)],
-            TOL,
-        );
+        assert!((end.y / end.x - 0.5e-6).abs() < 1e-12, "halfway between the sides: {end:?}");
+        let short = centre_between([v(0.0, 0.0), v(1.0e-3, 0.0)], [v(0.0, 0.0), v(1.0e-3, 1.0e-9)], TOL);
         assert_eq!(short, Err(NoCentre::OneLine));
     }
 
@@ -401,17 +308,9 @@ mod tests {
                 let (mut a, mut b) = (a, b);
                 let p = if i < 2 { &mut a[i] } else { &mut b[i - 2] };
                 *p = v(bad, p.y);
-                assert_eq!(
-                    centre_between(a, b, TOL),
-                    Err(NoCentre::NotFinite),
-                    "{bad} at {i}"
-                );
+                assert_eq!(centre_between(a, b, TOL), Err(NoCentre::NotFinite), "{bad} at {i}");
             }
-            assert_eq!(
-                centre_between(a, b, bad),
-                Err(NoCentre::NotFinite),
-                "tolerance {bad}"
-            );
+            assert_eq!(centre_between(a, b, bad), Err(NoCentre::NotFinite), "tolerance {bad}");
         }
         assert_eq!(centre_between(a, b, -1.0), Err(NoCentre::NotFinite));
         let huge = [v(-1.0e308, 0.0), v(1.0e308, 0.0)];
@@ -429,10 +328,7 @@ mod tests {
         assert_eq!(foot(v(40.0, 3.0), line, TOL), Ok(3.0));
         let slant = foot(v(0.0, 10.0), [v(0.0, 0.0), v(10.0, 10.0)], TOL).unwrap();
         assert!((slant - 0.5).abs() < 1e-12, "{slant}");
-        assert_eq!(
-            foot(v(1.0, 1.0), [v(3.0, 4.0); 2], TOL),
-            Err(NoFoot::EndOn(0))
-        );
+        assert_eq!(foot(v(1.0, 1.0), [v(3.0, 4.0); 2], TOL), Err(NoFoot::EndOn(0)));
         let tol_long = [v(0.0, 4.0), v(TOL, 4.0)];
         assert_eq!(foot(v(1.0, 1.0), tol_long, TOL), Err(NoFoot::EndOn(0)));
     }
@@ -444,24 +340,15 @@ mod tests {
         let a = [v(0.0, 0.0), v(10.0, 0.0)];
         assert_eq!(parallel_foot(a, [v(0.0, 6.0), v(10.0, 6.0)], TOL), Ok(0.5));
         assert_eq!(parallel_foot(a, [v(10.0, 6.0), v(0.0, 6.0)], TOL), Ok(0.5));
-        assert_eq!(
-            parallel_foot(a, [v(25.0, 6.0), v(35.0, 6.0)], TOL),
-            Ok(-2.0)
-        );
+        assert_eq!(parallel_foot(a, [v(25.0, 6.0), v(35.0, 6.0)], TOL), Ok(-2.0));
         let within = parallel_foot(a, [v(0.0, 6.0), v(20.0, 6.0 + 0.5 * TOL)], TOL);
         assert!(within.is_ok(), "{within:?}");
         let past = parallel_foot(a, [v(0.0, 6.0), v(20.0, 6.0 + 2.0 * TOL)], TOL);
         assert_eq!(past, Err(NoFoot::NotParallel));
         let crossing = parallel_foot(a, [v(0.0, -5.0), v(0.0, 5.0)], TOL);
         assert_eq!(crossing, Err(NoFoot::NotParallel));
-        assert_eq!(
-            parallel_foot([v(1.0, 1.0); 2], a, TOL),
-            Err(NoFoot::EndOn(0))
-        );
-        assert_eq!(
-            parallel_foot(a, [v(1.0, 1.0); 2], TOL),
-            Err(NoFoot::EndOn(1))
-        );
+        assert_eq!(parallel_foot([v(1.0, 1.0); 2], a, TOL), Err(NoFoot::EndOn(0)));
+        assert_eq!(parallel_foot(a, [v(1.0, 1.0); 2], TOL), Err(NoFoot::EndOn(1)));
     }
 
     /// Two lines cross where both run, past their ends too, the same given either way round;
@@ -469,28 +356,13 @@ mod tests {
     #[test]
     fn lines_cross_where_both_run() {
         let across = [v(-5.0, 0.0), v(5.0, 0.0)];
-        assert_eq!(
-            crossing(across, [v(2.0, 3.0), v(2.0, 8.0)], TOL),
-            Ok(v(2.0, 0.0))
-        );
-        assert_eq!(
-            crossing([v(2.0, 8.0), v(2.0, 3.0)], across, TOL),
-            Ok(v(2.0, 0.0))
-        );
+        assert_eq!(crossing(across, [v(2.0, 3.0), v(2.0, 8.0)], TOL), Ok(v(2.0, 0.0)));
+        assert_eq!(crossing([v(2.0, 8.0), v(2.0, 3.0)], across, TOL), Ok(v(2.0, 0.0)));
         let slant = crossing([v(0.0, 0.0), v(1.0, 1.0)], [v(4.0, 0.0), v(3.0, 1.0)], TOL).unwrap();
         assert!(slant.dist(v(2.0, 2.0)) < 1e-12, "{slant:?}");
-        assert_eq!(
-            crossing(across, [v(0.0, 3.0), v(10.0, 3.0)], TOL),
-            Err(NoFoot::NotParallel)
-        );
-        assert_eq!(
-            crossing(across, [v(1.0, 1.0); 2], TOL),
-            Err(NoFoot::EndOn(1))
-        );
-        assert_eq!(
-            crossing(across, [v(f64::NAN, 1.0), v(1.0, 2.0)], TOL),
-            Err(NoFoot::NotFinite)
-        );
+        assert_eq!(crossing(across, [v(0.0, 3.0), v(10.0, 3.0)], TOL), Err(NoFoot::NotParallel));
+        assert_eq!(crossing(across, [v(1.0, 1.0); 2], TOL), Err(NoFoot::EndOn(1)));
+        assert_eq!(crossing(across, [v(f64::NAN, 1.0), v(1.0, 2.0)], TOL), Err(NoFoot::NotFinite));
     }
 
     /// Nothing hostile passes the feet: a point or tolerance that isn't finite, a negative
@@ -500,15 +372,9 @@ mod tests {
         let line = [v(0.0, 0.0), v(10.0, 0.0)];
         for bad in [f64::NAN, f64::INFINITY, -f64::INFINITY] {
             assert_eq!(foot(v(bad, 1.0), line, TOL), Err(NoFoot::NotFinite));
-            assert_eq!(
-                foot(v(1.0, 1.0), [v(0.0, bad), v(10.0, 0.0)], TOL),
-                Err(NoFoot::NotFinite)
-            );
+            assert_eq!(foot(v(1.0, 1.0), [v(0.0, bad), v(10.0, 0.0)], TOL), Err(NoFoot::NotFinite));
             assert_eq!(foot(v(1.0, 1.0), line, bad), Err(NoFoot::NotFinite));
-            assert_eq!(
-                parallel_foot(line, [v(bad, 5.0), v(10.0, 5.0)], TOL),
-                Err(NoFoot::NotFinite)
-            );
+            assert_eq!(parallel_foot(line, [v(bad, 5.0), v(10.0, 5.0)], TOL), Err(NoFoot::NotFinite));
             assert_eq!(parallel_foot(line, line, bad), Err(NoFoot::NotFinite));
         }
         assert_eq!(foot(v(1.0, 1.0), line, -1.0), Err(NoFoot::NotFinite));

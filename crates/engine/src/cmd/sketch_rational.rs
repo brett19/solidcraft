@@ -52,6 +52,14 @@ fn homogeneous_of(curve: &Curve) -> Option<(usize, Vec<f64>, Vec<[f64; 4]>)> {
     Some((n.degree(), n.knots().to_vec(), h))
 }
 
+/// [`record`] where it lies in space: the curve on the sketch's `plane`.
+pub(super) fn record_in_space(sk: &Sketch, ci: usize, plane: &solidcraft_values::Plane) -> Option<Curve> {
+    let (degree, knots, homogeneous) = homogeneous_of(&record(sk, ci)?)?;
+    let placed = |[x, y, _, w]: [f64; 4]| solidcraft_math::sketch::plane_to_world_weighted(plane, Vec2::new(x / w, y / w), w);
+    let homogeneous: Vec<[f64; 4]> = homogeneous.into_iter().map(placed).collect();
+    of_homogeneous(degree, knots, &homogeneous).ok()
+}
+
 /// Keep the actual boundary parameter, including one very near an interior knot.
 fn subcurve(curve: &Curve, a: f64, b: f64, cmd: &str) -> Result<Curve> {
     let Some((degree, knots, homogeneous)) = homogeneous_of(curve) else { return Err(bad(cmd, "expected a rational sketch spline")) };

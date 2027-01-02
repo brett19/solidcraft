@@ -49,6 +49,7 @@ pub(super) struct Saved {
     pub failed: HashMap<u64, (String, String, crate::FailureCause)>,
     pub rolled_results: HashMap<u64, (u64, Option<u64>, FeatureResult)>,
     pub occurrence_transforms: Option<Vec<crate::Mat>>,
+    pub stood: Option<std::collections::BTreeMap<u64, crate::Mat>>,
     pub joint_states: Option<Vec<(Vec<f64>, Vec<Option<String>>)>>,
     pub joints_dirty: bool,
     pub all_joints_resolved: bool,
@@ -193,7 +194,40 @@ impl Drop for Finished {
     }
 }
 
+/// What the checks of features found that is said and not refused, by the feature's index and id.
+type Said = Vec<(usize, u64, kernel::FeatureNote)>;
+
+/// Where a feature's check, on whichever thread it runs, puts the bodies it couldn't decide
+/// (behaviour decision 311): taken when the check is settled ([`Checks::settle`]), or by the feature
+/// itself where the check ran in line ([`Checks::found_here`]).
+pub(super) struct Found {
+    index: usize,
+    id: u64,
+    said: Arc<Mutex<Said>>,
+}
+
+impl Found {
+    pub fn put(&self, undecided: Vec<String>) {
+        if let Some(note) = super::undecided_note(undecided) {
+            self.said.lock().unwrap_or_else(|e| e.into_inner()).push((self.index, self.id, note));
+        }
+    }
+}
+
+/// Adds what the checks of `results`' features found after the results were made.
+pub(super) fn say_late(results: &mut [FeatureResult], late: &[(u64, kernel::FeatureNote)]) {
+    for (id, note) in late {
+        if let Some(r) = results.iter_mut().find(|r| r.id == *id && r.error.is_none()) {
+            r.say_late(note);
+        }
+    }
+}
+
 pub(super) struct Checks {
+    /// What the checks that ended said, not settled yet ([`Found`]).
+    said: Arc<Mutex<Said>>,
+    /// What the settled checks said, by feature id, until it is taken ([`Checks::late`]).
+    late: Vec<(u64, kernel::FeatureNote)>,
     on: bool,
     /// Most checks running at once: the cores beside the evaluation's own.
     most: usize,
@@ -300,6 +334,8 @@ impl Checks {
         let cores = FORCED_CORES.get().unwrap_or(cores);
         let most = cores.saturating_sub(1).clamp(1, MAX_OVERLAP_CHECKS);
         Checks {
+            said: Arc::default(),
+            late: Vec::new(),
             on: validation == kernel::Validation::EachFeature && cores > 1,
             most,
             running: VecDeque::new(),
@@ -353,6 +389,30 @@ impl Checks {
         })
     }
 
+    /// Where the check of feature `index` puts what it couldn't decide.
+    pub fn found(&self, index: usize, id: u64) -> Found {
+        Found { index, id, said: self.said.clone() }
+    }
+
+    /// What feature `index`'s check said, where it ran in line: nothing while it runs beside the
+    /// evaluation, or is not settled yet.
+    pub fn found_here(&self, index: usize) -> Vec<kernel::FeatureNote> {
+        if self.running.iter().any(|r| r.index == index) { Vec::new() } else { self.take_said(index) }
+    }
+
+    fn take_said(&self, index: usize) -> Vec<kernel::FeatureNote> {
+        let mut said = self.said.lock().unwrap_or_else(|e| e.into_inner());
+        let (here, rest) = std::mem::take(&mut *said).into_iter().partition(|(i, ..)| *i == index);
+        *said = rest;
+        here.into_iter().map(|(_, _, note)| note).collect()
+    }
+
+    /// What the checks settled since the last call said, by feature id, taken: for the results made
+    /// before those checks ended ([`say_late`]). Their cache entries have it already.
+    pub fn late(&mut self) -> Vec<(u64, kernel::FeatureNote)> {
+        std::mem::take(&mut self.late)
+    }
+
     /// The failure feature `index` ends with, when its check refused it before.
     /// Whether feature `index`'s check refused its bodies, leaving the failure in place.
     pub fn refused_at(&self, index: usize) -> Option<&Failure> {
@@ -400,7 +460,7 @@ impl Checks {
         // The worker does not inherit this thread's rigor, and a kernel outside `with_rigor`
         // certifies. A fast feature's deferred check has to stay fast.
         let rigor = kernel::rigor::rigor();
-        let started = kernel::kernel_thread("feature-check").spawn(move || {
+        let started = kernel::kernel_thread("feature-check").spawn(kernel::held_kernel::carrying(move || {
             let _hold = hold;
             kernel::with_rigor(rigor, || {
                 stop.within(|| {
@@ -413,7 +473,7 @@ impl Checks {
                     })
                 })
             })
-        });
+        }));
         match started {
             Ok(done) => {
                 self.running.push_back(Running { index, id, key, saved, failure, done });
@@ -459,6 +519,7 @@ impl Checks {
                 let _ = r.done.join();
             }
             self.held.clear();
+            self.said = Arc::default();
             return Some(Settlement::Cancelled { from });
         }
         if self.waiting.is_some() {
@@ -485,6 +546,8 @@ impl Checks {
                 // stopped; the checks started from here on take a new token.
                 self.cancel.refused();
                 self.running.clear();
+                // What the dropped checks still say goes with them.
+                self.said = Arc::default();
                 self.held.retain(|(i, _)| *i < r.index);
                 let refused = Box::new(Refused { index: r.index, id: r.id, key: r.key, saved: r.saved, failure: Failure { error, ..r.failure } });
                 if hold {
@@ -492,6 +555,12 @@ impl Checks {
                     return None;
                 }
                 return Some(Settlement::Refused(refused));
+            }
+            for note in self.take_said(r.index) {
+                if let Some((_, entry)) = self.held.iter_mut().find(|(i, _)| *i == r.index) {
+                    entry.say(&note);
+                }
+                self.late.push((r.id, note));
             }
             let upto = self.running.front().map_or(usize::MAX, |next| next.index);
             for (i, entry) in std::mem::take(&mut self.held) {
@@ -608,6 +677,8 @@ pub(super) struct Pending {
     retry: bool,
     /// The batch's stop and progress, reachable while `Checks` is being settled outside the lock.
     cancel: Arc<CheckCancel>,
+    /// What its checks said, once it ended ([`Checks::late`]).
+    late: Mutex<Vec<(u64, kernel::FeatureNote)>>,
 }
 
 enum PendingState {
@@ -627,7 +698,13 @@ impl std::fmt::Debug for Pending {
 impl Pending {
     pub fn new(checks: Checks) -> Arc<Pending> {
         let cancel = checks.cancel.clone();
-        Arc::new(Pending { state: Mutex::new(PendingState::Running(checks)), settled: std::sync::Condvar::new(), retry: false, cancel })
+        Arc::new(Pending {
+            state: Mutex::new(PendingState::Running(checks)),
+            settled: std::sync::Condvar::new(),
+            retry: false,
+            cancel,
+            late: Mutex::default(),
+        })
     }
 
     /// The second try of a feature its check refused, `made` on a thread of its own: it runs, is
@@ -636,11 +713,16 @@ impl Pending {
     pub fn retry(from: usize, made: impl FnOnce() -> super::Primed + Send + 'static) -> Option<Arc<Pending>> {
         let cancel = Arc::new(CheckCancel::new());
         cancel.check_started();
-        let pending =
-            Arc::new(Pending { state: Mutex::new(PendingState::Settling), settled: std::sync::Condvar::new(), retry: true, cancel: cancel.clone() });
+        let pending = Arc::new(Pending {
+            state: Mutex::new(PendingState::Settling),
+            settled: std::sync::Condvar::new(),
+            retry: true,
+            cancel: cancel.clone(),
+            late: Mutex::default(),
+        });
         let ended = pending.clone();
         kernel::kernel_thread("feature-retry")
-            .spawn(move || {
+            .spawn(kernel::held_kernel::carrying(move || {
                 let made = kernel::guard("the second try", || Ok(cancel.stop.within(made)));
                 cancel.finished();
                 let outcome = match made {
@@ -649,9 +731,15 @@ impl Pending {
                 };
                 *ended.state.lock().unwrap_or_else(|e| e.into_inner()) = PendingState::Ended(outcome);
                 ended.settled.notify_all();
-            })
+            }))
             .ok()?;
         Some(pending)
+    }
+
+    /// What the checks of an ended batch said of the features whose results were already made, by
+    /// feature id ([`say_late`]): the same for every copy of the model that takes the outcome.
+    pub fn late(&self) -> Vec<(u64, kernel::FeatureNote)> {
+        self.late.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// This is a second try ([`Pending::retry`]) that has not ended.
@@ -720,6 +808,7 @@ impl Pending {
                 Some(Settlement::Cancelled { from }) => Outcome::Cancelled { from },
                 None => Outcome::Passed,
             };
+            *self.late.lock().unwrap_or_else(|e| e.into_inner()) = checks.late();
             let mut done = self.state.lock().unwrap_or_else(|e| e.into_inner());
             *done = PendingState::Ended(outcome.clone());
             self.settled.notify_all();
@@ -749,6 +838,7 @@ mod tests {
             failed: HashMap::new(),
             rolled_results: HashMap::new(),
             occurrence_transforms: None,
+            stood: None,
             joint_states: None,
             joints_dirty: false,
             all_joints_resolved: true,
@@ -772,6 +862,7 @@ mod tests {
             lost_projections: None,
             typed_notes: None,
             refused_faces: None,
+            tries_cut: false,
             ms: 0.0,
             state: Arc::new(ModelState::default()),
             unchecked: None,
@@ -782,6 +873,8 @@ mod tests {
 
     fn checks() -> Checks {
         Checks {
+            said: Arc::default(),
+            late: Vec::new(),
             on: true,
             most: 4,
             running: VecDeque::new(),
@@ -868,6 +961,43 @@ mod tests {
         c.refuse(1, refused.failure);
         assert!(c.refused(1).is_some() && c.refused(1).is_none());
         assert!(c.settle(true, false, &cache, &kept).is_none());
+    }
+
+    /// A check that passes without deciding everything about a body says so once: on the feature's
+    /// result made before it ended, and in its cache entry, not in those after it. What a check
+    /// dropped by a refusal before it says is said nowhere.
+    #[test]
+    fn what_a_later_check_could_not_decide_is_said_on_its_feature() {
+        let (cache, kept) = (Mutex::new(EvalCache::default()), KeptSlot(None));
+        let mut c = checks();
+        let undecided = |c: &Checks, index: usize, id: u64, r: kernel::Result<()>| {
+            let found = c.found(index, id);
+            move || {
+                later(Ok(()))()?;
+                found.put(vec!["Part".into(), "Lid".into()]);
+                r
+            }
+        };
+        let check = undecided(&c, 0, 100, Ok(()));
+        assert!(c.start(0, 100, 10, saved(), failure(), check).is_ok());
+        assert!(c.found_here(0).is_empty(), "its check runs beside the evaluation");
+        c.store(0, entry(10), &cache, &kept);
+        c.store(1, entry(11), &cache, &kept);
+        assert!(c.settle(true, false, &cache, &kept).is_none());
+        let note = kernel::FeatureNote::CheckUndecided { bodies: vec!["Part".into(), "Lid".into()] };
+        let words = "The kernel couldn't check everything on Part, Lid, so a fault there may go unnoticed";
+        assert_eq!(note.words(), words);
+        assert_eq!(c.late(), vec![(100, note)]);
+        assert!(c.late().is_empty(), "said once");
+        let warned = |key: u64| cache.lock().unwrap().state(key).unwrap().warning;
+        assert_eq!((warned(10).as_deref(), warned(11)), (Some(words), None));
+
+        let refused = undecided(&c, 2, 102, Err(KernelError::Failed("refused".into())));
+        assert!(c.start(2, 102, 12, saved(), failure(), refused).is_ok());
+        let after = undecided(&c, 3, 103, Ok(()));
+        assert!(c.start(3, 103, 13, saved(), failure(), after).is_ok());
+        assert!(matches!(c.settle(true, false, &cache, &kept), Some(Settlement::Refused(_))));
+        assert!(c.late().is_empty() && c.found_here(2).is_empty() && c.found_here(3).is_empty());
     }
 
     /// The batch counts the checks started and ended, for the operations panel's row.
@@ -1040,15 +1170,17 @@ mod tests {
         assert!(cut(Rigor::Fast, Validation::Off).0.same_shape(&off));
     }
 
-    /// A window's evaluation never builds a refused cut a second time itself: the second try runs
-    /// beside it and counts as a running check, and the evaluation that takes its outcome builds
-    /// nothing. It ends as the evaluation that waited. An edit made meanwhile stops the second try.
+    /// A window's evaluation never builds a refused cut a second time: it is not tried again beside
+    /// the window either, and the evaluation that takes the refusal builds only what comes after the
+    /// cut. It ends as the evaluation that waited.
     ///
+    /// Test change (behaviour decision 315): main tries the cut again certified beside the window.
+    /// On scx that gave the same refusal again, so there is no second try, and no edit to stop it.
     /// Test change (r45, scx PF4969): the cut is a 2 mm chamfer of the upright edge at (10, 10) of the
     /// 10 mm slit block (`refused_join`). It leaves the slit, which the check refuses. A box cut
     /// does not: scx's Boolean leaves the slit out, and the result is sound.
     #[test]
-    fn a_windows_second_try_of_a_refused_cut_is_made_beside_it() {
+    fn a_windows_refused_cut_is_not_tried_again_beside_it() {
         use super::super::Model;
         kernel::rigor::following_designs(|| {
             let mut doc = refused_join();
@@ -1084,35 +1216,25 @@ mod tests {
             }
             assert_eq!(built(&shown), 3, "each feature once");
             settled(&mut shown);
-            let mut edited = shown.clone();
-            assert!(shown.retry_beside(&doc) && shown.checking_features());
-            assert!(shown.saved(&doc).is_none(), "no model is kept while the second try runs");
-            settled(&mut shown);
-            assert!(!shown.retry_beside(&doc), "it was made: the evaluation is owed");
+            assert!(!shown.retry_beside(&doc), "the check's refusal is the answer");
             let before = built(&shown);
             shown.evaluate(&doc);
-            assert_eq!(built(&shown), before, "the evaluation only takes what was made beside it");
-            assert!(!shown.checking_features() && !shown.settle_feature_checks(false));
+            assert_eq!(built(&shown), before + 1, "the refusal is taken, and only the box after the cut built, from the block without it");
+            // The box is new, so its own check may still be running: it passes, and no refusal is owed.
+            assert!(!shown.settle_feature_checks(true) && !shown.checking_features());
             assert_eq!(outcome_of(&shown), outcome_of(&waited));
-
-            assert!(edited.retry_beside(&doc));
-            let retry = edited.feature_checks.clone().unwrap();
-            let mut shorter = (*doc).clone();
-            shorter.features.truncate(1);
-            edited.evaluate(&shorter);
-            assert!(retry.cancelled() || !retry.retrying(), "the edit stops it, or it had ended");
-            assert!(edited.results.len() == 1 && !edited.is_stale());
         });
     }
 
-    /// A fast refusal must rebuild the cut exactly once at certified rigor. The
-    /// rejected boolean must not satisfy that retry from the target's recipe cache.
+    /// A cut the check refuses is built once, at either rigor, and fails with what the check found.
     ///
+    /// Test change (behaviour decision 315): main builds it once more certified with "Certify
+    /// geometry" off.
     /// Test change (r45, scx PF4969): the cut is a 2 mm chamfer of the upright edge at (10, 10) of the
     /// 10 mm slit block (`refused_join`). It leaves the slit, which the check refuses. A box cut
     /// does not: scx's Boolean leaves the slit out, and the result is sound.
     #[test]
-    fn a_refused_cut_retries_once_and_still_refuses_the_bad_block() {
+    fn a_refused_cut_is_built_once_and_refuses_the_bad_block() {
         use super::super::Model;
         kernel::rigor::following_designs(|| {
             let mut doc = refused_join();
@@ -1132,7 +1254,7 @@ mod tests {
                 let message = m.result(cut).unwrap().error.as_deref().expect("bad cut accepted");
                 assert!(message.contains("check refuses the result"), "{message}");
                 let built = m.cache.lock().unwrap().built;
-                assert_eq!(built, if certified { 2 } else { 3 }, "one import, one cut, and only fast retries");
+                assert_eq!(built, 2, "one import and one cut");
                 let outcome = outcome_of(&m);
                 assert_eq!(&outcome, reference.get_or_insert_with(|| outcome.clone()));
             }

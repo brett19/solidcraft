@@ -19,8 +19,8 @@
 //! - A round's or chamfer's edge that solidcore cut in pieces at a wall's seam, and scx has whole,
 //!   is that whole edge ([`whole_now`]): the blend ran on along its tangent chain, over all of it.
 //!   Only where the model the release saved with the design had that piece ([`crate::saved_pieces`]).
-//!   One whose radius varies along the edge is so only where its picks are all of the edge's pieces
-//!   ([`whole_law`]).
+//!   One whose radius varies along the edge is so only where the law starts at an end of that edge
+//!   and nothing continues it ([`whole_law`]).
 //! - When what a name is on cannot be read (a feature before it fails, its body is not there, a
 //!   distance cannot be measured) and nothing else decides, it is marked [`Marked::Waiting`] with
 //!   the numberings it may have: it finds nothing until then, and every time the design opens it
@@ -32,7 +32,7 @@
 //!   only asks where the face lies ([`crate::FeatureKind::asks_where_a_face_lies`]).
 //!
 //! Only fields that hold references are read ([`visit`]), so a label spelled like a name stays. A
-//! drawing's are rewritten where they stand ([`Drawing::each_reference`]), so nothing a newer build
+//! drawing's are rewritten where they stand ([`Drawing::each_reference_mut`]), so nothing a newer build
 //! saved in it is lost.
 
 use std::cell::RefCell;
@@ -58,6 +58,8 @@ struct Reading {
     drawings: Vec<Drawing>,
     /// What to say of references that must be picked again.
     warnings: Vec<String>,
+    /// [`Document::regions_to_check`] of the design.
+    regions_to_check: crate::RegionsToCheck,
     /// A step has already brought every reference to today's numbers.
     followed: bool,
     /// The format number the design was saved with.
@@ -75,11 +77,46 @@ thread_local! {
 /// Run `upgrade` with `drawings` in reach of its steps, which rewrite the references they hold in
 /// the same step as the design's own. Gives the drawings back, and what to say of references to
 /// pick again.
-pub(crate) fn with_drawings<T>(drawings: Vec<Drawing>, upgrade: impl FnOnce() -> crate::Result<T>) -> crate::Result<(T, Vec<Drawing>, Vec<String>)> {
+pub(crate) fn with_drawings<T>(drawings: Vec<Drawing>, upgrade: impl FnOnce() -> crate::Result<T>) -> crate::Result<(T, Vec<Drawing>, ToSay)> {
     READING.with(|r| *r.borrow_mut() = Reading { drawings, ..Reading::default() });
     let done = upgrade();
     let reading = READING.with(RefCell::take);
-    done.map(|done| (done, reading.drawings, reading.warnings))
+    done.map(|done| (done, reading.drawings, ToSay { warnings: reading.warnings, regions_to_check: reading.regions_to_check }))
+}
+
+/// What the steps of an upgrade leave to say about the design.
+#[derive(Default)]
+pub(crate) struct ToSay {
+    /// Of references that must be picked again.
+    pub(crate) warnings: Vec<String>,
+    /// See [`Document::regions_to_check`].
+    pub(crate) regions_to_check: crate::RegionsToCheck,
+}
+
+impl ToSay {
+    pub(crate) fn say(self, d: &mut Document) {
+        d.load_warnings.extend(self.warnings);
+        d.regions_to_check = self.regions_to_check;
+    }
+}
+
+/// Notes that `feature` of the design being read picks the regions at the places `at` of `sketch`
+/// for want of knowing better ([`Document::regions_to_check`]). Said again, it is the same note:
+/// a step may follow the picks of one design twice ([`crate::format::typed_for_upgrade`]).
+pub(crate) fn check_regions(feature: u64, sketch: u64, at: impl IntoIterator<Item = usize>) {
+    READING.with(|r| r.borrow_mut().regions_to_check.entry(feature).or_default().regions.extend(at.into_iter().map(|place| (sketch, place))));
+}
+
+/// Notes that `feature` of the design being read makes its bodies in another order than when it was
+/// saved ([`crate::Document::regions_to_check`]), and with `unsure` that which had which name is to
+/// be checked.
+pub(crate) fn check_bodies(feature: u64, unsure: bool) {
+    READING.with(|r| {
+        let mut r = r.borrow_mut();
+        let check = r.regions_to_check.entry(feature).or_default();
+        check.names = true;
+        check.bodies |= unsure;
+    });
 }
 
 /// Says that the design being read was saved with format number `version` and the pending changes `applied`.
@@ -95,6 +132,11 @@ pub(crate) fn saved_in(version: u32, applied: Option<&[String]>) {
 /// tapered side): main asks for their edges to be picked again.
 const LAST_BEFORE_WHOLE_TAPERS: u32 = 19;
 
+/// The format number the design being read was saved with (0 where none was told).
+pub(crate) fn saved_format() -> u32 {
+    READING.with(|r| r.borrow().version)
+}
+
 /// Whether the design of this text was last saved by a build on scx: its kernel stamp names scx.
 pub(crate) fn saved_on_scx(text: &str) -> bool {
     #[derive(serde::Deserialize)]
@@ -103,7 +145,12 @@ pub(crate) fn saved_on_scx(text: &str) -> bool {
         kernel: Value,
     }
     let says = serde_json::from_str::<Says>(text).ok();
-    says.as_ref().and_then(|s| s.kernel.get("route")).and_then(Value::as_object).is_some_and(|r| r.values().any(|k| k == "scx"))
+    says.is_some_and(|s| names_scx(&s.kernel))
+}
+
+/// Whether a design's kernel stamp says that a kernel it was saved on is scx.
+pub(crate) fn names_scx(kernel: &Value) -> bool {
+    kernel.get("route").and_then(Value::as_object).is_some_and(|r| r.values().any(|k| k == "scx"))
 }
 
 /// Whether a step of this read has already brought the references to today's numbers.
@@ -146,6 +193,19 @@ fn told_face(name: &str) -> bool {
 /// face along an arc in two, both named after the first edge of the chain.
 fn piece_of_a_blend(name: &str) -> bool {
     numbered(name) && FaceName::parse(name).is_ok_and(|f| matches!(f.base, Base::Blend { .. }))
+}
+
+/// Whether `name` is on a face of a converted mesh: told by its place in a conversion that a digest
+/// of its mesh, its tolerance and the order of its faces tells from every other.
+fn of_converted_mesh(name: &str) -> bool {
+    !name.starts_with(LEGACY_MARK) && name.contains(":mesh:")
+}
+
+/// Whether the face `name` is told by a count of its feature's faces: `F2:face:4`, and also a frame
+/// member's `F2:l2:face:7`, whichever piece of it.
+fn counted(name: &str) -> bool {
+    let count = strip_piece(name).rsplit_once(":face:").filter(|(of, _)| !of.contains('(') && !of.starts_with(LEGACY_MARK));
+    count.is_some_and(|(_, count)| !count.is_empty() && count.bytes().all(|c| c.is_ascii_digit()))
 }
 
 /// Whether `name` tells a face by its place alone ([`placed_by`]).
@@ -210,7 +270,7 @@ impl Pass {
     /// leaves it.
     fn takes(self, name: &str) -> Option<(usize, &str)> {
         match self {
-            Pass::All(set) => (numbered(name) || (set == 0 && by_place(name))).then_some((set, name)),
+            Pass::All(set) => (numbered(name) || (set == 0 && (by_place(name) || of_converted_mesh(name)))).then_some((set, name)),
             Pass::Waiting => match Marked::of(name)? {
                 Marked::Waiting(set) if set < NUMBERINGS.len() => legacy_name(name).map(|bare| (set, bare)),
                 _ => None,
@@ -237,7 +297,7 @@ fn may_be_lost(text: &str) -> bool {
 fn may_hold(text: &str, pass: Pass) -> bool {
     text.contains("\\u")
         || match pass {
-            Pass::All(set) => numbered(text) || (set == 0 && by_place(text)),
+            Pass::All(set) => numbered(text) || (set == 0 && (by_place(text) || of_converted_mesh(text))),
             Pass::Waiting => text.contains("\"???"),
             Pass::Lost => may_be_lost(text),
         }
@@ -260,7 +320,8 @@ struct Saved<'a> {
     /// A pick of a round or chamfer that runs on along each edge's tangent chain.
     chained: bool,
     /// Of a face attachment, whose certificate says which face it is ([`crate::config::FaceCertificate`]):
-    /// by its place in the imported file, say. None is made on a face that only its place tells.
+    /// by its place in the imported file, say. One on a face that a count tells goes by the plane it
+    /// was saved in ([`attach_in_saved_planes`]).
     certified: bool,
     /// On another body than the one its feature changes: a trim's tool face.
     elsewhere: bool,
@@ -394,6 +455,7 @@ fn visit_object(o: &mut Map<String, Value>, key: &str, mut around: Around<'_>, f
             });
         }
     }
+    let of_edge = o.get("edge_name").and_then(Value::as_str).map(str::to_string);
     for (k, v) in o.iter_mut().filter(|(k, _)| !foreign(k)) {
         let one = match k.as_str() {
             "name" => reference,
@@ -454,6 +516,13 @@ fn visit_object(o: &mut Map<String, Value>, key: &str, mut around: Around<'_>, f
             }
             _ => {}
         }
+    }
+    // The curve of a link to one edge names that edge too, without a point of its own.
+    if let Some(was) = of_edge
+        && let Some(now) = o.get("edge_name").and_then(Value::as_str).filter(|now| *now != was && legacy_name(now).is_none()).map(str::to_string)
+        && let Some(Value::Array(curves)) = o.get_mut("curve_edges")
+    {
+        curves.iter_mut().filter(|name| name.as_str() == Some(was.as_str())).for_each(|name| *name = now.clone().into());
     }
     // The walls' names order them, and the second gives the frame's z: the same wall as before.
     let Some([a, b]) = ordered else { return };
@@ -576,9 +645,9 @@ fn holds(v: &Value, pass: Pass, walk: impl FnOnce(&mut Value, &mut dyn FnMut(Sav
 
 /// [`visit`] a drawing's references, where they stand.
 fn visit_drawing(d: &mut Drawing, f: &mut dyn FnMut(Saved<'_>)) {
-    d.each_reference(&mut |r| {
+    d.each_reference_mut(&mut |r| {
+        let at = r.near.filter(|_| r.path.is_none_or(|path| path.is_empty()));
         for name in r.names {
-            let at = r.near.filter(|_| r.path.is_empty());
             f(Saved {
                 name,
                 body: Some(r.body.as_str()),
@@ -765,6 +834,8 @@ struct Seams<'a> {
     before: u64,
     /// The edges, without their pieces, that a pick was found to be a seam's piece of.
     found: RefCell<BTreeSet<String>>,
+    /// Where the one pick of a round whose radius varies is ([`whole_law`]).
+    alone: Option<Vec3>,
 }
 
 /// What the name of `r` is today.
@@ -838,7 +909,19 @@ fn under_point(states: &States<'_>, r: &Follow<'_>, places: &Places, along_piece
     if owners.iter().any(|b| b.body.is_mesh()) {
         return Now::Kept;
     }
-    let Some(on) = names_at(&owners, r, at, edge, piece_of_a_blend(r.name)).filter(|_| !states.spoilt(r)) else { return Now::Wait };
+    let Some(mut on) = names_at(&owners, r, at, edge, piece_of_a_blend(r.name)).filter(|_| !states.spoilt(r)) else { return Now::Wait };
+    // A body that later features made altogether has no face of an earlier one: a peg that stands on
+    // the picked point, where the pick names no body, is not what was picked.
+    if on.len() > 1 {
+        let earlier: Vec<&ModelBody> = owners.iter().copied().filter(|b| !made_after(b, places, &wanted)).collect();
+        if earlier.len() < owners.len() {
+            let Some(there) = names_at(&earlier, r, at, edge, piece_of_a_blend(r.name)) else { return Now::Wait };
+            on = there;
+        }
+    }
+    if edge && on.len() > 1 {
+        without_seams(&mut on, r.name);
+    }
     let mut on = on.into_iter();
     let (Some(now), None) = (on.next(), on.next()) else { return Now::PickAgain };
     // An end of a coil is one face in both kernels, so its edges are whole in both.
@@ -848,6 +931,15 @@ fn under_point(states: &States<'_>, r: &Follow<'_>, places: &Places, along_piece
         return Now::PickAgain;
     }
     if now == r.name { Now::Kept } else { Now::Named(now) }
+}
+
+/// Whether features after the last of `wanted` made every face of `b`.
+fn made_after(b: &ModelBody, places: &Places, wanted: &BTreeSet<u64>) -> bool {
+    let place = |f: &u64| places.order.get(f).copied();
+    let Some(last) = wanted.iter().filter_map(place).max() else { return false };
+    let names = face_names(b);
+    let later = |name: &String| makers_of(name).is_some_and(|of| !of.is_empty() && of.iter().all(|f| place(f).is_some_and(|at| at > last)));
+    !names.is_empty() && names.iter().all(later)
 }
 
 /// Today's name of the face `r`, which a build marked to be picked again after looking for it on
@@ -894,9 +986,26 @@ fn names_at(bodies: &[&ModelBody], r: &Follow<'_>, at: Vec3, edge: bool, exactly
     Some(on)
 }
 
+/// The names of the edges of `bodies` that the point `at` of `r` lies on within a saved point's
+/// rounding; `None` where that could not be measured.
+fn edges_exactly_at(bodies: &[&ModelBody], r: &Follow<'_>, at: Vec3) -> Option<BTreeSet<String>> {
+    let mut on = BTreeSet::new();
+    for b in bodies {
+        let (p, reach) = ((r.frame)(b, at)?, crate::name_lookup::saved_point_tolerance(b));
+        for (i, name) in edge_names(b).iter().enumerate() {
+            if solidcraft_kernel::edge_closest_point(&b.body, i, p).ok()??.dist(p) <= reach {
+                on.insert(name.clone());
+            }
+        }
+    }
+    Some(on)
+}
+
 /// The piece of an edge that the pick `r`, saved on solidcore, is of, where its number gives another
 /// one (`now`) that its point is not on (decision 192): the one edge the point is on, if that is a
-/// piece of the same edge. `None` where the point agrees with the number, or tells nothing.
+/// piece of the same edge, or an edge named the same but for the numbers in its faces' names (the
+/// walls of a thickened sheet are named after the sheet's numbered edges). `None` where the point
+/// agrees with the number, or tells nothing.
 fn sibling_at_point(states: &States<'_>, r: &Follow<'_>, now: &Now) -> Option<String> {
     let given = match now {
         Now::Kept => r.name,
@@ -909,7 +1018,28 @@ fn sibling_at_point(states: &States<'_>, r: &Follow<'_>, now: &Now) -> Option<St
     }
     let mut on = names_at(&owners, r, r.at?, true, false)?.into_iter();
     let (at_point, None) = (on.next()?, on.next()) else { return None };
-    (at_point != given && strip_edge_piece(&at_point) == strip_edge_piece(given)).then_some(at_point)
+    let same = || strip_edge_piece(&at_point) == strip_edge_piece(given) || crate::name_lookup::same_but_for_numbers(&at_point, given);
+    (at_point != given && same()).then_some(at_point)
+}
+
+/// Leaves the edges `on` a point without the seams among them, where the edge `name` tells of lies
+/// between two faces: a closed edge's saved point is its start, and the seams of the round faces it
+/// lies between can end there (two crossing tori). A seam has one face on both its sides, so it is not
+/// that edge. Only where what is left is one edge between faces that the same features made;
+/// otherwise all stay, and the point tells nothing.
+fn without_seams(on: &mut BTreeSet<String>, name: &str) {
+    let makers = |name: &str| {
+        let mut makers: Vec<BTreeSet<u64>> = EdgeName::parse(name).ok()?.faces.iter().map(own_makers).collect();
+        makers.sort();
+        Some(makers)
+    };
+    let Some(wanted) = makers(name).filter(|faces| faces.len() == 2) else { return };
+    let mut between = on.iter().filter(|now| makers(now).is_none_or(|faces| faces.len() != 1));
+    if let (Some(only), None) = (between.next().cloned(), between.next())
+        && makers(&only).as_ref() == Some(&wanted)
+    {
+        *on = BTreeSet::from([only]);
+    }
 }
 
 /// Whether the edge or face called `now`, that the point of `r` is on, may be what the last of the
@@ -929,6 +1059,12 @@ fn made_there(states: &States<'_>, r: &Follow<'_>, places: &Places, (now, at, ed
     let before = || {
         let st = (states.before)(*last)?;
         let bodies: Vec<&ModelBody> = st.bodies.iter().filter(|b| (r.owner)(b) && !b.body.is_mesh()).collect();
+        // A point just on the edge now, within a saved point's rounding, was on no edge that only
+        // came within a pick's reach of it: a sheet unfolded lies beside where it is folded.
+        let own: Vec<&ModelBody> = states.own.bodies.iter().filter(|b| (r.owner)(b) && !b.body.is_mesh()).collect();
+        if edge && edges_exactly_at(&own, r, at)?.contains(now) {
+            return edges_exactly_at(&bodies, r, at);
+        }
         names_at(&bodies, r, at, edge, false)
     };
     of.contains(last) || before().is_some_and(|on| on.is_empty() || (!edge && places.longer.contains(last) && on.len() == 1 && on.contains(now)))
@@ -961,12 +1097,13 @@ fn told_of(name: &str) -> Option<BTreeSet<u64>> {
 /// The features that made what `name` names: [`told_of`] without the faces around a piece, which only
 /// say which piece it is, as made by any feature since.
 fn makers_of(name: &str) -> Option<BTreeSet<u64>> {
-    let read = EdgeName::parse(name).ok()?;
-    let own = |f: &FaceName| {
-        let copies = f.suffixes.iter().filter(|s| matches!(s, Suffix::Copy { .. })).cloned().collect();
-        FaceName { base: f.base.clone(), suffixes: copies }.features()
-    };
-    Some(read.faces.iter().flat_map(own).map(|f| f.0).collect())
+    Some(EdgeName::parse(name).ok()?.faces.iter().flat_map(own_makers).collect())
+}
+
+/// The features that made the face `f`, without those of the faces around it that say which piece it is.
+fn own_makers(f: &FaceName) -> BTreeSet<u64> {
+    let copies = f.suffixes.iter().filter(|s| matches!(s, Suffix::Copy { .. })).cloned().collect();
+    FaceName { base: f.base.clone(), suffixes: copies }.features().into_iter().map(|f| f.0).collect()
 }
 
 /// A name no numbering has, looked for by its faces and its point, as a lookup finds a name whose
@@ -1077,7 +1214,7 @@ fn whole_now(states: &States<'_>, r: &Follow<'_>) -> Option<String> {
         for (i, faces) in b.edge_view().edge_faces.iter().enumerate() {
             let between = matches!(faces.as_slice(), &[a, c] if (a as usize, c as usize) == (f.min(g), f.max(g)));
             if between && pick_on_edge(b, i, p)? {
-                if !seams.saved.has_piece(seams.blend, seams.before, &b.name, &read.faces) {
+                if !seams.saved.has_piece(seams.blend, seams.before, &b.name, &read.faces, seams.alone) {
                     return None;
                 }
                 on.push(names.get(i)?.clone());
@@ -1087,18 +1224,22 @@ fn whole_now(states: &States<'_>, r: &Follow<'_>) -> Option<String> {
     <[String; 1]>::try_from(on).ok().map(|[name]| name)
 }
 
-/// The one edge, by its name today, that the picks of the fillet `slot` are together, where its
-/// radius varies along it and solidcore had it in pieces at a wall's seam (the exception of decision
-/// 151). The release laid the law once along the pieces, joined as one tangent chain, from the end
-/// nearest its start. Along the whole edge it is laid the same where:
+/// The one edge, by its name today, that the picks of the fillet `slot` are on, where its radius
+/// varies along it and solidcore had it in pieces at a wall's seam (the exception of decision 151).
+/// With the chain switch on, the law is laid once along the pieces joined as one tangent chain, from
+/// the end nearest its start, whichever of them are picked. Along the whole edge it is laid the same
+/// where:
 /// - the chain switch is on (off, the release laid the law along each piece by itself);
-/// - each pick is a seam's piece of the same edge ([`whole_now`]), and they are every piece the
-///   release had of it, only one of its two walls being in pieces;
+/// - each pick is a seam's piece of the same edge ([`whole_now`]), only one of whose two walls was
+///   in pieces;
 /// - that edge has two ends, the law's start is at one of them, and no other edge continues it, so
 ///   the run is that edge and its direction is told.
 ///
-/// `None` for everything else, which asks for its edges again: a piece missing, a start between the
-/// ends, a closed rim, several edges under one law.
+/// A release could fail along the chain, round the one piece picked alone, and say so. That round is on
+/// the whole edge as well, as its setting asks: the part changes, and the design says so as it opens.
+///
+/// `None` for everything else, which asks for its edges again: a start between the ends, a closed
+/// rim, several edges under one law.
 fn whole_law(slot: &Value, states: &States<'_>, seams: &Seams<'_>, gone_since: &dyn Fn(u64) -> bool) -> Option<String> {
     let text = |key: &str| slot.pointer(key).and_then(Value::as_str);
     let list = |key: &str| slot.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
@@ -1112,15 +1253,17 @@ fn whole_law(slot: &Value, states: &States<'_>, seams: &Seams<'_>, gone_since: &
     if names.len() != picks.len() {
         return None;
     }
+    let alone = match picks.as_slice() {
+        [pick] => Some(*pick),
+        _ => None,
+    };
+    let seams = &Seams { saved: seams.saved, blend: seams.blend, before: seams.before, found: RefCell::default(), alone };
     let owner = |b: &ModelBody| text("/body").is_none_or(|o| b.name == o);
     let mut whole: BTreeSet<String> = BTreeSet::new();
-    let (mut pieces, mut faces) = (BTreeSet::new(), BTreeSet::new());
     for (&name, &at) in names.iter().zip(&picks) {
         let r = Follow { owner: &owner, name, at: Some(at), frame: &|_, p| Some(p), own_rules: false, seams: Some(seams), gone_since };
         whole.insert(whole_now(states, &r)?);
-        let read = EdgeName::parse(name).ok().filter(|read| read.tie.is_none())?;
-        faces.extend(read.faces.iter().map(ToString::to_string));
-        pieces.insert(name);
+        EdgeName::parse(name).ok().filter(|read| read.tie.is_none())?;
     }
     let [whole] = <[String; 1]>::try_from(whole.into_iter().collect::<Vec<_>>()).ok()?;
     let mut edges = states.own.bodies.iter().filter(|b| owner(b) && !b.body.is_mesh()).flat_map(|b| {
@@ -1128,11 +1271,11 @@ fn whole_law(slot: &Value, states: &States<'_>, seams: &Seams<'_>, gone_since: &
         (0..named.len()).filter(|i| named.get(*i) == Some(&whole)).map(|i| (b, i)).collect::<Vec<_>>()
     });
     let (Some((b, edge)), None) = (edges.next(), edges.next()) else { return None };
-    // One wall whole and the other in as many pieces as were picked: the pieces are the whole edge.
+    // One wall whole and the other in pieces: the run along the pieces is the whole edge.
     let read = EdgeName::parse(names.first()?).ok()?;
-    let had = seams.saved.pieces_of(seams.blend, seams.before, &b.name, &read.faces);
+    let had = seams.saved.pieces_of(seams.blend, seams.before, &b.name, &read.faces, seams.alone);
     let one_wall = read.faces.iter().any(|f| had.iter().filter(|h| strip_piece(h) == strip_piece(&f.to_string())).count() == 1);
-    if !one_wall || had.len() != pieces.len() + 1 || had.iter().map(ToString::to_string).collect::<BTreeSet<_>>() != faces {
+    if !one_wall {
         return None;
     }
     let at_start = |v: u32| b.body.vertex_point(v as usize).map(|p| p.dist(start) <= pick_reach(b));
@@ -1242,6 +1385,40 @@ fn follow_parts(numbers: &[&Numbers], states: &States<'_>, name: &str, depth: us
     }
     edge.faces.sort_by_cached_key(ToString::to_string);
     Now::Named(edge.to_string())
+}
+
+/// A round's or chamfer's pick that was found to be a seam's piece of an edge that is whole now
+/// ([`whole_now`]): the feature, and the edge as it was picked. With it, the edge's name today.
+type Widened = BTreeMap<(u64, String), EdgeName>;
+
+/// The name today of the face that a round or chamfer made on an edge picked in pieces, where the
+/// pick `r` is saved on the face by the picked piece (`F3:blend(F1:side#1|F1:top)`): solidcore made
+/// the faces of a chain on each of its edges, or one face named after the edge picked, and scx makes
+/// one on the whole edge. Only by the very name of an edge in `widened`, where one face is on that
+/// edge, whole, and the saved point is on it. A face named after another piece of the edge, which was
+/// not picked, may have been another part of it, and is asked for again.
+fn blend_on_whole_edge(states: &States<'_>, r: &Follow<'_>, widened: &Widened) -> Option<String> {
+    let on_edge = |name: &str| {
+        let FaceName { base: Base::Blend { feature, rounds: Rounds::Edge(edge) }, suffixes } = FaceName::parse(name).ok()? else { return None };
+        suffixes.is_empty().then_some((feature.0, *edge))
+    };
+    let (feature, picked) = on_edge(r.name)?;
+    let whole = widened.get(&(feature, picked.to_string()))?;
+    let mut made: Vec<String> = Vec::new();
+    for b in states.own.bodies.iter().filter(|b| (r.owner)(b) && !b.body.is_mesh()) {
+        for (i, name) in face_names(b).iter().enumerate() {
+            // A piece of it counts too: the face is not whole then.
+            if on_edge(strip_piece(name)).is_none_or(|(of, edge)| of != feature || edge.faces != whole.faces) {
+                continue;
+            }
+            let p = (r.frame)(b, r.at?)?;
+            if on_edge(name).is_none() || witness(b, Entity::Face(i), p) != Witness::On {
+                return None;
+            }
+            made.push(name.clone());
+        }
+    }
+    <[String; 1]>::try_from(made).ok().map(|[name]| name)
 }
 
 /// A design's timeline, evaluated as far as it is asked for, whatever its history marker: a
@@ -1382,7 +1559,8 @@ fn rewrite(
 ) -> crate::Result<Option<Model>> {
     let mut holding: Vec<usize> = Vec::new();
     for (i, part) in design.features.iter().enumerate() {
-        if may_hold(part, pass) && holds(&DesignText::value(part)?, pass, |v, f| visit_feature(v, &[], f)) {
+        let attached = pass == Pass::All(0) && part.contains("\"anchor\"") && part.contains(":face:");
+        if attached || (may_hold(part, pass) && holds(&DesignText::value(part)?, pass, |v, f| visit_feature(v, &[], f))) {
             holding.push(i);
         }
     }
@@ -1466,7 +1644,9 @@ fn rewrite(
         .collect();
     let lifted: RefCell<Option<Timeline>> = RefCell::default();
     let mut own = Timeline::new(doc);
+    let conversions = Conversions::default();
     let mut learnt = 0;
+    let widened: RefCell<Widened> = RefCell::default();
     let mut stops = holding;
     if !sections.is_empty() || !drawn.is_empty() {
         stops.push(end);
@@ -1521,7 +1701,9 @@ fn rewrite(
         let doc = &own.doc;
         let ids = (doc.features.get(index), index.checked_sub(1).and_then(|i| doc.features.get(i)));
         let seams = match (saved.as_deref(), ids) {
-            (Some(saved), (Some(blend), Some(before))) => Some(Seams { saved, blend: blend.id, before: before.id, found: RefCell::default() }),
+            (Some(saved), (Some(blend), Some(before))) => {
+                Some(Seams { saved, blend: blend.id, before: before.id, found: RefCell::default(), alone: None })
+            }
             _ => None,
         };
         // What a design holds is numbered in the order it is made, and a number is not used again.
@@ -1551,7 +1733,7 @@ fn rewrite(
         let mut one = |what: &str, s: Saved<'_>| {
             let seams = seams.as_ref().filter(|_| s.chained);
             let certified = s.certified;
-            let unsure = |set: usize, bare: &str| set == 0 && !certified && places.unsure(bare);
+            let unsure = |set: usize, bare: &str| set == 0 && !certified && (places.unsure(bare) || conversions.same(&states, doc, bare));
             let taken = if beside.get() { None } else { pass.takes(s.name).filter(|(set, bare)| numbered(bare) || unsure(*set, bare)) };
             if taken.is_none() && !(beside.get() && seams.is_some()) {
                 return;
@@ -1620,6 +1802,9 @@ fn rewrite(
                 && whole_now(&states, &pick).as_ref() == Some(name)
             {
                 seams.found.borrow_mut().insert(strip_edge_piece(&bare));
+                if let (Ok(picked), Ok(whole)) = (EdgeName::parse(&bare), EdgeName::parse(name)) {
+                    widened.borrow_mut().insert((seams.blend, picked.to_string()), whole);
+                }
             }
             // The kernels number the pieces of an edge differently: the point says which was picked.
             let sibling = || pick.at.filter(|_| set == 0 && !certified && !told_face(&bare)).and_then(|_| sibling_at_point(&states, &pick, &now));
@@ -1627,6 +1812,10 @@ fn rewrite(
             // A face whose number says nothing is still the one its point is on.
             let place = set == 0 && !certified && told_face(&bare) && (by_place(&bare) || (asks_where && piece_of_a_blend(&bare)));
             let now = if now == Now::PickAgain && place { under_point(&states, &pick, &places, false) } else { now };
+            let now = match now {
+                Now::PickAgain => blend_on_whole_edge(&states, &pick, &widened.borrow()).map_or(Now::PickAgain, Now::Named),
+                now => now,
+            };
             let now = match now {
                 Now::Kept => bare,
                 Now::Named(now) => now,
@@ -1649,9 +1838,19 @@ fn rewrite(
         };
         if index < end {
             let (what, picks) = own.doc.features.get(index).map(|f| (f.name.clone(), faces_at(&f.kind))).unwrap_or_default();
-            let (mut turned, mut whole) = (false, None);
+            let (mut turned, mut whole, mut attached) = (false, None, false);
+            let in_plane = |plane: &crate::PlaneRef| {
+                let crate::PlaneRef::Face { plane, at, anchor: Some(anchor), .. } = plane else { return None };
+                let name = &anchor.target.name;
+                if of_converted_mesh(name) && !conversions.same(&states, doc, name) {
+                    return None;
+                }
+                let body = state.body(&anchor.target.body).filter(|b| !failing(None, b))?;
+                doc.counted_face_in_plane(anchor, doc.features.get(index)?.component, &state, body, (plane, *at))
+            };
             design.edit(index, |slot| {
                 let held = kept_walls(slot);
+                attached = pass == Pass::All(0) && attach_in_saved_planes(slot, &in_plane);
                 along_piece.set(slot.as_object().and_then(runs_on) == Some(false));
                 // One law along all the pieces of an edge is that edge's, picked once.
                 whole = seams.as_ref().and_then(|s| whole_law(slot, &states, s, &gone_since));
@@ -1676,7 +1875,7 @@ fn rewrite(
             if turned {
                 warnings.push(older_reader(&what));
             }
-            changed |= whole.is_some();
+            changed |= whole.is_some() || attached;
             if changed && let Some(Ok(mut feature)) = design.features.get(index).map(|part| crate::format::typed_feature(part)) {
                 // Marked on the document alone, as reading marks it.
                 if let Some(marked) = own.doc.features.get(index) {
@@ -1712,6 +1911,74 @@ fn rewrite(
         }
     }
     Ok(Some(own.model))
+}
+
+/// Names anew each face attachment in `v` whose face a count tells ([`counted`]), where `face` gives
+/// the face it is on ([`Document::counted_face_in_plane`]). Gives whether it named any.
+fn attach_in_saved_planes(v: &mut Value, face: &dyn Fn(&crate::PlaneRef) -> Option<(String, String)>) -> bool {
+    match v {
+        // `|`, not `||` or `Iterator::any`: those stop at the first one named, and each has to be.
+        Value::Array(a) => a.iter_mut().fold(false, |any, v| any | attach_in_saved_planes(v, face)),
+        Value::Object(o) => {
+            let told = o.get("anchor").and_then(|a| a.pointer("/target/name")).and_then(Value::as_str);
+            if told.is_some_and(counted)
+                && let Ok(plane) = serde_json::from_value::<crate::PlaneRef>(Value::Object(o.clone()))
+                && let Some((name, target)) = face(&plane)
+            {
+                if let Some(held) = o.get_mut("name") {
+                    *held = name.into();
+                }
+                if let Some(held) = o.get_mut("anchor").and_then(|a| a.pointer_mut("/target/name")) {
+                    *held = target.into();
+                }
+                return true;
+            }
+            o.values_mut().fold(false, |any, v| any | attach_in_saved_planes(v, face))
+        }
+        _ => false,
+    }
+}
+
+/// The digests solidcore gave the Convert Mesh features of a design ([`crate::lineage::digests_on_solidcore`]),
+/// each worked out once.
+#[derive(Default)]
+struct Conversions(RefCell<HashMap<u64, Option<[String; 2]>>>);
+
+impl Conversions {
+    /// Whether `name` is on faces of converted meshes, each saved on solidcore from the mesh and the
+    /// tolerance that its feature has here. An edit of either since makes other faces, and a name
+    /// that says what a reduced or repaired mesh was made from goes by that
+    /// ([`crate::name_lookup::reconverted_face_on`]).
+    fn same(&self, states: &States<'_>, doc: &Document, name: &str) -> bool {
+        if !of_converted_mesh(name) {
+            return false;
+        }
+        let Ok(read) = EdgeName::parse(name) else { return false };
+        let mut found = false;
+        for face in &read.faces {
+            let Some((digest, inputs)) = crate::name_lookup::conversion_of(face) else { continue };
+            let Some(feature) = face.made_by().filter(|_| inputs.is_none()).map(|f| f.0) else { return false };
+            let mut known = self.0.borrow_mut();
+            let digests = known.entry(feature).or_insert_with(|| Self::digests(states, doc, feature));
+            if !digests.as_ref().is_some_and(|digests| digests.iter().any(|d| d == digest)) {
+                return false;
+            }
+            found = true;
+        }
+        found
+    }
+
+    fn digests(states: &States<'_>, doc: &Document, feature: u64) -> Option<[String; 2]> {
+        let crate::FeatureKind::MeshConvert { body, tolerance, method: crate::MeshConvertMethod::Standard, repair: false, .. } =
+            &doc.feature(feature)?.kind
+        else {
+            return None;
+        };
+        let before = (states.before)(feature)?;
+        let (positions, triangles) = before.bodies.iter().find(|b| &b.name == body)?.body.triangle_mesh()?;
+        let tolerance = crate::eval::val(&doc.param_values().0, tolerance, crate::expr::Kind::Length).ok()?;
+        Some(crate::lineage::digests_on_solidcore(positions, triangles, tolerance))
+    }
 }
 
 /// The marks reading gives a feature's kind and no step does, of `marked` on `kind`, the same

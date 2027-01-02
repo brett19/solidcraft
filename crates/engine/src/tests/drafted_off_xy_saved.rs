@@ -224,11 +224,11 @@ fn a_fillet_lost_with_a_bump_is_suppressed_in_a_design_edited_meanwhile() {
 /// back, 0.70.0 refused it because the side already leans, and saved the cube with Lean alone.
 ///
 /// A side leaning `a` about z = 0 takes a wedge 20 wide, 20 high and `20 tan a` deep off the cube:
-/// `4000 tan a`. The design opens as saved (5°), says that Block came out differently and keeps it,
-/// and Undo shows the side at 5° + 3° = 8° with no step failing.
+/// `4000 tan a`. The design opens as saved (5°), then shows the side at 5° + 3° = 8° with no step
+/// failing, the note naming the draft, and Undo shows it as saved.
 ///
-/// Test change (r45, behaviour decision 95): a draft's angle is measured from the pull direction, whatever
-/// the face leaned before, so Lean More leaves the side at its own 3°.
+/// Beyond main's test: it keeps adding its angle after an edit before it and one of its own (behaviour
+/// decision 262). The block 24 high is 9600 mm3, its side `a` over takes `20 x 24 x 24 / 2 x tan a`.
 #[test]
 fn a_draft_of_a_leaning_side_refused_by_0_70_0_builds_when_opened() {
     let leaning = |degrees: f64| 8000.0 - 4000.0 * degrees.to_radians().det_tan();
@@ -241,11 +241,85 @@ fn a_draft_of_a_leaning_side_refused_by_0_70_0_builds_when_opened() {
     };
     holds(&mut s, "shown as saved", 5.0);
     let said = s.settle_recheck(true).join(" ");
-    assert!(said.contains("Block came out differently") && said.contains("Undo shows the rebuilt one"), "{said}");
+    crate::tests::rebuilt_then_undone(&mut s, &said, "Block");
     holds(&mut s, "kept as saved", 5.0);
-    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "edit.redo", json!({}));
     assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
-    holds(&mut s, "rebuilt", 3.0);
+    holds(&mut s, "rebuilt", 8.0);
+    let taller = |degrees: f64| 9600.0 - 5760.0 * degrees.to_radians().det_tan();
+    for (feature, set, want) in [("Box1", json!({"height": "24"}), taller(8.0)), ("Lean More", json!({"angle": "4 deg"}), taller(9.0))] {
+        run(&mut s, "timeline.edit", json!({"feature": feature, "set": set}));
+        let now = body_volumes(&mut s);
+        assert!(matches!(&now[..], [(_, v)] if (v - want).abs() < 1e-6), "{feature} edited: {now:?}, not {want}");
+    }
+}
+
+/// Behaviour decision 262: a cube of 20 mm, its side at x = 20 drafted 5° about z = 0 and then 3°. A side
+/// leaning `a` takes `20 x h x h / 2 x tan a` off a block `h` high. The second draft adds to the first,
+/// 5° + 3° = 8°, made here or saved on solidcore. One of our builds on scx before the decision meant 3°,
+/// and its design keeps that. Each stays so after the block is made 24 high, the angle edited to 4, and the
+/// draft made again with 3. A draft added to any of them is a new one and adds its own angle. 0° is refused,
+/// but in our builds' own draft, where it stands the side upright.
+#[test]
+fn a_draft_on_a_leaning_side_adds_its_angle_but_in_a_design_of_our_earlier_builds() {
+    let holds = |s: &mut Session, when: &str, high: f64, degrees: f64| {
+        let want = 400.0 * high - 10.0 * high * high * degrees.to_radians().det_tan();
+        let now = body_volumes(s);
+        assert!(matches!(&now[..], [(_, v)] if (v - want).abs() < 1e-6), "{when}: {now:?}, not {want}");
+    };
+    let more = |angle: f64| json!({"faces": [[20, 10, 0.1]], "angle": angle, "neutral": "XY"});
+    let again = |angle: f64| json!({"feature": "Lean More", "command": "solid.draft", "params": more(angle)});
+    let refused = |s: &mut Session, command: &str, p: Value| {
+        let e = s.execute(command, &p).unwrap_err().to_string();
+        assert!(e.contains("draft angle must be between −90° and 90°, and not 0°"), "{command}: {e}");
+    };
+    let mut made = Session::default();
+    run(&mut made, "solid.box", json!({"length": 20, "width": 20, "height": 20, "body_name": "Block", "name": "Cube"}));
+    run(&mut made, "solid.draft", json!({"faces": [[20, 10, 10]], "angle": 5, "neutral": "XY", "name": "Lean"}));
+    holds(&mut made, "the first draft", 20.0, 5.0);
+    let mut second = more(3.0);
+    second["name"] = json!("Lean More");
+    run(&mut made, "solid.draft", second);
+    holds(&mut made, "made here", 20.0, 8.0);
+    refused(&mut made, "solid.draft", more(0.0));
+    refused(&mut made, "timeline.redefine", again(0.0));
+    holds(&mut made, "after two refusals", 20.0, 8.0);
+    assert!(!made.doc.to_json().contains("from_pull"), "a new draft writes no mark");
+    let open = |text: &str| Session::new(solidcraft_doc::Document::from_json(text).unwrap());
+    // Saved by this build, which stamps it scx as our earlier builds did: they lack the change's name.
+    let mut now: Value = serde_json::from_str(&made.doc.to_json()).unwrap();
+    now["kernel"] = json!({"route": {"*": "scx"}});
+    holds(&mut open(&now.to_string()), "saved and opened here", 20.0, 8.0);
+    for (kernel, had) in [(Some("scx"), 0.0), (Some("solidcore"), 5.0), (None, 5.0)] {
+        let mut file: Value = serde_json::from_str(&made.doc.to_json()).unwrap();
+        file["format_pending"].as_array_mut().unwrap().retain(|n| n != "draft-from-pull");
+        file.as_object_mut().unwrap().remove("kernel");
+        if let Some(kernel) = kernel {
+            file["kernel"] = json!({"route": {"*": kernel}});
+        }
+        let mut s = open(&file.to_string());
+        holds(&mut s, &format!("{kernel:?}"), 20.0, had + 3.0);
+        // Saved now, each draft says it itself, whoever's stamp the file has.
+        let mut saved: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+        saved["kernel"] = json!({"route": {"*": "scx"}});
+        holds(&mut open(&saved.to_string()), &format!("{kernel:?}, saved again"), 20.0, had + 3.0);
+        run(&mut s, "timeline.edit", json!({"feature": "Cube", "set": {"height": "24"}}));
+        holds(&mut s, &format!("{kernel:?}, the block 24 high"), 24.0, had + 3.0);
+        run(&mut s, "timeline.edit", json!({"feature": "Lean More", "set": {"angle": "4 deg"}}));
+        holds(&mut s, &format!("{kernel:?}, edited to 4"), 24.0, had + 4.0);
+        run(&mut s, "timeline.redefine", again(3.0));
+        holds(&mut s, &format!("{kernel:?}, made again with 3"), 24.0, had + 3.0);
+        run(&mut s, "solid.draft", more(2.0));
+        holds(&mut s, &format!("{kernel:?}, a new draft on it"), 24.0, had + 5.0);
+        refused(&mut s, "solid.draft", more(0.0));
+        let mut s = open(&file.to_string());
+        if kernel == Some("scx") {
+            run(&mut s, "timeline.redefine", again(0.0));
+            holds(&mut s, "our own draft made again with 0", 20.0, 0.0);
+        } else {
+            refused(&mut s, "timeline.redefine", again(0.0));
+        }
+    }
 }
 
 /// A side drawn as a spline through 40 points on a straight 900 mm line, 19 m from the origin and
@@ -319,6 +393,32 @@ fn a_feature_refused_at_a_narrow_bump_names_it() {
         let refused = s.execute(id, &params).map(|_| ()).unwrap_err().to_string();
         assert!(refused.contains(reason) && !refused.contains("narrow bump"), "{id}: {refused}");
     }
+}
+
+/// The port's own part of [`a_feature_refused_at_a_narrow_bump_names_it`]: a size too large for the part,
+/// which straightening the side doesn't help, is refused beside a narrow bump without the note on it,
+/// as main refuses it; a round along the bump itself, on the same part, still has the note.
+///
+/// The part is 8 x 4 x 10, the bump on its side y = 0 at x = 2.84, hollowed from below to z = 9 with walls
+/// of 0.5: the round of the upright edge at (8, 0) uncovers the hollow's corner (7.5, -0.5) where
+/// sqrt2 (r - 0.5) = r, r = 1.707. Its side moved in 5 has the part's 4 behind it.
+#[test]
+fn a_size_too_large_beside_a_narrow_bump_is_refused_without_naming_the_bump() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+    let points: Vec<[f64; 2]> = (0..=200).map(|i| [f64::from(i) * 0.04, if i == 71 { 0.3 } else { 0.0 }]).collect();
+    run(&mut s, "sketch.spline.control_point", json!({"points": points}));
+    run(&mut s, "sketch.line", json!({"points": [[8, 0], [8, -4], [0, -4], [0, 0]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 10}));
+    let refused = |s: &mut Session, id: &str, params: Value| s.execute(id, &params).map(|_| ()).unwrap_err().to_string();
+    let moved = refused(&mut s, "solid.offset_face", json!({"faces": [[5, 0, 5]], "distance": -5}));
+    assert!(moved.contains("the face moves in too far") && !moved.contains("narrow bump"), "{moved}");
+    run(&mut s, "solid.box", json!({"corner": [0.5, -3.5, -1], "length": 7, "width": 3, "height": 10, "operation": "cut"}));
+    let opens = refused(&mut s, "solid.fillet", json!({"edges": [[8, 0, 5]], "radius": 1.9}));
+    assert!(opens.contains("the blend would break through a wall into the hollow behind it") && !opens.contains("narrow bump"), "{opens}");
+    let along = refused(&mut s, "solid.fillet", json!({"edges": [[5, 0, 10]], "radius": 3}));
+    assert!(along.contains("The flat side at (2.840, 0.000, 5.000) has a narrow bump"), "{along}");
 }
 
 /// The port's own part of [`a_feature_refused_at_a_narrow_bump_names_it`]: a refusal in this
@@ -397,9 +497,9 @@ fn a_tapered_thin_extrude_refused_by_0_69_0_builds_when_opened() {
     assert!(rel(volume(&mut opened), plate) < 1e-9, "shown as 0.69.0 saved it: {}", volume(&mut opened));
     assert!(opened.model.results.iter().any(|r| r.name == "U" && r.error.is_some()), "0.69.0 refused the extrude");
     let said = opened.settle_recheck(true).join(" ");
-    assert!(said.contains("Plate came out differently"), "{said}");
+    crate::tests::rebuilt_then_undone(&mut opened, &said, "Plate");
     assert!(rel(volume(&mut opened), plate) < 1e-9, "kept as saved: {}", volume(&mut opened));
-    run(&mut opened, "edit.undo", json!({}));
+    run(&mut opened, "edit.redo", json!({}));
     assert!(opened.model.results.iter().all(|r| r.error.is_none()), "{:?}", opened.model.results);
     assert!(rel(volume(&mut opened), rebuilt) < 1e-9, "rebuilt: {} against {rebuilt}", volume(&mut opened));
 }

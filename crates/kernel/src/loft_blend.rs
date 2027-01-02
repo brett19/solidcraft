@@ -78,6 +78,7 @@ const ROWS_PER_SOLVE: usize = 16;
 /// [`MAX_BLEND_STATIONS`], a frame that is not finite or a `leave` with no direction, a crown
 /// outside its range, and two neighbouring sections that meet at a station (no room for a blend).
 pub fn loft_blend(sections: &[Vec<Frame>], orders: [Continuity; 2], crown: [f64; 2], samples: usize) -> Result<Body> {
+    crate::route::scx_makes(solidcraft_kernel_api::OpKind::Loft)?;
     for g in orders {
         g.built_by(crate::continuity_order::Construction::Bridge)?;
     }
@@ -137,9 +138,8 @@ pub fn section_frames(body: &Body, edges: &[Vec3], leave: Vec3, stations: usize)
     }
     let Some((score, face)) = best else {
         // Main makes the loft in strips there, one along each face (its #41717).
-        return Err(crate::route::unported(
-            crate::scx::gaps::Gap::CurveSheetTools,
-            "a loft that leaves picked edges smoothly where they run along several faces: pick edges along one face, or use g0 continuity (PF11634)",
+        return Err(crate::route::not_yet(
+            "a loft that leaves picked edges smoothly where they run along several faces: pick edges along one face, or use g0 continuity",
         ));
     };
     if score < 0.2 {

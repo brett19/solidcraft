@@ -344,6 +344,12 @@ impl<'a> Query<'a> {
         self.ids().faces.len()
     }
 
+    /// How many edges it has.
+    #[must_use]
+    pub fn edge_count(&self) -> usize {
+        self.ids().edges.len()
+    }
+
     /// The exact point on face `f`'s surface at its parameters `uv`; `None` past the body's faces
     /// or where the point is not finite.
     #[must_use]
@@ -397,6 +403,19 @@ impl<'a> Query<'a> {
         let (b, id) = self.face(f)?;
         let foot = scx_bodyq::face_uv(b, id, p3(p), &mut budget(), &self.stop).ok()?;
         (foot.gap.mm() <= accept).then_some([foot.uv.x, foot.uv.y])
+    }
+
+    /// The box face `f` reaches in the parameters of [`Self::face_point`], `[[u0, u1], [v0, v1]]`:
+    /// scx's `uv_extent`, each side a point of the face's loops to 1e-12. Not [`FaceSurface::domain`],
+    /// which only holds the face and can be many times wider (PF2716): points sampled from it can
+    /// all miss the face. Where scx cannot prove that the loops bound the face from outside, it is
+    /// that wider box, so ask [`Self::face_contains`] of a sampled point. `None` past the body's
+    /// faces or where scx finds no box.
+    #[must_use]
+    pub fn face_domain(&self, f: usize) -> Option<[[f64; 2]; 2]> {
+        let (b, id) = self.face(f)?;
+        let d = b.face(id)?.uv_extent()?;
+        Some([[d.x_min(), d.x_max()], [d.y_min(), d.y_max()]])
     }
 
     /// Face `f`'s unit normal at its parameters `uv`, out of the material.
@@ -659,13 +678,11 @@ impl crate::Body {
 ///
 /// # Errors
 ///
-/// Always, not ported: scx holds no parameter form apart from a face's surface, so the
+/// Always: scx holds no parameter form apart from a face's surface, so the
 /// question has no scx answer; a caller asking it wants what the form turns, which scx would
 /// give as the face's sense on its surface.
 pub fn face_form_turns(_body: &Brep, _face: usize) -> Result<Option<bool>, QueryRefused> {
-    Err(QueryRefused(
-        super::unported(crate::scx::gaps::Gap::Helper, "face_form_turns: scx holds no parameter form apart from a face's surface").to_string(),
-    ))
+    Err(QueryRefused(super::not_yet("whether a face's parameter form turns its normal").to_string()))
 }
 
 #[cfg(test)]

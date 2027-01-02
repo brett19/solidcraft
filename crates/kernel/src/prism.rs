@@ -249,12 +249,16 @@ fn region_op(op: BoolOp) -> scx_planar::RegionOp {
     }
 }
 
+/// What [`planar_error`] says of regions that touch at a boundary, which no region holds.
+const PINCHED: &str = "planar boolean: a loop touches itself at a point, which no region holds";
+
 fn planar_error(e: scx_planar::RegionBooleanError) -> KernelError {
     use scx_planar::RegionBooleanError as E;
     match e {
         E::Stopped => KernelError::Stopped("planar regions: stopped".into()),
         E::Defect => KernelError::Internal(format!("planar regions: {e}")),
-        E::Pinched | E::Undecided | E::TouchAtResolution | E::GeneralCurve => KernelError::Invalid(format!("planar boolean: {e}")),
+        E::Pinched => KernelError::Invalid(PINCHED.into()),
+        E::Undecided | E::TouchAtResolution | E::GeneralCurve => KernelError::Invalid(format!("planar boolean: {e}")),
         e => KernelError::Failed(format!("planar regions: {e}")),
     }
 }
@@ -439,7 +443,10 @@ pub(crate) fn face_regions_on(body: &Body, plane: &Plane) -> Result<Vec<Region2>
 /// a body without edges are [`KernelError::Invalid`]. A NURBS or procedural extrusion along the
 /// normal counts as another face here, not a wall (solidcore read those as walls too).
 pub fn parallel_faces(body: &Body, plane: &Plane) -> Result<solidcraft_kernel_api::ParallelFaces> {
-    let brep = body.scx().map_err(|_| KernelError::Invalid("parallel faces need an exact body".into()))?;
+    let brep = body.scx().map_err(|e| match e {
+        KernelError::Stopped(_) => e,
+        _ => KernelError::Invalid("parallel faces need an exact body".into()),
+    })?;
     if brep.edges().next().is_none() {
         return Err(KernelError::Invalid("parallel faces: a body without edges".into()));
     }
@@ -621,6 +628,7 @@ fn region_measured(plane: &Plane, region: &Region2) -> Result<solidcraft_kernel_
     let arm = (c - mass.about).length();
     let centroid_bound = (mass.error.area_first.length() + arm * mass.error.area) / mass.area;
     Ok(solidcraft_kernel_api::SectionRegion {
+        region: region.clone(),
         area: mass.area,
         area_bound: mass.error.area,
         perimeter,
@@ -816,7 +824,7 @@ pub fn extrude_planar_regions(plane: &Plane, regions: &[Region2], start: f64, en
         }
         let united = match planar_regions_boolean(regions, &[], BoolOp::Union, 1e-7) {
             Ok(u) => u,
-            Err(KernelError::Invalid(m)) if m.contains("touches itself") => {
+            Err(KernelError::Invalid(m)) if m.contains(PINCHED) => {
                 return Err(KernelError::Invalid("planar material pieces touch at a boundary".into()));
             }
             Err(e) => return Err(e),
@@ -942,7 +950,10 @@ mod planar_tests {
         assert!(touching.validity().is_empty() && touching.shell_count() == 2, "{:?}", touching.validity());
         assert!((crate::measure(&touching).unwrap().volume - 400.0).abs() < 1e-6);
         let circles = [Vec2::ZERO, Vec2::new(10.0, 0.0)].map(|center| Region2 { outer: Loop2::circle(center, 5.0), holes: vec![] });
-        assert!(extrude_planar_regions(&plane, &circles, 0.0, 2.0).is_err());
+        // Test change: two circles that touch are the two cylinders, as the squares are (scx #1239); it was refused.
+        let touching = extrude_planar_regions(&plane, &circles, 0.0, 2.0).unwrap();
+        assert!(touching.validity().is_empty() && touching.shell_count() == 2, "{:?}", touching.validity());
+        assert!((crate::measure(&touching).unwrap().volume - 100.0 * std::f64::consts::PI).abs() < 1e-6);
     }
     /// An ellipse about `c` with semi-axes `a` (along x) and `b`, as four exact conics.
     fn ellipse(c: Vec2, a: f64, b: f64) -> Loop2 {

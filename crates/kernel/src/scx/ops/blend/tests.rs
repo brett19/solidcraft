@@ -1,5 +1,5 @@
 use solidcraft_math::det::DetMath as _;
-use solidcraft_values::Vec3;
+use solidcraft_values::{Loop2, Plane, Region2, Vec2, Vec3};
 
 use super::*;
 use crate::history::{Change, FaceOrigin};
@@ -207,6 +207,43 @@ fn a_chamfer_wider_than_the_rounded_corners_builds_a_cone_to_the_setback_corner(
         assert_eq!(b.face_count(), 18, "d {d}");
         let v = b.volume_at(0.0).unwrap();
         assert!((v - expected).abs() <= 1e-9 * expected, "d {d}: volume {v}, derived {expected}");
+    }
+}
+
+/// Behaviour decision 239: a chamfer round the foot of a drafted box has the distance asked at
+/// the rounded corner too, where the angle between the wall and the foot is not the one of the
+/// straight sides (solidcore makes 2.148 mm there at -10 degrees and 1.862 mm at 10, for 2).
+///
+/// The box is 60 x 40 at its foot, 20 high, with one upright edge rounded at 5. The round is a
+/// cylinder along the line where the walls met, (t, t, 1) with t the taper's tangent. The foot
+/// cuts it in an ellipse of half axes 5 and 5 sqrt(1 + 2 t^2), its longer one on the corner's
+/// diagonal, so the middle of the corner is E = (30 - 5 / cos + 5 sqrt(1/2 + t^2)) in x, and 10
+/// less in y. There the chamfer ends 2 mm from E along the diagonal on the foot, and 2 mm from E
+/// along the cylinder's own straight line on the wall. The volumes are the chamfer's section, 2
+/// along each face, summed along the edge by a numerical integration from these dimensions alone.
+#[test]
+fn a_foot_chamfer_keeps_its_distance_round_a_leaning_rounded_corner() {
+    for (degrees, expected) in [(-10.0_f64, 40985.782451), (10.0, 55090.124430)] {
+        let a = degrees.to_radians();
+        let (cos, t) = (a.det_cos(), a.det_tan());
+        let foot = [(-30.0, -20.0), (30.0, -20.0), (30.0, 20.0), (-30.0, 20.0)].map(|(x, y)| Vec2::new(x, y));
+        let region = Region2 { outer: Loop2::polygon(&foot), holes: Vec::new() };
+        let b = crate::extrude_tapered_between(&Plane::XY, &region, 0.0, 20.0, 0.0, 1.0, a, crate::DraftCorner::default()).unwrap();
+        let b = crate::fillet(&b, &[Vec3::new(30.0 + 10.0 * t, 20.0 + 10.0 * t, 10.0)], 5.0).unwrap();
+        let x = 30.0 - 5.0 / cos + 5.0 * (0.5 + t * t).sqrt();
+        let corner = Vec3::new(x, x - 10.0, 0.0);
+        let picks = [Vec3::new(0.0, 20.0, 0.0), corner, Vec3::new(30.0, 0.0, 0.0)];
+        let c = imp::blend(&b, "chamfer", Kind::Chamfer, &picks, &[2.0; 3]).unwrap();
+        assert_eq!(crate::validation::full_check_findings(&c).unwrap(), None, "{degrees}: Full check");
+        let (k, l) = (2.0 * std::f64::consts::FRAC_1_SQRT_2, 2.0 / (1.0 + 2.0 * t * t).sqrt());
+        let on_foot = Vec3::new(corner.x - k, corner.y - k, 0.0);
+        let on_wall = Vec3::new(corner.x + t * l, corner.y + t * l, l);
+        for (what, p) in [("foot", on_foot), ("wall", on_wall)] {
+            let (_, off) = c.nearest_edge(p, 1e-5).unwrap().unwrap();
+            assert!(off < 1e-4, "{degrees}: the chamfer's border on the {what} is {off} mm from its place");
+        }
+        let v = c.volume_at(0.0).unwrap();
+        assert!((v - expected).abs() < 1e-3, "{degrees}: volume {v}, by hand {expected}");
     }
 }
 
@@ -583,7 +620,7 @@ fn a_chamfer_picks_the_rim_it_is_given_not_a_cavity_rim() {
 /// The words no refusal of the input's geometry may carry (decision 38): those of a missing
 /// feature, or the operation's failure said twice.
 fn reads_as_missing(words: &str) -> bool {
-    words.contains("unported") || words.contains("not supported") || words.matches("the operation failed").count() > 1
+    words.contains("not supported") || words.matches("the operation failed").count() > 1
 }
 
 /// A 14 x 6 x 10 bar and a point on each of its four upright edges: rounds of radius r on two
@@ -627,7 +664,7 @@ fn slot() -> (Body, [Vec3; 2]) {
 /// B: the two concave rounds of a 6 mm slot's floor ([`slot`]), whose balls do not fit in the
 /// slot past r = 3 (the half width), so 3.5 is refused naming 3.
 #[test]
-fn a_fillet_too_large_for_its_faces_is_refused_as_too_large_not_unported() {
+fn a_fillet_too_large_for_its_faces_is_refused_as_too_large_not_as_unsupported() {
     let (b, ups) = slot();
     assert!(fillet(&b, &ups, 2.5, FilletTurn::Mitre).is_ok(), "2.5 mm rounds fit the 6 mm slot");
     let e = fillet(&b, &ups, 3.5, FilletTurn::Mitre).unwrap_err();
@@ -643,7 +680,7 @@ fn a_fillet_too_large_for_its_faces_is_refused_as_too_large_not_unported() {
 }
 
 /// Decision 38: a round beside a face that narrows to a point is refused for that, in scx's
-/// words and with its name for the cause, never as unported or as the operation failing.
+/// words and with its name for the cause, never as not supported yet or as the operation failing.
 #[test]
 fn a_round_beside_a_face_narrowing_to_a_point_is_refused_in_scxs_words() {
     let (b, at) = boss_touching_its_block();
@@ -659,9 +696,7 @@ fn a_round_beside_a_face_narrowing_to_a_point_is_refused_in_scxs_words() {
 /// every path that runs scx: both build, or both refuse with the same kind, and never as a
 /// missing feature where the geometry refuses. A chamfer by two sides is asked of the bar's two
 /// long top edges (3.5 mm along the 6 mm top face from each side: too large), whose faces lean
-/// apart along the chooser's direction, as the held kernel asks. (A set-back round runs on
-/// solidcore until scx's corners agree, `SETBACK_CORNERS_AGREE`, so it has no scx refusal to
-/// sort.)
+/// apart along the chooser's direction, as the held kernel asks.
 #[test]
 fn every_held_blend_path_classifies_refusals_as_the_kernel_does() {
     use solidcraft_kernel_api::{BackendError, HeldBody};
@@ -703,6 +738,22 @@ fn every_held_blend_path_classifies_refusals_as_the_kernel_does() {
         }
     }
     assert!(refused >= 4, "both bodies' rounds are refused on each round path: {refused}");
+}
+
+/// A set-back corner asked of the held kernel is the one the application builds: three rounds of 4
+/// at a corner of the cube, set back 8.
+#[test]
+fn a_held_set_back_corner_is_the_kernels_own() {
+    let k = crate::scx::ScxKernel;
+    let body = cube();
+    let picks = [Vec3::new(10.0, 20.0, 20.0), Vec3::new(20.0, 10.0, 20.0), Vec3::new(20.0, 20.0, 10.0)];
+    let corner = [(Vec3::new(20.0, 20.0, 20.0), 8.0)];
+    let own = crate::fillet_setback(&body, &picks, 4.0, &corner).unwrap();
+    let held = held::fillet_setback(&k, body.scx_held().unwrap(), &picks, 4.0, &corner).expect("scx takes the blend").unwrap();
+    let volume_of = |h: &dyn solidcraft_kernel_api::HeldBody| h.mass().unwrap().unwrap().volume;
+    let own_held = own.scx_held().unwrap();
+    assert!((volume_of(held.as_ref()) - volume_of(own_held)).abs() <= 1e-9 * volume_of(own_held));
+    assert!(volume_of(own_held) < 8000.0);
 }
 
 /// Rounds of 1 and 1.2 on the two edges of a narrow face (a 0.1 chamfer along a cube's edge)

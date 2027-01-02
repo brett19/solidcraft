@@ -4,7 +4,7 @@
 //! (#42759): the part was shown up to 7 times too large. scx puts such a face between its edges, at
 //! its right size, so only the record still tells what the design looked like.
 
-use scx_import_sc::record::{Brep, Curve2, Loop, OrientedEdge, Surface};
+use solidcraft_solidcore_compat::record::{Brep, Curve2, Loop, OrientedEdge, Surface};
 
 /// How much further than one turn two trims may lie apart, as a part of the turn: a whole turn is
 /// what a face right round a pole has, written with rounding.
@@ -50,7 +50,7 @@ fn ends(u: &OrientedEdge) -> Option<[[f64; 2]; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use scx_import_sc::record::Face;
+    use solidcraft_solidcore_compat::record::Face;
 
     /// A face one turn wide in u (0 to 1), whose loop runs through `trims`: each edge's two ends in (u, v),
     /// and whether the loop runs along it.

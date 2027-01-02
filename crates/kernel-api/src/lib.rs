@@ -33,6 +33,7 @@ pub mod location;
 pub mod modelling;
 /// Path sampling, sweep and junction geometry behind a pipe feature ([`pipe::PipeGeometry`]).
 pub mod pipe;
+pub mod place;
 pub mod planar;
 pub mod points;
 pub mod probe;
@@ -53,30 +54,31 @@ pub use affine::{AffineRefused, AxisRefusal, LoopPlacement, Matrix, OffsetQuad, 
 pub use curves::{CurveRefused, CurveSample};
 pub use developables::DevelopRefused;
 pub use exchange::StepRefused;
-pub use handover::{HandedOver, Handover, NeutralBody, StepBody, hand_over, hand_to};
+pub use handover::{DefinitionKind, HandedOver, Handover, Item, NeutralBody, NotKept, NotKeptReason, StepBody, hand_over, hand_to, neutral};
 pub use held::{Certainty, Rigor};
 pub use held::{
     EdgeTaper, HeldBody, HeldCurve, HeldCurveKind, HeldEdge, HeldFace, HeldHistory, HeldKernel, HeldLoop, HeldMass, HeldMesh, HeldMorph, HeldPlane,
-    HeldRegion, HeldShell, HeldSplitTool, HeldSurface, HeldTopology, RadiusLaw, StoredBody, Validity,
+    HeldRegion, HeldShell, HeldSplitTool, HeldSurface, HeldTopology, KernelForm, RadiusLaw, StoredBody, UseCurveInfo, UseCurveKind, Validity,
 };
 pub use modelling::{
     Axis2, BoolOp, ChamferCorner, ChamferSide, ChamfersMeet, DraftCorner, EndChamfer, ExtrudeSides, FilletOverflow, FilletTurn, FirstFace,
-    FurtherSide, OffsetCorners, OffsetKeptApart, OffsetsCross, OneCurve, OtherThere, Primitive, RevolveSides, RoundEnd, ShortSides, SpaceSeg,
-    SplitTool, SweptCurve, Taper, ThickWall, TrimKeep, UntrimHoles, UntrimOuter,
+    FurtherSide, OffsetCorners, OffsetKeptApart, OffsetsCross, OneCurve, OtherThere, Primitive, RevolveSides, RoundEnd, SharpInside, ShellNotes,
+    ShortSides, SpaceSeg, SplitTool, SweptCurve, Taper, ThickWall, TrimKeep, UntrimHoles, UntrimOuter,
 };
+pub use place::{Note, Place, PlaceOn};
 pub use planar::PlanarRefused;
 pub use points::{BodyGap, ClassifiedPoint, Distance, Penetration, PointNormalFace, PointSetSummary, PointsRefused, UnitNormal};
 pub use probe::{BodyProbe, PointMaterial, ProbeHit, SplineNet, WallQuery, WallRun, WallScan, WallVerdict};
 pub use profiles::{ProfileCurve, ProfileRefused};
 pub use projection::ProjectionRefused;
 pub use query::{
-    AreaSample, AreaSamples, AxialExtent, FaceHit, FaceSurfaceSample, MembersClosest, OffsetWall, OutlineStretch, PointClass, QueryRefused,
-    SurfacePoint, TouchingFace, TrimmedFace, WallLimits, WallRelation, WallSide,
+    AreaPart, AreaPlace, AreaSample, AreaSamples, AxialExtent, FaceHit, FaceSurfaceSample, MembersClosest, OffsetWall, OutlineStretch, PointClass,
+    QueryRefused, SurfacePoint, TouchingFace, TrimmedFace, WallLimits, WallRelation, WallSide,
 };
 pub use regions::{ParallelFace, ParallelFaces, PlanarFaceOn, PlaneDirection, RegionPlace, SectionRegion};
 pub use runtime::{ErrorClass, FailureCode};
 pub use sections::{BlendFrame, FramesRefused, TurnRefusal};
-pub use sweep::{Helix, PATH_JOIN, PathSpan, PointPath, PointPiece, RailFit, SpaceSpan, SweepOptions, SweepOrientation};
+pub use sweep::{Helix, PATH_JOIN, PathSpan, PointPath, PointPiece, RailFit, SpaceSpan, SweepOptions, SweepOrientation, SweepStation};
 pub use tessellate::{PlanarFill, TessRefused};
 pub use topology::{FaceLoop, TopologyCounts};
 pub use tspline::TSplineError;
@@ -269,22 +271,13 @@ pub enum BackendError {
     /// index past its list.
     #[error("invalid input: {0}")]
     Invalid(String),
-    /// This kernel doesn't build this (yet).
+    /// What this kernel doesn't do (yet), in the user's words. Never a fault of the kernel's: that
+    /// is [`Self::Failed`].
     #[error("not supported yet: {0}")]
     Unsupported(String),
-    /// Not ported to this kernel: `gap` names the missing piece (for scx, the number and owner in
-    /// `docs/scx-gaps.md`), `why` what this operation needed of it. Unlike [`Self::Unsupported`],
-    /// it names what is missing.
-    #[error("unported ({gap}): {why}")]
-    Unported {
-        /// The missing piece, as the adapter tags it.
-        gap: String,
-        /// What the operation needed.
-        why: String,
-    },
     /// The input's geometry refuses the operation, for the reason the kernel gives in its own
     /// words (a knife edge, faces that fold, a rail that grazes an edge). Unlike
-    /// [`Self::Unsupported`] and [`Self::Unported`], nothing is missing from the kernel.
+    /// [`Self::Unsupported`], nothing is missing from the kernel.
     #[error("refused: {0}")]
     Refused(String),
     /// A size too large for the geometry around it, with the largest size that builds where the
@@ -304,6 +297,10 @@ pub enum BackendError {
         /// The largest size that builds, where the kernel names one.
         largest: Option<f64>,
     },
+    /// The kernel stopped this step because it needed more work than one step may take, in the
+    /// user's words. Neither a refusal of the geometry nor a fault.
+    #[error("too much work: {0}")]
+    TooMuchWork(String),
     /// A numerical step failed: no convergence, a singular system.
     #[error("{0}")]
     Numerical(String),
@@ -331,6 +328,26 @@ pub enum BackendError {
 }
 
 impl BackendError {
+    /// The error itself, without its place ([`BackendError::Located`]): what to match a kind on.
+    #[must_use]
+    pub fn kind(&self) -> &BackendError {
+        let mut kind = self;
+        while let BackendError::Located(l) = kind {
+            kind = &l.0;
+        }
+        kind
+    }
+
+    /// [`BackendError::kind`] by value.
+    #[must_use]
+    pub fn into_kind(self) -> BackendError {
+        let mut kind = self;
+        while let BackendError::Located(l) = kind {
+            kind = l.0;
+        }
+        kind
+    }
+
     /// This error with where it is: the point, edge and face of `at`, in the same words; a place
     /// it carries already comes first. A caught panic or a cancel has no place; an empty `at`
     /// changes nothing.

@@ -51,6 +51,8 @@ use crate::body::Body;
 use crate::history::{EdgeOrigin, FaceOrigin};
 use crate::scx::{made, point, vector, with_cx};
 use crate::splitface::CutFailed;
+use crate::surface_bounds::BoundsApart;
+use crate::surface_extend_cut::{CUTS_ANOTHER_PART, CutBack, Trial, crosses_the_sheet};
 use crate::surface_trim::{TrimKeep, never_meets};
 use crate::{KernelError, Result, SplitTool};
 
@@ -146,6 +148,33 @@ pub enum ExtendNote {
     /// A tangent extension of an edge trimmed within a curved surface could not run off flat, so
     /// the trim grew along the surface and the extension bends with it (main #31971).
     TangentFollowsSurface,
+    /// An extension up to a whole body ends past that body, wholly or in part: there it stops on
+    /// the surfaces of the body's faces, extended, and its end stays free.
+    EndsPastBody {
+        /// A point of the free end, off the body.
+        at: Vec3,
+        /// How far from the body the farthest of the places measured along the free end lies: the
+        /// end runs at least this far from it, and may run farther between two of those places.
+        farthest: f64,
+        /// How many edges of the extension were seen to end off the body.
+        edges: usize,
+        /// Why the rest of the end could not be measured, in the kernel's words: more of it may end
+        /// off the body, and farther. `None` where all of it was measured.
+        unchecked: Option<String>,
+    },
+    /// The end of an extension up to a whole body, which stops on the surfaces of the body's faces,
+    /// extended, could not be measured against the body everywhere, and nowhere it could be was it
+    /// off it: it may end past the body ([`ExtendNote::EndsPastBody`]) unseen.
+    EndUnchecked {
+        /// Why the end could not be measured, in the kernel's words.
+        why: String,
+    },
+    /// A face of a sheet of several went back to its surface's bounds but was not sewn back to the
+    /// faces it shared edges with, so it is left apart from them, its edges there open (#34039).
+    BoundsLeftApart {
+        /// Why it was not sewn back.
+        why: BoundsApart,
+    },
 }
 
 /// What is said of [`ExtendNote::TangentFollowsSurface`]: a tangent extension that could not run
@@ -154,13 +183,17 @@ pub const TANGENT_FOLLOWS_THE_SURFACE: &str =
     "Tangent could not run off flat from these edges (flat strips off them would not meet), so the extension follows the surface and bends with it";
 
 /// [`extend_surface`], with what the caller may want to say about the extension: a distance met at
-/// the side's middle only, where it could not be met all along the edge ([`all_along`]).
+/// the side's middle only, where it could not be met all along the edge ([`all_along`]), a face
+/// left apart on its bounds, and an end past the body it was to reach ([`ExtendNote`]).
 ///
 /// # Errors
 /// Those of [`extend_surface`].
 pub fn extend_surface_noted(body: &Body, at: &[Vec3], opts: &ExtendOptions) -> Result<(Body, Vec<ExtendNote>)> {
     let mut notes = Vec::new();
-    let (out, _) = extend_meeting(body, at, opts, &mut notes)?;
+    let (out, faces) = extend_meeting(body, at, opts, &mut notes)?;
+    if let ExtendLimit::UpToBody(target) = opts.limit {
+        notes.extend(crate::surface_extend_past::said_of_the_end(body, &out, &faces, target)?);
+    }
     Ok((out, notes))
 }
 
@@ -222,11 +255,11 @@ fn extend_meeting(body: &Body, at: &[Vec3], opts: &ExtendOptions, notes: &mut Ve
     let out = match opts.limit {
         ExtendLimit::Bounds => {
             let faces: BTreeSet<usize> = picked.iter().map(|(_, f)| *f).collect();
-            back_to_bounds(body, &faces.into_iter().collect::<Vec<_>>()).map(alone)
+            crate::surface_bounds::back_to_bounds(body, &faces.into_iter().collect::<Vec<_>>(), notes).map(alone)
         }
         ExtendLimit::Distance(d) => {
-            picked_once(at, &picked)?;
-            all_along(body, at, &picked, d, opts.mode, notes).map(alone)
+            let (at, picked) = picked_once(at, &picked);
+            all_along(body, &at, &picked, d, opts.mode, notes).map(alone)
         }
         ExtendLimit::UpTo(tool) => up_to(body, &picked, tool, opts.mode).map(alone),
         ExtendLimit::UpToBody(target) => up_to_body(body, at, &picked, target, opts.mode),
@@ -433,18 +466,11 @@ pub(crate) fn picked_edges(body: &Body, at: &[Vec3]) -> Result<Vec<(usize, usize
     Ok(picked)
 }
 
-/// Refuses a point that picks an edge an earlier point picked (`picked`, each point's edge and
-/// face, in the order of `at`): the pin extends the edges one pick at a time, so its first pick
-/// moves the edge and the second finds no edge there (PF5181). The pin's second pick finds the
-/// moved edge again where the distance is within the pick's reach and extends it twice; here a
-/// repeated pick is refused at any distance (one behaviour: an edge is extended once).
-fn picked_once(at: &[Vec3], picked: &[(usize, usize)]) -> Result<()> {
-    for (k, ((edge, _), p)) in picked.iter().zip(at).enumerate() {
-        if picked.iter().take(k).any(|(e, _)| e == edge) {
-            return Err(KernelError::Invalid(format!("no edge at {p}: its edge is picked already, and the first pick moves it")));
-        }
-    }
-    Ok(())
+/// The points and their edges (`picked`, each point's edge and face, in the order of `at`) without a
+/// point on an edge an earlier one picked: an edge is extended once, as main does (#41769).
+fn picked_once(at: &[Vec3], picked: &[(usize, usize)]) -> (Vec<Vec3>, Vec<(usize, usize)>) {
+    let mut seen = BTreeSet::new();
+    at.iter().zip(picked).filter(|(_, (edge, _))| seen.insert(*edge)).map(|(p, e)| (*p, *e)).unzip()
 }
 
 /// `body` extended by its own `distance` past the edges picked at `at` (`picked`, edge and face):
@@ -513,6 +539,13 @@ fn continued(body: &Body, picked: &[(usize, usize)], distance: f64, mode: Extend
     Ok((out, faces))
 }
 
+/// The faces of `made` that are, or are pieces of, the faces `of` of the body its history is over.
+pub(crate) fn pieces_of(made: &Body, of: &[usize]) -> Result<Vec<usize>> {
+    let history = made.history().ok_or_else(|| failed("extend", "the extended faces can't be told from the others"))?;
+    let is = |o: &FaceOrigin| matches!(o, FaceOrigin::Face { operand: 0, face } if of.contains(face));
+    Ok(history.faces.iter().enumerate().filter(|(_, f)| f.origins.iter().any(is)).map(|(i, _)| i).collect())
+}
+
 /// What an extension is for ([`grown`]).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Use {
@@ -575,6 +608,10 @@ fn refusal(e: scx_local::LocalError, distance: f64) -> KernelError {
         scx_local::LocalError::Refused(scx_local::LocalRefusal::Extend(why)) if too_far(&why) => {
             KernelError::TooLarge(format!("{TOO_LONG} {distance} mm there: {}", too_far_words(&why)).into())
         }
+        // The distance can be one an extension up to a face tried, so it is not said here.
+        scx_local::LocalError::Refused(scx_local::LocalRefusal::Extend(ExtendRefusal::NeverMeets(_))) => {
+            KernelError::Invalid("the surface cannot be extended there: an edge beside the picked one, carried on, never meets the moved edge".into())
+        }
         scx_local::LocalError::Refused(scx_local::LocalRefusal::Extend(why)) => {
             KernelError::Invalid(format!("the surface cannot be extended {distance} mm there: {why}"))
         }
@@ -585,7 +622,7 @@ fn refusal(e: scx_local::LocalError, distance: f64) -> KernelError {
 }
 
 /// The point halfway along edge `e` (an index) of `body`.
-fn edge_middle(body: &Body, e: usize) -> Result<Vec3> {
+pub(crate) fn edge_middle(body: &Body, e: usize) -> Result<Vec3> {
     let brep = body.scx()?;
     let edge = brep.edge(body.edge_id(e)?).ok_or_else(|| failed("edge", format!("no edge {e}")))?;
     let EdgeShape::Curve { curve, interval } = edge.shape() else { return Err(failed("edge", format!("edge {e} has no curve"))) };
@@ -594,18 +631,24 @@ fn edge_middle(body: &Body, e: usize) -> Result<Vec3> {
 }
 
 /// The faces extended past the target and trimmed back where the target meets them, keeping the
-/// pieces the faces themselves lie in. Where the extension long enough to pass the target is too
+/// pieces the faces themselves lie in; the body's other faces stay whole. Where the extension long enough to pass the target is too
 /// long to build ([`too_long`]: a curved edge's offset folds first), a shorter one is built
 /// ([`scx_surface::ruled_strip::up_to_target`] picks the lengths, as a law extension's): only a
 /// target the extension reaches before it is too long is accepted, the target cutting it all along
 /// ([`keeps_far_edge`]), and none that loses what a shorter one reached ([`check_cut_coverage`]).
+///
+/// The sheet itself stays whole: a target that crosses it is taken where it meets the extension again
+/// past the picked edge, and refused, saying so, where no length has that (main's #38413). Only where
+/// the target crosses the picked edge itself does the sheet end on it there ([`crate::surface_extend_cut`]).
 fn up_to(body: &Body, picked: &[(usize, usize)], tool: &SplitTool, mode: ExtendMode) -> Result<Body> {
     let reach = body.size().max(1e-6) * REACH;
     let mut faces: Vec<usize> = picked.iter().map(|(_, f)| *f).collect();
     faces.sort_unstable();
     faces.dedup();
-    let inside = faces.iter().map(|f| crate::surface_untrim::face_point(body, *f)).collect::<Result<Vec<_>>>()?;
+    let inside = faces.iter().map(|f| Ok((*f, crate::surface_untrim::face_point(body, *f)?))).collect::<Result<Vec<_>>>()?;
     let mut reached = Vec::new();
+    // The face of the sheet the target crosses, where no length tried had it past the picked edge.
+    let mut crosses = None;
     // Why the last length refused as too long was: the search closes in on the longest that builds,
     // so it is what stops the extension there.
     let mut folded: Option<String> = None;
@@ -617,14 +660,20 @@ fn up_to(body: &Body, picked: &[(usize, usize)], tool: &SplitTool, mode: ExtendM
                 folded = Some(why);
             }
         })?;
-        let cut = match crate::surface_trim::trim_keep_if_crossed(&long, tool, TrimKeep::Regions(&inside))? {
-            Some(cut) => cut,
+        let (cut, across) = match (Trial { body, long: &long, faces: &inside, picked, tool }).cut_back()? {
+            CutBack::Cut(cut, across) => (*cut, across),
+            CutBack::Crosses(face) => {
+                crosses.get_or_insert(face);
+                return Ok(None);
+            }
+            CutBack::CutsAnother => return Err(KernelError::Invalid(CUTS_ANOTHER_PART.into())),
             // a shortened extension the target does not cross yet: too short
-            None if length < reach => return Ok(None),
-            None => return Err(crate::splitface::misses_the_faces()),
+            CutBack::Missed if length < reach => return Ok(None),
+            CutBack::Missed => return Err(crate::splitface::misses_the_faces()),
         };
         let tol = far_tolerance(body.size(), length);
-        if keeps_far_edge(body, &long, false, &cut, tol)? {
+        if keeps_far_edge(body, &long, Some(picked), &cut, tol)? {
+            crosses = crosses.or(across);
             if matches!(tool, SplitTool::Face { .. }) {
                 remember_cut(&cut, &mut reached)?;
             }
@@ -632,7 +681,16 @@ fn up_to(body: &Body, picked: &[(usize, usize)], tool: &SplitTool, mode: ExtendM
         }
         Ok(Some((long, cut, tol)))
     };
-    match scx_surface::ruled_strip::up_to_target(reach, reach, attempt, |e| refused_as(e, too_long, Refused::Ends))? {
+    // From just past the target on: the edges beside the picked one can end, or turn away, long before
+    // the longest extension is out.
+    let first = first_strip(body, &picked.iter().map(|(e, _)| *e).collect(), toward_tool(tool), reach)?;
+    let found = scx_surface::ruled_strip::up_to_target(first, reach, attempt, |e| refused_as(e, too_long, Refused::Ends))?;
+    // A target that crosses the sheet and no length of its extension is refused for that, not for how
+    // far the surface could be continued looking for another crossing.
+    if let (Some(face), Reach::Missed | Reach::Folded) = (crosses, &found) {
+        return Err(crosses_the_sheet(face));
+    }
+    match found {
         Reach::Cut((long, cut, tol)) => {
             check_cut_coverage(&long, &cut, std::slice::from_ref(tool), &reached, tol)?;
             Ok(crate::record::after(cut, &long, &crate::record::counts(&[body])))
@@ -640,7 +698,7 @@ fn up_to(body: &Body, picked: &[(usize, usize)], tool: &SplitTool, mode: ExtendM
         Reach::Missed => Err(KernelError::Invalid("part of the extension never reaches the face it extends up to".into())),
         Reach::Folded => {
             let why = folded.unwrap_or_else(|| "it is too long to build before it gets there".to_owned());
-            Err(KernelError::TooLarge(format!("the surface cannot be extended up to that face: {why}").into()))
+            Err(KernelError::Invalid(format!("the surface cannot be extended up to that face: {why}")))
         }
     }
 }
@@ -666,7 +724,8 @@ fn reach_of(body: &Body, at: &[Vec3], target: &Body) -> Result<f64> {
 /// Whether scx refuses an extension as too long to build (the pin's `too_long`): a trimmed edge
 /// of a curved face whose offset folds past its radius of curvature (an arc shrinking past its
 /// centre, moved ends crossing, grown loops crossing, the offset folding over itself), or one that
-/// leaves the surface (wraps onto itself, or past where it can be continued).
+/// leaves the surface (wraps onto itself, or past where it can be continued), or runs past the end of
+/// the edge beside it at an inner corner.
 fn too_far(why: &scx_local::ExtendRefusal) -> bool {
     use scx_local::ExtendRefusal as R;
     matches!(
@@ -680,6 +739,7 @@ fn too_far(why: &scx_local::ExtendRefusal) -> bool {
             | R::Folds(_)
             | R::SurfaceEnds { .. }
             | R::NeighbourEnds { .. }
+            | R::UsedUp(_)
     )
 }
 
@@ -722,6 +782,8 @@ fn too_long(e: &KernelError) -> bool {
 fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body, mode: ExtendMode) -> Result<(Body, Vec<usize>)> {
     let inside = (0..body.face_count()).map(|f| crate::surface_untrim::face_point(body, f)).collect::<Result<Vec<_>>>()?;
     let along = one_way(body, picked)?;
+    // The sheet has faces that aren't extended.
+    let others = (0..body.face_count()).any(|f| picked.iter().all(|(_, p)| *p != f));
     let mut shortened = false;
     // the longest shortened extension that missed part of the body:
     // where no length is cut whole, the faces it meets first may still stop it
@@ -729,7 +791,7 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
     let attempt = |length: f64| -> Result<Option<(Body, Vec<usize>)>> {
         let (long, _) = continued(body, picked, length, mode).inspect_err(|e| shortened |= too_long(e))?;
         let stopped = match along {
-            Some(along) => crate::surface_trim::stop_extension_along(&long, body, target, along),
+            Some(along) => crate::surface_trim::stop_extension_along(&long, body, target, along, others),
             None => crate::surface_trim::stop_extension(&long, body, &inside, target),
         };
         match stopped {
@@ -743,7 +805,7 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
                 Ok(None)
             }
             // the whole extension passes the body by in part: the faces it meets first stop it
-            Ok(None) => met_first(body, &long, &inside, target, never_meets()).map(Some),
+            Ok(None) => met_first(body, &long, picked, &inside, target, along, never_meets()).map(Some),
             Err(e) => Err(e),
         }
     };
@@ -758,7 +820,7 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
         // Where that refuses too, the search's own answer is said.
         _ => {
             if let Some((_, long)) = longest {
-                match met_first(body, &long, &inside, target, never_meets()) {
+                match met_first(body, &long, picked, &inside, target, along, never_meets()) {
                     Ok(cut) => return Ok(cut),
                     Err(e) if halts(&e) => return Err(e),
                     Err(_) => {}
@@ -829,11 +891,41 @@ fn first_strip(body: &Body, edges: &BTreeSet<usize>, toward: Option<Toward>, lon
 /// `long`, an extension of `body` that passes `target` by in part (`missed`, the stop's refusal),
 /// stopped by the surfaces of the target's faces it meets first ([`stopping_faces`],
 /// [`past_the_body`]), with those faces.
-fn met_first(body: &Body, long: &Body, inside: &[Vec3], target: &Body, missed: KernelError) -> Result<(Body, Vec<usize>)> {
+#[allow(clippy::too_many_arguments)]
+fn met_first(
+    body: &Body,
+    long: &Body,
+    picked: &[(usize, usize)],
+    inside: &[Vec3],
+    target: &Body,
+    along: Option<Vec3>,
+    missed: KernelError,
+) -> Result<(Body, Vec<usize>)> {
+    let extended: Vec<usize> = picked.iter().map(|(_, f)| *f).collect::<BTreeSet<_>>().into_iter().collect();
     let met = crate::surface_trim::faces_met_first(long, body, inside, target)?;
-    let StoppingFaces { kept, dropped } = stopping_faces(body, target, met, missed)?;
-    let cut = past_the_body(body, long, inside, target, &kept, &dropped)?;
-    Ok((cut, kept.into_iter().map(|(f, _)| f).collect()))
+    let StoppingFaces { kept, dropped } = stopping_faces(body, &extended, target, met, missed)?;
+    let cut = past_the_body(body, long, picked, inside, target, &kept, &dropped)?;
+    let whole = match along {
+        Some(along) if extended.len() < body.face_count() => stopped_as_it_is(body, long, &extended, target, along)?,
+        _ => false,
+    };
+    Ok((cut, if whole { Vec::new() } else { kept.into_iter().map(|(f, _)| f).collect() }))
+}
+
+/// Whether `target` as it is stops the faces `extended` of `body`, taken without the sheet's other
+/// faces, all along: then none of its faces need be extended, though the other faces kept the
+/// stop from being made on the whole sheet ([`crate::surface_trim::stop_extension_along`]).
+fn stopped_as_it_is(body: &Body, long: &Body, extended: &[usize], target: &Body, along: Vec3) -> Result<bool> {
+    let less = |b: &Body, keep: &[usize]| {
+        let others: Vec<usize> = (0..b.face_count()).filter(|f| !keep.contains(f)).collect();
+        if others.is_empty() { Ok(b.clone()) } else { crate::surfaces::faces_taken_away(b, &others) }
+    };
+    let (alone, grown) = (less(body, extended)?, less(long, &pieces_of(long, extended)?)?);
+    match crate::surface_trim::stop_extension_along(&grown, &alone, target, along, false) {
+        Ok(stopped) => Ok(stopped.is_some()),
+        Err(e) if halts(&e) => Err(e),
+        Err(_) => Ok(false),
+    }
 }
 
 /// The most faces of a target whose surfaces, extended, cut an extension past it.
@@ -853,8 +945,9 @@ struct StoppingFaces {
 /// extension runs nearly along, a face slanting back over the edge) is left out while others stop
 /// the extension in front of it ([`check_dropped_not_crossed`] refuses the rest); where none is
 /// left, that is refused. `missed` (the stop's refusal) is told where no face is met from in front
-/// at all.
-fn stopping_faces(body: &Body, target: &Body, met: Vec<(usize, Vec<Vec3>)>, missed: KernelError) -> Result<StoppingFaces> {
+/// at all. Only the faces `extended` count as the surface here: they alone are cut
+/// ([`past_the_body`]), so a face that crosses another face of the sheet still stops them.
+fn stopping_faces(body: &Body, extended: &[usize], target: &Body, met: Vec<(usize, Vec<Vec3>)>, missed: KernelError) -> Result<StoppingFaces> {
     if met.is_empty() {
         return Err(missed);
     }
@@ -863,12 +956,11 @@ fn stopping_faces(body: &Body, target: &Body, met: Vec<(usize, Vec<Vec3>)>, miss
             "not supported yet: an extension that meets more than {MAX_STOP_FACES} faces of the body it extends up to first"
         )));
     }
-    let all: Vec<usize> = (0..body.face_count()).collect();
     let mut kept = Vec::with_capacity(met.len());
     let mut dropped = Vec::new();
     for (face, points) in met {
         let tool = SplitTool::Face { body: target, face };
-        match crate::splitface::split_if_crossed(body, &all, &tool).map_err(KernelError::from) {
+        match crate::splitface::split_if_crossed(body, extended, &tool).map_err(KernelError::from) {
             Ok(None) => kept.push((face, points)),
             // It crosses the surface, or runs into it and ends there.
             Ok(Some(_)) | Err(KernelError::Invalid(_)) => dropped.push((face, points)),
@@ -934,7 +1026,7 @@ pub(crate) fn on_tolerance(a: &Body, b: &Body) -> f64 {
 }
 
 /// The boundary edges of `b` (used by one face), by index.
-fn open_edges(b: &Body) -> Result<Vec<usize>> {
+pub(crate) fn open_edges(b: &Body) -> Result<Vec<usize>> {
     let brep = b.scx()?;
     let ids = b.ids().ok_or_else(|| failed("edges", "the body has no edges"))?;
     Ok(ids.edges.iter().enumerate().filter(|(_, e)| brep.edge(**e).is_some_and(|e| e.uses().count() == 1)).map(|(i, _)| i).collect())
@@ -975,16 +1067,18 @@ fn ends_on(cut: &Body, points: &[Vec3], tol: f64) -> Result<bool> {
 fn past_the_body(
     body: &Body,
     long: &Body,
+    picked: &[(usize, usize)],
     inside: &[Vec3],
     target: &Body,
     met: &[(usize, Vec<Vec3>)],
     dropped: &[(usize, Vec<Vec3>)],
 ) -> Result<Body> {
     let counts = crate::record::counts(&[long]);
+    let extended = pieces_of(long, &picked.iter().map(|(_, f)| *f).collect::<Vec<_>>())?;
     let mut cut = long.unchanged_step();
     for (face, _) in met {
         let tool = SplitTool::Face { body: target, face: *face };
-        cut = match crate::surface_trim::trim_keep_if_crossed(&cut, &tool, TrimKeep::Regions(inside)).map_err(KernelError::from) {
+        cut = match crate::surface_trim::trim_faces_if_crossed(&cut, &pieces_of(&cut, &extended)?, &tool, inside).map_err(KernelError::from) {
             Ok(Some(next)) => crate::record::after(next, &cut, &counts),
             // Already cut short of this face's surface by another's.
             Ok(None) => cut,
@@ -992,7 +1086,7 @@ fn past_the_body(
             Err(e) => return Err(e),
         };
     }
-    if keeps_far_edge(body, long, false, &cut, far_tolerance(body.size(), long.size()))? {
+    if keeps_far_edge(body, long, Some(picked), &cut, far_tolerance(body.size(), long.size()))? {
         return Err(runs_past_the_body());
     }
     let points: Vec<Vec3> = met.iter().flat_map(|(_, p)| p.iter().copied()).collect();
@@ -1167,21 +1261,6 @@ fn one_way(body: &Body, picked: &[(usize, usize)]) -> Result<Option<Vec3>> {
     Ok(way)
 }
 
-/// The faces of the picked edges back on their surfaces' bounds: each untrimmed in place, its
-/// holes kept. One already there is refused.
-fn back_to_bounds(body: &Body, faces: &[usize]) -> Result<Body> {
-    let [face] = faces else {
-        return Err(KernelError::Invalid("not supported yet: going back to the bounds of more than one face at a time".into()));
-    };
-    let before = crate::measure(body)?.area;
-    let back = crate::untrim(body, *face, crate::UntrimHoles::At(&[]), true, true)?;
-    let after = crate::measure(&back)?.area;
-    if (after - before).abs() <= 1e-9 * before.abs().max(1e-12) {
-        return Err(KernelError::Invalid("the edge already lies on its surface's bounds".into()));
-    }
-    Ok(back)
-}
-
 // ---- Law extension -------------------------------------------------------------------------
 //
 // The strip is built from the picked edges' own curves, never from the source surface's
@@ -1200,7 +1279,7 @@ fn law_rulings(angle: f64, distance: f64) -> Result<crate::surface_ruled::Ruled>
     use crate::surface_ruled::{Ruled, RuledCorners, RuledMode};
     let angle = ruling_angle(angle).map_err(|_| KernelError::Invalid("the law extension's angle must lie between -90° and 90°".into()))?;
     let mode = RuledMode::Angle { angle, reference: None };
-    Ok(Ruled { distance, mode, flip: false, corners: RuledCorners::Mitre, face: None })
+    Ok(Ruled { distance, mode, flip: false, corners: RuledCorners::Mitre, face: None, chain_side: None })
 }
 
 /// The law strip alone on the edges `at` pick (one chain), as its own surface body whose history
@@ -1242,8 +1321,8 @@ fn law(body: &Body, at: &[Vec3], count: usize, angle: f64, distance: f64) -> Res
 
 /// Whether a law strip's failure is its folding ([`scx_surface::ruled_strip::up_to_target`]
 /// takes only the failures named so as folds): one that folds over itself or runs into itself, one whose corners
-/// cut a strip away, and one so near the fold its far edge has a piece shrunk under the
-/// resolution, which scx's region refuses rather than folds.
+/// cut a strip away, and one so near the fold that a side of a face has shrunk under the
+/// resolution (told apart by scx's error, not its words: `surface_ruled`'s `refusal`).
 ///
 /// Only an extension up to a target asks this. The length there is the search's own, never one the
 /// user typed, and a strip is taken only where the target cuts it along the whole of the picked
@@ -1252,10 +1331,8 @@ fn law(body: &Body, at: &[Vec3], count: usize, angle: f64, distance: f64) -> Res
 /// [`law`] once and is refused, never shortened.
 fn strip_folds(e: &KernelError) -> bool {
     match e.peeled() {
-        KernelError::Invalid(m) => ["fold over itself", "run into itself", "cut a strip away entirely"].iter().any(|why| m.contains(why)),
-        e if e.failed_or_refused() => {
-            let m = e.to_string();
-            m.contains("ruled strip") && m.contains("not longer than the resolution")
+        KernelError::Invalid(m) => {
+            ["fold over itself", "run into itself", "cut a strip away entirely", crate::surface_ruled::SHRUNK].iter().any(|why| m.contains(why))
         }
         _ => false,
     }
@@ -1302,7 +1379,7 @@ fn law_up_to_tools(body: &Body, at: &[Vec3], edges: &BTreeSet<usize>, angle: f64
             };
         }
         let tol = far_tolerance(body.size(), length);
-        if keeps_far_edge(body, &long, true, &cut, tol)? {
+        if keeps_far_edge(body, &long, None, &cut, tol)? {
             if matches!(tools, [SplitTool::Face { .. }]) {
                 remember_cut(&cut, &mut reached)?;
             }
@@ -1395,7 +1472,8 @@ fn law_past_the_body(
 ) -> Result<(Body, Vec<usize>)> {
     let Ok(long) = law(body, at, edges.len(), angle, reach) else { return Err(missed) };
     let met = crate::surface_trim::faces_met_first(&long, body, inside, target)?;
-    let StoppingFaces { kept, dropped } = stopping_faces(body, target, met, missed)?;
+    let all: Vec<usize> = (0..body.face_count()).collect();
+    let StoppingFaces { kept, dropped } = stopping_faces(body, &all, target, met, missed)?;
     let tools: Vec<SplitTool> = kept.iter().map(|(face, _)| SplitTool::Face { body: target, face: *face }).collect();
     // Already sewn to the surface.
     let out = law_up_to_tools(body, at, edges, angle, &tools, (reach, reach)).map_err(|e| match e {
@@ -1547,30 +1625,73 @@ fn continues_side(body: &Body, was: usize, long: &Body, edge: usize, on: f64) ->
     Ok(false)
 }
 
-/// Whether `cut`, the law strip (`strip`) or the extension `long` of `body` cut at a target (its history over
-/// `[long]`), still holds part of the far edge: the target missed it there. A wave can cut away both
+/// Whether edge `e` of `long`, `body` extended, is one of `body`'s edges moved so far round a closed
+/// surface that it lies on the sheet again (`middle`, its own): up to a target that the surface
+/// crosses only in part, the search for a length goes on to just short of the whole turn (main's #41326).
+fn came_round(body: &Body, long: &Body, e: usize, middle: Vec3, tol: f64) -> Result<bool> {
+    let was = long.history().and_then(|h| h.edges.get(e)).and_then(|e| {
+        e.origins.iter().find_map(|o| match o {
+            EdgeOrigin::Edge { operand: 0, edge } => Some(*edge),
+            _ => None,
+        })
+    });
+    let Some(was) = was else { return Ok(false) };
+    if body.faces_within(middle, tol)?.is_empty() {
+        return Ok(false);
+    }
+    Ok(body.closest_to_point(&[], &[was], [middle.x, middle.y, middle.z])?.is_some_and(|c| c.distance > tol))
+}
+
+/// Whether edge `e` of `cut` lies on `edges` of `long` within `on`, by its ends and its middle.
+fn lies_on(long: &Body, cut: &Body, e: usize, edges: &[usize], on: f64) -> Result<bool> {
+    let Some((ends, middle)) = edge_marks(cut, e)? else { return Ok(false) };
+    for p in [ends[0], ends[1], middle] {
+        if long.closest_to_point(&[], edges, [p.x, p.y, p.z])?.is_none_or(|c| c.distance > on) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether `cut`, the extension `long` of `body` past its edges `picked` (each with its face), or a law strip
+/// (none), cut at a target (its history over `[long]`), still holds part of the far edge: the target missed it there. A wave can cut away both
 /// ends and the middle of a far edge and leave short pieces between them, so every boundary edge
 /// of `cut` is asked, not points of the far edge (main's #41720).
 ///
 /// A far edge is a boundary edge of `long` with neither end on the face it was extended from (a law
 /// strip's, on none of `body`'s: another face near its end says nothing), but for a side
-/// between two extended edges ([`continues_side`]).
-fn keeps_far_edge(body: &Body, long: &Body, strip: bool, cut: &Body, tol: f64) -> Result<bool> {
+/// between two extended edges ([`continues_side`]). At an inside corner a moved side ends on the side
+/// beside it, so on the face: it is a far edge where its middle is off the face and no end of it on
+/// the face is an end of a picked edge (one that turns about a cone's apex keeps that very end: one a
+/// little short of the next picked edge's end, where the search for its length stopped, does not).
+/// A moved edge that came round to the sheet is one too ([`came_round`]).
+fn keeps_far_edge(body: &Body, long: &Body, picked: Option<&[(usize, usize)]>, cut: &Body, tol: f64) -> Result<bool> {
     let face_was = |f: usize| {
-        if strip {
-            return None;
-        }
+        picked?;
         long.history()?.faces.get(f)?.origins.iter().find_map(|o| match o {
             FaceOrigin::Face { operand: 0, face } => Some(*face),
             _ => None,
         })
     };
+    // scx leaves more than twice the resolution between a moved side and the end of the edge it runs
+    // along, so an end within the resolution is that very end.
+    let same = long.scx()?.resolution().zone().mm();
+    let mut starts = Vec::new();
+    for (e, _) in picked.unwrap_or_default() {
+        starts.extend(edge_marks(body, *e)?.into_iter().flat_map(|(ends, _)| ends));
+    }
     let mut far: BTreeSet<usize> = BTreeSet::new();
     for e in open_edges(long)? {
-        let Some((ends, _)) = edge_marks(long, e)? else { continue };
+        let Some((ends, middle)) = edge_marks(long, e)? else { continue };
+        if picked.is_some() && came_round(body, long, e, middle, tol)? {
+            far.insert(e);
+            continue;
+        }
         let was = long.topology().edge_faces(e).first().and_then(|f| face_was(*f));
         let on_sheet = |p: Vec3| -> Result<bool> { Ok(body.faces_within(p, tol)?.iter().any(|(f, _)| was.is_none_or(|face| face == *f))) };
-        if on_sheet(ends[0])? || on_sheet(ends[1])? {
+        let on = [on_sheet(ends[0])?, on_sheet(ends[1])?];
+        let started = |p: Vec3| starts.iter().any(|q| q.dist(p) <= same);
+        if on != [false; 2] && (picked.is_none() || on_sheet(middle)? || ends.iter().zip(on).any(|(p, on)| on && started(*p))) {
             continue;
         }
         if let Some(face) = was
@@ -1590,15 +1711,13 @@ fn keeps_far_edge(body: &Body, long: &Body, strip: bool, cut: &Body, tol: f64) -
             Some(Some(source)) if far.contains(&source) => return Ok(true),
             // Made by the cut: one just inside the far edge is the target's, not a piece of it.
             Some(None) => continue,
+            // Another edge, lying where it was: one that came round stops only just short of the sheet's
+            // own start, which is no piece of it.
+            Some(Some(source)) if lies_on(long, cut, e, &[source], on)? => continue,
             // A piece may be laid to another edge, or to none: asked by where it lies.
             _ => {}
         }
-        let Some((ends, middle)) = edge_marks(cut, e)? else { continue };
-        let mut all = true;
-        for p in [ends[0], ends[1], middle] {
-            all = all && long.closest_to_point(&[], &edges, [p.x, p.y, p.z])?.is_some_and(|c| c.distance <= on);
-        }
-        if all {
+        if lies_on(long, cut, e, &edges, on)? {
             return Ok(true);
         }
     }
@@ -1606,7 +1725,8 @@ fn keeps_far_edge(body: &Body, long: &Body, strip: bool, cut: &Body, tol: f64) -
 }
 
 pub(crate) fn failed(what: &str, e: impl std::fmt::Display) -> KernelError {
-    KernelError::Failed(format!("extend: {what}: {e}"))
+    let said = format!("extend: {what}: {e}");
+    if crate::watch::stopped() { KernelError::Stopped(said) } else { KernelError::Failed(said) }
 }
 
 #[cfg(test)]
@@ -2030,7 +2150,7 @@ mod tests {
             edge.origins.clear();
         }
         let cut = cut.with_history(history, &[&long]).unwrap();
-        assert!(keeps_far_edge(&sheet, &long, true, &cut, far_tolerance(sheet.size(), 4.0)).unwrap());
+        assert!(keeps_far_edge(&sheet, &long, None, &cut, far_tolerance(sheet.size(), 4.0)).unwrap());
     }
 
     #[test]
@@ -3065,5 +3185,646 @@ mod tests {
         let e = extend_surface(&cyl, &[Vec3::new(0.0, 10.0, 10.0)], &law(0.0, ExtendLimit::UpToBody(&target))).unwrap_err();
         let msg = e.to_string();
         assert!(msg.contains("runs through the body") || msg.contains("cuts the surface itself"), "cylinder law: {msg}");
+    }
+
+    /// A flat disc about the origin whose rim is in arcs of `sweeps`, with `holes`.
+    fn split_disc(radius: f64, sweeps: &[f64], holes: Vec<Loop2>) -> Body {
+        let mut start = 0.0;
+        let mut segs = Vec::new();
+        for &sweep in sweeps {
+            segs.push(Seg2::Arc { center: Vec2::ZERO, radius, start, sweep });
+            start += sweep;
+        }
+        patch_region(&Plane::XY, &Region2 { outer: Loop2 { segs }, holes }).unwrap()
+    }
+
+    /// Every arc of a disc's rim of radius `r` extended by `d`, picked in either order: the disc of
+    /// radius `r + d`, however the rim was split, each arc of it from the one it was.
+    fn check_circular_rim(r: f64, d: f64, sweeps: &[f64]) {
+        let disc = split_disc(r, sweeps, vec![]);
+        assert_eq!(edges(&disc), sweeps.len());
+        let middle = |e: usize| crate::edge_middle(&disc, e).unwrap().unwrap();
+        let mut picks: Vec<Vec3> = (0..edges(&disc)).map(middle).collect();
+        let radius = r + d;
+        for neighbours in [true, false] {
+            for _ in 0..2 {
+                picks.reverse();
+                let what = format!("{sweeps:?}, {picks:?}, neighbours {neighbours}");
+                let out = extend_surface(&disc, &picks, &ExtendOptions { neighbours, ..natural(d) }).unwrap_or_else(|e| panic!("{what}: {e}"));
+                let m = measure(&out).unwrap();
+                assert!(rel(m.area, PI * radius * radius) < 1e-6, "{what}: {}", m.area);
+                assert_eq!((m.faces, m.edges), (1, sweeps.len()), "{what}");
+                assert!((m.bbox.min.x + radius).abs() < 1e-6 && (m.bbox.max.x - radius).abs() < 1e-6, "{what}: {:?}", m.bbox);
+                let history = out.history().unwrap();
+                assert_eq!(history.faces[0].change, Change::Modified, "{what}");
+                assert_eq!(history.faces[0].origins, [crate::history::FaceOrigin::Face { operand: 0, face: 0 }], "{what}");
+                for old in 0..edges(&disc) {
+                    let moved = middle(old) * (radius / r);
+                    let new = (0..edges(&out)).find(|e| crate::edge_middle(&out, *e).unwrap().unwrap().dist(moved) < 1e-6);
+                    let new = new.unwrap_or_else(|| panic!("{what}: no edge through {moved:?}"));
+                    assert_eq!(history.edges[new].origins, [crate::history::EdgeOrigin::Edge { operand: 0, edge: old }], "{what}");
+                    let arc = crate::edge_circle(&out, new).unwrap();
+                    assert!(arc.center.dist(Vec3::ZERO) < 1e-6 && (arc.radius - radius).abs() < 1e-6, "{what}");
+                    assert!((arc.angle - crate::edge_circle(&disc, old).unwrap().angle).abs() < 1e-6, "{what}");
+                }
+            }
+        }
+    }
+
+    /// #40427: a whole circular rim stored as several arcs extends concentrically: two halves, two
+    /// arcs that are not alike, thirds, and one with an arc of 0.005 mm.
+    #[test]
+    fn a_circular_rim_in_arcs_extends_to_a_larger_disc() {
+        let short = 0.0005;
+        for (r, d, sweeps) in [
+            (10.0, 5.0, vec![PI, PI]),
+            (8.0, 3.0, vec![PI, PI]),
+            (8.0, 3.0, vec![FRAC_PI_2, 3.0 * FRAC_PI_2]),
+            (8.0, 3.0, vec![2.0 * PI / 3.0; 3]),
+            (10.0, 5.0, vec![short, PI - short, PI]),
+        ] {
+            check_circular_rim(r, d, &sweeps);
+        }
+    }
+
+    #[test]
+    fn circular_rim_keeps_the_hole() {
+        let hole = Loop2::circle(Vec2::new(2.0, 0.0), 1.0);
+        let sheet = split_disc(10.0, &[PI, PI], vec![hole]);
+        let picks = [Vec3::new(0.0, 10.0, 0.0), Vec3::new(0.0, -10.0, 0.0)];
+        let full = extend_surface(&sheet, &picks, &natural(5.0)).unwrap();
+        assert!(rel(area(&full), PI * (15.0 * 15.0 - 1.0)) < 1e-6, "{}", area(&full));
+        assert_eq!(edges(&full), edges(&sheet));
+    }
+
+    #[test]
+    fn circular_rim_one_closed_edge_or_one_of_two_halves() {
+        let top = [Vec3::new(0.0, 10.0, 0.0)];
+        let whole = split_disc(10.0, &[2.0 * PI], vec![]);
+        let full = extend_surface(&whole, &top, &natural(5.0)).unwrap();
+        assert!(rel(area(&full), PI * 15.0 * 15.0) < 1e-6, "{}", area(&full));
+        let sheet = split_disc(10.0, &[PI, PI], vec![]);
+        let partial = extend_surface(&sheet, &top, &natural(5.0)).unwrap();
+        // Only the upper half grows. The two sides follow the lower half's end tangents.
+        let bb = measure(&partial).unwrap().bbox;
+        assert!((bb.min.y + 10.0).abs() < 1e-6 && (bb.max.y - 15.0).abs() < 1e-6, "{bb:?}");
+        assert_eq!(edges(&partial), edges(&sheet) + 2);
+    }
+
+    /// A wall standing on the plan curve `on`, z −5…5.
+    fn wall_on(on: Seg2) -> Body {
+        crate::extrude_sheet(&Plane::XY, &[vec![on]], -5.0, 5.0).unwrap()
+    }
+
+    /// The flat sheet of the outline `pts` on `plane`.
+    fn flat_outline(plane: &Plane, pts: &[[f64; 2]]) -> Body {
+        let pts: Vec<Vec2> = pts.iter().map(|p| Vec2::new(p[0], p[1])).collect();
+        patch_region(plane, &Region2 { outer: Loop2::polygon(&pts), holes: vec![] }).unwrap()
+    }
+
+    /// The plane y = 20 with x along X and y along Z: a profile on it extruded by 20 is a sheet y 0…20.
+    fn side_plane() -> Plane {
+        Plane { origin: Vec3::new(0.0, 20.0, 0.0), x: Vec3::X, y: Vec3::Z }
+    }
+
+    /// A channel, y 0…20: a lip at z = 0 from x = 10 to 0, down to z = −20, along to x = 60 and up
+    /// to z = 0. Its area is 20 (10 + 20 + 60 + 20) = 2200.
+    fn channel() -> Body {
+        let pts = [[10.0, 0.0], [0.0, 0.0], [0.0, -20.0], [60.0, -20.0], [60.0, 0.0]].map(|p| Vec2::new(p[0], p[1]));
+        let chain: Vec<Seg2> = pts.windows(2).map(|w| Seg2::Line { a: w[0], b: w[1] }).collect();
+        let c = crate::extrude_sheet(&side_plane(), &[chain], 0.0, 20.0).unwrap();
+        assert!(rel(area(&c), 2200.0) < 1e-9, "{}", area(&c));
+        c
+    }
+
+    /// The lip of the channel up to a flat wall x = 25 that hangs over the floor and touches none of
+    /// the other faces: it gains 15 × 20, and the floor under the wall and the far side stay (APP-248;
+    /// they were cut in the wall's plane and dropped, 1400 of 2500). So with the wall down through the
+    /// floor, and with a box in the wall's place, whose near side is x = 25.
+    #[test]
+    fn an_extension_up_to_a_wall_leaves_the_other_faces_whole() {
+        let line = || vec![Seg2::Line { a: Vec2::new(25.0, -2.0), b: Vec2::new(25.0, 22.0) }];
+        let over = crate::extrude_sheet(&Plane::XY, &[line()], -10.0, 10.0).unwrap();
+        let through = crate::extrude_sheet(&Plane::XY, &[line()], -30.0, 10.0).unwrap();
+        for wall in [&over, &through] {
+            let up_to = SplitTool::Face { body: wall, face: 0 };
+            for mode in [ExtendMode::Natural, ExtendMode::Tangent, ExtendMode::Curvature] {
+                let out = extend_surface(&channel(), &[Vec3::new(10.0, 10.0, 0.0)], &with(mode, ExtendLimit::UpTo(&up_to), true)).unwrap();
+                assert!(rel(area(&out), 2500.0) < 1e-9, "{mode:?}: {}", area(&out));
+                assert_eq!(out.face_count(), 4, "{mode:?}");
+            }
+        }
+    }
+
+    /// The lip of [`channel`] as a sheet of its own, 10 x 20.
+    fn lip() -> Body {
+        let l = crate::extrude_sheet(&side_plane(), &[vec![Seg2::Line { a: Vec2::new(10.0, 0.0), b: Vec2::new(0.0, 0.0) }]], 0.0, 20.0).unwrap();
+        assert!(rel(area(&l), 200.0) < 1e-9, "{}", area(&l));
+        l
+    }
+
+    /// Up to a whole body it is the same (APP-255): the channel's lip, 20 wide, grows by 15 to the
+    /// box at x = 25, and the other three faces stay as they are, 2200 + 15 x 20 = 2500. The upright
+    /// side lies farthest back there and is no edge the extension runs from. The post is narrower
+    /// than the lip, so the surface of its side is what stops the extension, as it does where the
+    /// lip is a sheet of its own (10 x 20 grown to 500); the faces grown for it are told alike.
+    #[test]
+    fn an_extension_up_to_a_body_leaves_the_other_faces_whole() {
+        for (what, y0, y1) in [("wider", -2.0, 22.0), ("narrower", 5.0, 15.0)] {
+            let target = crate::box_solid(Vec3::new(25.0, y0, -10.0), Vec3::new(30.0, y1, 10.0)).unwrap();
+            let mut told = Vec::new();
+            for (sheet, want, faces) in [(lip(), 500.0, 1), (channel(), 2500.0, 4)] {
+                let how = with(ExtendMode::Natural, ExtendLimit::UpToBody(&target), true);
+                let mut notes = Vec::new();
+                let (out, grown) =
+                    extend_meeting(&sheet, &[Vec3::new(10.0, 10.0, 0.0)], &how, &mut notes).unwrap_or_else(|e| panic!("{what}, {faces} faces: {e}"));
+                assert!(notes.is_empty(), "{what}: {} notes", notes.len());
+                assert!(rel(area(&out), want) < 1e-9, "{what}: {} for {want}", area(&out));
+                assert_eq!(out.face_count(), faces, "{what}");
+                told.push(grown);
+            }
+            assert_eq!(told[0], told[1], "{what}");
+            assert_eq!(told[0].len(), usize::from(what == "narrower"), "{what}: {told:?}");
+        }
+    }
+
+    /// Extending the target as well: an upright sheet at x = 25 wider than the lip stays as it is, one
+    /// 10 wide and 20 high grows to the lip's 20, 400 in all, for the channel as for its lip alone.
+    #[test]
+    fn a_target_grows_for_a_face_of_a_sheet_as_for_the_face_alone() {
+        for (what, y0, y1, want) in [("wider", -2.0, 22.0, None), ("narrower", 5.0, 15.0, Some(400.0))] {
+            let line = Seg2::Line { a: Vec2::new(25.0, y0), b: Vec2::new(25.0, y1) };
+            let target = crate::extrude_sheet(&Plane::XY, &[vec![line]], -10.0, 10.0).unwrap();
+            for (sheet, long) in [(lip(), 500.0), (channel(), 2500.0)] {
+                let how = with(ExtendMode::Natural, ExtendLimit::UpToBody(&target), true);
+                let (out, grown) =
+                    extend_surface_growing_target(&sheet, &[Vec3::new(10.0, 10.0, 0.0)], &how).unwrap_or_else(|e| panic!("{what}, {long}: {e}"));
+                assert!(rel(area(&out), long) < 1e-9, "{what}: {} for {long}", area(&out));
+                assert_eq!(grown.is_some(), want.is_some(), "{what}, {long}");
+                if let (Some(grown), Some(want)) = (grown, want) {
+                    assert!(rel(area(&grown), want) < 1e-6, "{what}, {long}: {} for {want}", area(&grown));
+                }
+            }
+        }
+    }
+
+    /// The other faces of the sheet don't decide: up to a post beside the lip, one with a slanted near
+    /// side and a round one, the channel does what its lip alone does, refused in the same words or
+    /// grown by as much.
+    #[test]
+    fn an_extension_up_to_an_awkward_post_is_as_of_the_face_alone() {
+        let prism = |pts: &[[f64; 2]]| {
+            let pts: Vec<Vec2> = pts.iter().map(|p| Vec2::new(p[0], p[1])).collect();
+            crate::extrude(&Plane::XY, &[Region2 { outer: Loop2::polygon(&pts), holes: vec![] }], -10.0, 10.0).unwrap().remove(0)
+        };
+        let beside = prism(&[[25.0, 30.0], [30.0, 30.0], [30.0, 40.0], [25.0, 40.0]]);
+        let slanted = prism(&[[25.0, 5.0], [40.0, 5.0], [40.0, 15.0], [28.0, 15.0]]);
+        let round = crate::cylinder(Vec3::new(30.0, 10.0, -10.0), Vec3::Z, 5.0, 20.0).unwrap();
+        for (what, target) in [("beside", &beside), ("slanted", &slanted), ("round", &round)] {
+            let how = with(ExtendMode::Natural, ExtendLimit::UpToBody(target), true);
+            let at = [Vec3::new(10.0, 10.0, 0.0)];
+            let alone = extend_meeting(&lip(), &at, &how, &mut Vec::new());
+            let whole = extend_meeting(&channel(), &at, &how, &mut Vec::new());
+            eprintln!("{what}: {:?} / {:?}", alone.as_ref().map(|(b, f)| (area(b), f.clone())), whole.as_ref().map(|(b, f)| (area(b), f.clone())));
+            match (alone, whole) {
+                (Ok((a, fa)), Ok((w, fw))) => {
+                    assert!((area(&w) - area(&a) - 2000.0).abs() < 1e-6, "{what}: {} and {}", area(&w), area(&a));
+                    assert_eq!(fa, fw, "{what}");
+                }
+                (Err(a), Err(w)) => assert_eq!(a.to_string(), w.to_string(), "{what}"),
+                (a, w) => panic!("{what}: alone {:?}, in the sheet {:?}", a.map(|(b, _)| area(&b)), w.map(|(b, _)| area(&b))),
+            }
+        }
+    }
+
+    /// The same where the floor starts farther back than the lip and runs the lip's way, so its end is the
+    /// one farthest back: a sheet 20 wide through (10, 0), (0, 0), (-5, -20) and (60, -20). The lip grows
+    /// from 10 to 25 long: 20 (25 + sqrt(425) + 65).
+    #[test]
+    fn an_extension_up_to_a_body_starts_at_the_extended_face() {
+        let points = [(10.0, 0.0), (0.0, 0.0), (-5.0, -20.0), (60.0, -20.0)].map(|(x, y)| Vec2::new(x, y));
+        let line = points.windows(2).map(|p| Seg2::Line { a: p[0], b: p[1] }).collect::<Vec<_>>();
+        let sheet = crate::extrude_sheet(&side_plane(), &[line], 0.0, 20.0).unwrap();
+        let target = crate::box_solid(Vec3::new(25.0, -2.0, -10.0), Vec3::new(30.0, 22.0, 10.0)).unwrap();
+        let out = extend_surface(&sheet, &[Vec3::new(10.0, 10.0, 0.0)], &with(ExtendMode::Natural, ExtendLimit::UpToBody(&target), true)).unwrap();
+        let want = 20.0 * (90.0 + 425f64.sqrt());
+        assert!(rel(area(&out), want) < 1e-9, "{} for {want}", area(&out));
+        assert_eq!(out.face_count(), 3);
+    }
+
+    /// A box that passes through the floor as well cuts nothing off it: scx refuses it for now, as
+    /// 0.79.0 does (decision 298), in plain words. Built, the lip would stop on the box, 15 past its end, with
+    /// the floor whole, 20 · (25 + 20 + 60 + 20) = 2500.
+    #[test]
+    fn an_extension_up_to_a_body_through_another_face_cuts_nothing_off_it() {
+        let target = crate::box_solid(Vec3::new(25.0, -2.0, -30.0), Vec3::new(30.0, 22.0, 10.0)).unwrap();
+        match extend_surface(&channel(), &[Vec3::new(10.0, 10.0, 0.0)], &with(ExtendMode::Natural, ExtendLimit::UpToBody(&target), true)) {
+            Ok(out) => assert!(rel(area(&out), 2500.0) < 1e-9 && out.face_count() == 4, "{}", area(&out)),
+            Err(e) => assert!(e.to_string().contains("extend up to one face of the body instead"), "{e}"),
+        }
+    }
+
+    /// Several picks on one edge extend it once (#41769), as one pick does: a tube of radius 5,
+    /// 10 high, by 3 at its top rim is 13 high, 2π·5·13; half of it, whose rim is no closed
+    /// edge, 2π·5·13 / 2. Each pick more used to extend the edge again.
+    #[test]
+    fn picks_on_one_edge_extend_it_once() {
+        for (sweep, want) in [(2.0 * PI, 130.0 * PI), (PI, 65.0 * PI)] {
+            let arc = vec![Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: 5.0, start: 0.0, sweep }];
+            let wall = crate::extrude_sheet(&Plane::XY, &[arc], 0.0, 10.0).unwrap();
+            let rim = [Vec3::new(0.0, 5.0, 10.0), Vec3::new(3.0, 4.0, 10.0), Vec3::new(-3.0, 4.0, 10.0)];
+            for picks in [&rim[..1], &rim[..]] {
+                let out = extend_surface(&wall, picks, &natural(3.0)).unwrap();
+                assert!(rel(area(&out), want) < 1e-9, "{} picks: {} for {want}", picks.len(), area(&out));
+            }
+        }
+    }
+
+    /// A tube of radius 10 trimmed by the plane z = 20 - 0.3 (x cos a + y sin a), its slanted rim
+    /// extended by 2 (#41769). The rim is one ellipse: which way `a` the plane leans turns the
+    /// tube round, no more, so every direction gives the same, whichever part of the rim is
+    /// picked, also two picks on it: 400π for the tube, and 2 L for the band (L the ellipse's
+    /// length, 10 ∫ √(1 + 0.09 cos² t) dt round it; a closed band between parallel curves on a
+    /// cylinder has no more). The rim, stored in two pieces but for the plane leaning to -X, is
+    /// one edge then, and the face is still the tube's.
+    #[test]
+    fn a_tube_trimmed_at_a_slant_extends_at_its_rim_whichever_way_it_leans() {
+        let circle = vec![Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: 10.0, start: 0.0, sweep: 2.0 * PI }];
+        let tube = crate::extrude_sheet(&Plane::XY, &[circle], 0.0, 30.0).unwrap();
+        let n = 256;
+        let length = (0..n).map(|i| (1.0 + 0.09 * (2.0 * PI * f64::from(i) / f64::from(n)).det_cos().det_powi(2)).sqrt()).sum::<f64>() * 20.0 * PI
+            / f64::from(n);
+        let want = 400.0 * PI + 2.0 * length;
+        assert!((want - 1385.08).abs() < 5e-3, "{want}");
+        for lean in [0.0f64, 90.0, 180.0, 270.0, 37.0] {
+            let (sin, cos) = lean.to_radians().det_sin_cos();
+            let l = 1.09f64.sqrt();
+            let slant = Plane { origin: Vec3::new(0.0, 0.0, 20.0), x: Vec3::new(-sin, cos, 0.0), y: Vec3::new(-cos / l, -sin / l, 0.3 / l) };
+            let trimmed = crate::trim_keep(&tube, &SplitTool::Plane(slant), TrimKeep::Regions(&[Vec3::new(0.0, 10.0, 2.0)])).unwrap();
+            assert!(rel(area(&trimmed), 400.0 * PI) < 1e-9);
+            let on_rim = |turn: f64| {
+                let (y, x) = turn.to_radians().det_sin_cos();
+                Vec3::new(10.0 * x, 10.0 * y, 20.0 - 3.0 * (x * cos + y * sin))
+            };
+            for picks in [vec![on_rim(30.0)], vec![on_rim(200.0)], vec![on_rim(100.0), on_rim(280.0)]] {
+                for mode in [ExtendMode::Natural, ExtendMode::Curvature] {
+                    let what = format!("leaning {lean}, {} picks from {:?}, {mode:?}", picks.len(), picks[0]);
+                    let out =
+                        extend_surface(&trimmed, &picks, &with(mode, ExtendLimit::Distance(2.0), true)).unwrap_or_else(|e| panic!("{what}: {e}"));
+                    assert!(rel(area(&out), want) < 1e-6, "{what}: {} for {want}", area(&out));
+                    assert_eq!((out.face_count(), edges(&out)), (1, 3), "{what}");
+                    let history = out.history().unwrap_or_else(|| panic!("{what}: no history"));
+                    assert_eq!(history.faces[0].origins, [FaceOrigin::Face { operand: 0, face: 0 }], "{what}");
+                }
+            }
+        }
+    }
+
+    /// A spline wall cut square at half its height, turned any way, grows as the level one does
+    /// (#41915): its cut edge is the wall's own cubic, not a curve fitted along it in a hundred
+    /// pieces that every later step works through, so the grown sheet's edges have as many
+    /// control points as the level one's. By hand its area is the profile's length times 180,
+    /// and the uncut wall's is that length times 300.
+    #[test]
+    fn a_turned_wall_cut_square_grows_with_as_few_points_as_a_level_one() {
+        let v = Vec2::new;
+        let profile = Seg2::Cubic { p0: v(0.0, -80.0), p1: v(250.0, 260.0), p2: v(350.0, -330.0), p3: v(600.0, -40.0) };
+        let grown = |plane: &Plane| -> (usize, f64) {
+            let at = |x: f64, y: f64, z: f64| plane.origin + plane.x * x + plane.y * y + plane.normal() * z;
+            let wall = crate::extrude_sheet(plane, &[vec![profile]], 0.0, 300.0).unwrap();
+            let mut level = *plane;
+            level.origin = at(0.0, 0.0, 150.0);
+            let half = crate::trim(&wall, &SplitTool::Plane(level), at(0.0, -80.0, 20.0)).unwrap();
+            let out = extend_surface(&half, &[at(300.0, -41.25, 150.0)], &natural(30.0)).unwrap();
+            let count = |e: usize| match crate::bridge::edge_curve(&out, e).unwrap().0 {
+                scx_curve::Curve::Nurbs(c) => c.points().len(),
+                _ => 0,
+            };
+            let points = (0..out.edge_count()).map(count).sum();
+            (points, area(&out) * 300.0 / (area(&wall) * 180.0))
+        };
+        let (level, share) = grown(&Plane::XY);
+        assert!((share - 1.0).abs() < 1e-6, "{share}");
+        for normal in [Vec3::new(0.36, -0.07, 0.93), Vec3::new(1.0, 2.0, 3.0), Vec3::new(-0.3, 0.8, -0.1)] {
+            let (turned, share) = grown(&Plane::from_normal(Vec3::new(3.0, -7.0, 11.0), normal).unwrap());
+            assert!(turned <= level, "{normal:?}: {turned} control points, {level} on the level wall");
+            assert!((share - 1.0).abs() < 1e-6, "{normal:?}: {share}");
+        }
+    }
+
+    /// #38955: a law strip off the edge x = 10, y 0…20, up to a wall over the line from (12, 0) to
+    /// (28, 20) reaches all of it: 2 wide at y = 0 and 18 at y = 20, 200 more. The wall passes by
+    /// another part of the sheet that lies in the strip's plane, x from 22.5 and y up to 12, where
+    /// the wall is at x = 21.6. A strip tried 13 to 15 long is short of the wall for the highest y
+    /// and has a corner on that part, which passed for a strip that reaches the wall.
+    ///
+    /// That part is a second lip of a channel, 37.5 × 12 (2200 + 450), or lies across a slot in the
+    /// very face the strip leaves (60 × 10 below the slot, 5 × 10 and 10 × 20 left of it, 37.5 × 22
+    /// right of it: 1675). Up to a post that crosses only part of the strip's way (a cylinder of
+    /// radius 3 about (22, 19)) no strip reaches, with or without that part beside it.
+    #[test]
+    fn a_law_strip_reaches_its_wall_past_another_part_of_the_sheet() {
+        let lip = flat_outline(&Plane::XY, &[[22.5, 0.0], [60.0, 0.0], [60.0, 12.0], [22.5, 12.0]]);
+        let lipped = crate::stitch(&[&channel(), &lip], 0.0).unwrap();
+        let slotted = flat_outline(
+            &Plane::XY,
+            &[
+                [0.0, -20.0],
+                [60.0, -20.0],
+                [60.0, 12.0],
+                [22.5, 12.0],
+                [22.5, -10.0],
+                [5.0, -10.0],
+                [5.0, 0.0],
+                [10.0, 0.0],
+                [10.0, 20.0],
+                [0.0, 20.0],
+            ],
+        );
+        let at = [Vec3::new(10.0, 10.0, 0.0)];
+        let slant = wall_on(Seg2::Line { a: Vec2::new(12.0, 0.0), b: Vec2::new(28.0, 20.0) });
+        let up_to = SplitTool::Face { body: &slant, face: 0 };
+        for (s, was) in [(&lipped, 2650.0), (&slotted, 1675.0)] {
+            assert!(rel(area(s), was) < 1e-9, "{} against {was}", area(s));
+            let out = extend_surface(s, &at, &law(0.0, ExtendLimit::UpTo(&up_to))).unwrap();
+            assert!(rel(area(&out), was + 200.0) < 1e-9, "{} against {}", area(&out), was + 200.0);
+            assert_eq!(out.face_count(), s.face_count() + 1);
+        }
+        let post = wall_on(Seg2::Arc { center: Vec2::new(22.0, 19.0), radius: 3.0, start: 0.0, sweep: PI });
+        let up_to = SplitTool::Face { body: &post, face: 0 };
+        for s in [&channel(), &slotted] {
+            let e = extend_surface(s, &at, &law(0.0, ExtendLimit::UpTo(&up_to))).unwrap_err().to_string();
+            assert!(e.contains("never reaches the face"), "{e}");
+        }
+    }
+
+    /// #38955 for a face continued in its own surface as for a law strip: the channel's lip up to a
+    /// round wall, whose arc runs from (22, 0) over (25.5, 10) to (22, 20), so its radius is
+    /// (10² + 3.5²) / 7. The lip gains 12 × 20 and the arc's segment, r² asin(10 / r) − 10 √(r² − 10²).
+    /// The first length tried is 1.25 times the 12 to the wall, to x = 25: both far corners are past
+    /// the wall and only the middle is short of it. A panel in the plane y = 0 holds one of those
+    /// corners, and the lip came out cut off square at x = 25. Twice as long, a corner lies on the
+    /// panel at x = 40, past the wall: that is the panel's, not a part of the strip kept. The same holds
+    /// up to the slanted wall of the test above, 200 more.
+    ///
+    /// The panel stands on the channel's floor and passes the lip by: (60 + 44) / 2 × 10 + 44 × 30 on
+    /// the outline below.
+    #[test]
+    fn a_strip_reaches_a_round_wall_beside_a_panel_of_the_sheet() {
+        let side = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
+        let outline = [[0.0, -20.0], [60.0, -20.0], [55.0, -10.0], [55.0, 20.0], [11.0, 20.0], [11.0, -10.0]];
+        let sheet = crate::stitch(&[&channel(), &flat_outline(&side, &outline)], 0.0).unwrap();
+        let was = 2200.0 + (60.0 + 44.0) / 2.0 * 10.0 + 44.0 * 30.0;
+        assert!(rel(area(&sheet), was) < 1e-9, "{} against {was}", area(&sheet));
+        let r: f64 = (100.0 + 3.5 * 3.5) / 7.0;
+        let half = (10.0 / r).det_asin();
+        let round = wall_on(Seg2::Arc { center: Vec2::new(25.5 - r, 10.0), radius: r, start: -half, sweep: 2.0 * half });
+        let up_to = SplitTool::Face { body: &round, face: 0 };
+        let slant = wall_on(Seg2::Line { a: Vec2::new(12.0, 0.0), b: Vec2::new(28.0, 20.0) });
+        let to_slant = SplitTool::Face { body: &slant, face: 0 };
+        for (tool, more) in [(&up_to, 240.0 + r * r * half - 10.0 * (r * r - 100.0).sqrt()), (&to_slant, 200.0)] {
+            for opts in [with(ExtendMode::Natural, ExtendLimit::UpTo(tool), true), law(0.0, ExtendLimit::UpTo(tool))] {
+                let out = extend_surface(&sheet, &[Vec3::new(10.0, 10.0, 0.0)], &opts).unwrap();
+                assert!(rel(area(&out), was + more) < 1e-6, "{:?}: {} against {}", opts.mode, area(&out), was + more);
+            }
+        }
+    }
+
+    /// Two faces grown at once, each past an edge of its own, up to one round wall (#38955): the lip as
+    /// in the test above, and a panel in the plane y = 0 whose edge at x = 23 is carried back to the
+    /// wall, which is at x = 22 there. The arc runs on 1 past the sheet at both sides. A strip tried 14
+    /// long has the lip's far corner at (24, 0, 0), on the panel, which grows too: the lip came out cut
+    /// off square there. The lip gains 240 and the segment as above, the panel 1 × 32.
+    ///
+    /// The panel is 32 × 32 from x = 23 to 55, 25 × 4 under it, and (60 + 25) / 2 × 4 on the floor.
+    #[test]
+    fn two_faces_grown_at_once_both_reach_a_round_wall() {
+        let side = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
+        let outline = [[0.0, -20.0], [60.0, -20.0], [55.0, -16.0], [55.0, 20.0], [23.0, 20.0], [23.0, -12.0], [30.0, -12.0], [30.0, -16.0]];
+        let sheet = crate::stitch(&[&channel(), &flat_outline(&side, &outline)], 0.0).unwrap();
+        let was = 2200.0 + 1024.0 + 100.0 + 170.0;
+        assert!(rel(area(&sheet), was) < 1e-9, "{} against {was}", area(&sheet));
+        let r: f64 = (100.0 + 3.5 * 3.5) / 7.0;
+        let half = (11.0 / r).det_asin();
+        let arc = Seg2::Arc { center: Vec2::new(25.5 - r, 10.0), radius: r, start: -half, sweep: 2.0 * half };
+        let round = crate::extrude_sheet(&Plane::XY, &[vec![arc]], -13.0, 27.0).unwrap();
+        let up_to = SplitTool::Face { body: &round, face: 0 };
+        let at = [Vec3::new(10.0, 10.0, 0.0), Vec3::new(23.0, 0.0, 17.0)];
+        let out = extend_surface(&sheet, &at, &with(ExtendMode::Natural, ExtendLimit::UpTo(&up_to), true)).unwrap();
+        let want = was + 240.0 + r * r * (10.0 / r).det_asin() - 10.0 * (r * r - 100.0).sqrt() + 32.0;
+        assert!(rel(area(&out), want) < 1e-6, "{} against {want}", area(&out));
+    }
+
+    /// A lip sewn over a gap of 1e-4 to a channel, y 0…2, reaches a wall 0.8 out: the edge they share
+    /// keeps the channel's curve, off the lip by more than the far edge is told by (1e-5 of the size,
+    /// 6.6, and the length together). It is still the lip's own edge, not a far edge the wall missed.
+    /// 2 (1 + 2 + 4 + 2 + 2 + 0.8) = 23.6.
+    #[test]
+    fn a_lip_sewn_over_a_gap_reaches_its_wall() {
+        let sheet = |z: f64, pts: &[[f64; 2]]| {
+            let chain: Vec<Seg2> = pts.windows(2).map(|w| Seg2::Line { a: Vec2::new(w[0][0], w[0][1]), b: Vec2::new(w[1][0], w[1][1]) }).collect();
+            crate::extrude_sheet(&Plane { origin: Vec3::new(0.0, 2.0, z), x: Vec3::X, y: Vec3::Z }, &[chain], 0.0, 2.0).unwrap()
+        };
+        let lip = sheet(1e-4, &[[0.0, 0.0], [1.0, 0.0]]);
+        let channel = sheet(0.0, &[[0.0, 0.0], [0.0, -2.0], [4.0, -2.0], [4.0, 0.0], [6.0, 0.0]]);
+        let sewn = crate::stitch(&[&lip, &channel], 3e-4).unwrap();
+        assert_eq!((sewn.face_count(), edges(&sewn)), (5, 16));
+        let line = Seg2::Line { a: Vec2::new(1.8, 0.0), b: Vec2::new(1.8, 2.0) };
+        let wall = crate::extrude_sheet(&Plane::XY, &[vec![line]], -0.5, 0.5).unwrap();
+        let up_to = SplitTool::Face { body: &wall, face: 0 };
+        for opts in [with(ExtendMode::Natural, ExtendLimit::UpTo(&up_to), true), law(0.0, ExtendLimit::UpTo(&up_to))] {
+            let out = extend_surface(&sewn, &[Vec3::new(1.0, 1.0, 1e-4)], &opts).unwrap();
+            assert!(rel(area(&out), 23.6) < 1e-6, "{:?}: {}", opts.mode, area(&out));
+        }
+    }
+
+    /// A target that crosses the picked edge itself ends the sheet there, longer on one side and
+    /// trimmed on the other, and a face beside it stays whole (#38413). The walls over (0, 0)–(10,
+    /// 0)–(−10, 10), 10 high: 10 · (10 + √500). The plane x = −0.5 − 0.2 (z − 5) meets the first
+    /// wall's free edge x = 0 at z = 2.5: the wall ends at x = 0.5 at the bottom and at −1.5 at the
+    /// top, so 10 · 0.5 more in all. The plane crosses the second wall too, near y = 5.
+    ///
+    /// The plate 0…20 × 0…20, its edge x = 20 up to the plane x = 20 + 0.1 (y − 10), gains on one
+    /// half what it loses on the other: 400. With its edge x = 0 picked as well it is refused, for
+    /// the plane never cuts what grows past that one.
+    #[test]
+    fn a_target_crossing_the_picked_edge_ends_the_sheet_on_it() {
+        let corner = Vec2::new(10.0, 0.0);
+        let walls = vec![Seg2::Line { a: Vec2::new(0.0, 0.0), b: corner }, Seg2::Line { a: corner, b: Vec2::new(-10.0, 10.0) }];
+        let s = crate::extrude_sheet(&Plane::XY, &[walls], 0.0, 10.0).unwrap();
+        let before = 10.0 * (10.0 + 500f64.sqrt());
+        let target = SplitTool::Plane(Plane::from_normal(Vec3::new(-0.5, 0.0, 5.0), Vec3::new(1.0, 0.0, 0.2)).unwrap());
+        let out = extend_surface(&s, &[Vec3::new(0.0, 0.0, 5.0)], &with(ExtendMode::Natural, ExtendLimit::UpTo(&target), true)).unwrap();
+        assert!(rel(area(&out), before + 5.0) < 1e-9, "{} vs {}", area(&out), before + 5.0);
+        assert_eq!(out.face_count(), 2);
+
+        let slanted = SplitTool::Plane(Plane::from_normal(Vec3::new(20.0, 10.0, 0.0), Vec3::new(1.0, -0.1, 0.0)).unwrap());
+        let edge = Vec3::new(20.0, 10.0, 0.0);
+        let out = extend_surface(&plate(), &[edge], &with(ExtendMode::Natural, ExtendLimit::UpTo(&slanted), true)).unwrap();
+        assert!(rel(area(&out), 400.0) < 1e-9, "{}", area(&out));
+        assert_eq!((out.face_count(), edges(&out)), (1, 4));
+        let both = [edge, Vec3::new(0.0, 10.0, 0.0)];
+        let e = opts_err(&plate(), &both, &with(ExtendMode::Natural, ExtendLimit::UpTo(&slanted), true));
+        assert!(e.contains(CUTS_ANOTHER_PART), "{e}");
+    }
+
+    /// Edges picked end to end are one rim (#38413): where the target crosses it, every wall ends on
+    /// the target, one that lies wholly past it too.
+    ///
+    /// The square tube 10 x 10, 10 high, its four top edges up to z = 10 + 0.2 (x - 5): the walls
+    /// come out 9 and 11 high at x = 0 and x = 10, and 10 on average between them, 10 · 40 = 400.
+    ///
+    /// The L of walls (0, 0)-(10, 0)-(10, 10), 10 high, up to z = 10 + 0.2 (x + y - 15): 7 to 9 and
+    /// 9 to 11 high, 10 · (8 + 10) = 180. Up to z = 10 + 0.2 (x + y - 10), through the rim's corner:
+    /// 8 to 10 and 10 to 12, 10 · (9 + 11) = 200.
+    ///
+    /// A rim that lies wholly past the target is refused: a wall at x = 0 alone, whose end is at
+    /// z = 10 where the tube's plane is at 9, and the L up to z = 9.
+    #[test]
+    fn a_target_crossing_the_picked_rim_ends_every_wall_on_it() {
+        let v = Vec2::new;
+        let walls = |points: &[Vec2]| {
+            let lines: Vec<Seg2> = points.windows(2).map(|w| Seg2::Line { a: w[0], b: w[1] }).collect();
+            crate::extrude_sheet(&Plane::XY, &[lines], 0.0, 10.0).unwrap()
+        };
+        let slope = |at: Vec3, x: f64, y: f64| SplitTool::Plane(Plane::from_normal(at, Vec3::new(-x, -y, 1.0)).unwrap());
+        let tube = walls(&[v(0.0, 0.0), v(10.0, 0.0), v(10.0, 10.0), v(0.0, 10.0), v(0.0, 0.0)]);
+        let ell = walls(&[v(0.0, 0.0), v(10.0, 0.0), v(10.0, 10.0)]);
+        let tops = [Vec3::new(5.0, 0.0, 10.0), Vec3::new(10.0, 5.0, 10.0), Vec3::new(5.0, 10.0, 10.0), Vec3::new(0.0, 5.0, 10.0)];
+        let across = slope(Vec3::new(5.0, 5.0, 10.0), 0.2, 0.0);
+        for (label, sheet, at, target, want) in [
+            ("tube", &tube, &tops[..], &across, 400.0),
+            ("L", &ell, &tops[..2], &slope(Vec3::new(10.0, 5.0, 10.0), 0.2, 0.2), 180.0),
+            ("L through the corner", &ell, &tops[..2], &slope(Vec3::new(10.0, 0.0, 10.0), 0.2, 0.2), 200.0),
+        ] {
+            let out =
+                extend_surface(sheet, at, &with(ExtendMode::Natural, ExtendLimit::UpTo(target), true)).unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            assert!(rel(area(&out), want) < 1e-9, "{label}: {} vs {want}", area(&out));
+            assert_eq!(out.face_count(), sheet.face_count(), "{label}");
+        }
+        let low = walls(&[v(0.0, 0.0), v(0.0, 10.0)]);
+        let level = slope(Vec3::new(0.0, 0.0, 9.0), 0.0, 0.0);
+        for (label, sheet, at, target) in [("one wall", &low, &tops[3..], &across), ("a whole L", &ell, &tops[..2], &level)] {
+            let e = opts_err(sheet, at, &with(ExtendMode::Natural, ExtendLimit::UpTo(target), true));
+            assert!(e.contains("the target crosses the sheet itself"), "{label}: {e}");
+        }
+    }
+
+    /// Up to a target that crosses the sheet itself, an extension never makes the sheet shorter
+    /// (#38413). The plate 0…20 × 0…20, its edge x = 20 pushed out: up to x = 25 it is 25 × 20 =
+    /// 500; the planes x = 15 and x = 10.1 cross the plate and meet nothing past its edge, a flat
+    /// sheet meeting a plane once, so each is refused, where the plate came out 15 × 20 = 300 and
+    /// 10.1 × 20 = 202.
+    #[test]
+    fn a_target_crossing_only_the_sheet_is_refused() {
+        let across = |x: f64| SplitTool::Plane(Plane::from_normal(Vec3::new(x, 0.0, 0.0), Vec3::X).unwrap());
+        let edge = [Vec3::new(20.0, 10.0, 0.0)];
+        let past = across(25.0);
+        let out = extend_surface(&plate(), &edge, &with(ExtendMode::Natural, ExtendLimit::UpTo(&past), true)).unwrap();
+        assert!(rel(area(&out), 500.0) < 1e-9, "{}", area(&out));
+        for x in [15.0, 10.1] {
+            let inside = across(x);
+            let e = opts_err(&plate(), &edge, &with(ExtendMode::Natural, ExtendLimit::UpTo(&inside), true));
+            assert!(e.contains("the target crosses the sheet itself"), "x = {x}: {e}");
+        }
+    }
+
+    /// Up to a target that crosses the sheet and meets its extension too, the extension is cut
+    /// past the picked edge and the sheet stays whole, one face with no line across it (#38413).
+    ///
+    /// The half cylinder of radius 10 and height 20 from −90° to 90°, its edge at (0, −10) pushed
+    /// round to the plane y = −9: the plane meets the cylinder acos 0.9 = 25.842° either side of
+    /// −90°, once in the sheet and once past the edge. The sheet kept whole turns π + acos 0.9:
+    /// 10 · 20 · (π + acos 0.9) = 718.524 (it came out 10 · 20 · (π − acos 0.9) = 538.113).
+    ///
+    /// The parabolic sheet z = x²/20, x = 0…10, its edge x = 0 pushed on along the parabola to the
+    /// plane z = 0.45, which it meets at x = ±3: 10 · (arc(10) + arc(3)), a spline's face.
+    #[test]
+    fn a_target_crossing_the_sheet_cuts_the_extension_past_the_edge() {
+        let arc = vec![Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: 10.0, start: -FRAC_PI_2, sweep: PI }];
+        let half = crate::extrude_sheet(&Plane::XY, &[arc], 0.0, 20.0).unwrap();
+        assert!(rel(area(&half), 200.0 * PI) < 1e-6, "{}", area(&half));
+        let low = SplitTool::Plane(Plane::from_normal(Vec3::new(0.0, -9.0, 0.0), Vec3::Y).unwrap());
+        let out = extend_surface(&half, &[Vec3::new(0.0, -10.0, 10.0)], &with(ExtendMode::Natural, ExtendLimit::UpTo(&low), true)).unwrap();
+        let want = 200.0 * (PI + 0.9f64.det_acos());
+        assert!(rel(area(&out), want) < 1e-6, "{} vs {want}", area(&out));
+        assert_eq!((out.face_count(), edges(&out)), (1, 4));
+
+        let level = SplitTool::Plane(Plane::from_normal(Vec3::new(0.0, 0.0, 0.45), Vec3::Z).unwrap());
+        let out = extend_surface(&parabola(), &[Vec3::new(0.0, 5.0, 0.0)], &with(ExtendMode::Natural, ExtendLimit::UpTo(&level), true)).unwrap();
+        let want = 10.0 * (parabola_arc(10.0) + parabola_arc(3.0));
+        assert!(rel(area(&out), want) < 1e-6, "{} vs {want}", area(&out));
+        assert_eq!((out.face_count(), edges(&out)), (1, 4));
+    }
+
+    /// Round a cylinder the extension goes on until just short of closing on the sheet itself
+    /// (#38413). Radius 10, 20 high, so 200 a radian; the lengths tried double from 1.25 times the
+    /// straight distance to the plane.
+    ///
+    /// The sheet 0°…100°, its edge at 100° pushed on, 260° = 45.38 left open. The plane 10 cos 140°
+    /// = −7.660 along the direction 170° crosses at 170° ± 140°: 30°, in the sheet, and 310°, 210° =
+    /// 36.65 past the edge. The edge stands 10 cos 70° = 3.420 along it, 11.081 away, so 13.9, 27.7
+    /// and 55.4 are tried, the second short of the crossing, the third past the full turn. The sheet
+    /// goes on to 310°: 200 · 310° = 1082.104.
+    ///
+    /// The same sheet up to the plane 10 cos 30° = 8.660 along 280°, which crosses at 250° and
+    /// 310°, both past the edge: 18.660 away, so 23.3 and 46.7 are tried, the first short of 150°
+    /// = 26.18, the second past 45.38. The sheet goes on to 250°, the first crossing: 200 · 250°
+    /// = 872.665, one face, nothing of the part past 310°.
+    ///
+    /// The half cylinder −90°…90° up to x = 9 is crossed at ±25.84° only: past its edge at −90°
+    /// the plane comes again 244° on, past the 180° left open. Refused, saying so.
+    #[test]
+    fn a_target_far_round_is_reached_short_of_closing_on_the_sheet() {
+        let sheet = |start: f64, sweep: f64| {
+            let arc = vec![Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: 10.0, start, sweep }];
+            crate::extrude_sheet(&Plane::XY, &[arc], 0.0, 20.0).unwrap()
+        };
+        let across = |normal: f64, half: f64| {
+            let n = Vec3::new(normal.to_radians().det_cos(), normal.to_radians().det_sin(), 0.0);
+            SplitTool::Plane(Plane::from_normal(n * (10.0 * half.to_radians().det_cos()), n).unwrap())
+        };
+        let s = sheet(0.0, 100f64.to_radians());
+        let edge = [Vec3::new(10.0 * 100f64.to_radians().det_cos(), 10.0 * 100f64.to_radians().det_sin(), 10.0)];
+        for (target, turned) in [(across(170.0, 140.0), 310f64), (across(280.0, 30.0), 250f64)] {
+            let out = extend_surface(&s, &edge, &with(ExtendMode::Natural, ExtendLimit::UpTo(&target), true)).unwrap();
+            let want = 200.0 * turned.to_radians();
+            assert!(rel(area(&out), want) < 1e-6, "{turned}°: {} vs {want}", area(&out));
+            assert_eq!((out.face_count(), edges(&out)), (1, 4), "{turned}°");
+        }
+        let twice = SplitTool::Plane(Plane::from_normal(Vec3::new(9.0, 0.0, 0.0), Vec3::X).unwrap());
+        let half = sheet(-FRAC_PI_2, PI);
+        let e = opts_err(&half, &[Vec3::new(0.0, -10.0, 10.0)], &with(ExtendMode::Natural, ExtendLimit::UpTo(&twice), true));
+        assert!(e.contains("crosses the sheet itself") && e.contains("doesn't reach a crossing past the picked edge"), "{e}");
+    }
+
+    /// A face beside the one that grows, crossed by the target, stays whole too (#38413). The walls
+    /// over (0, 0)–(10, 0)–(−10, 10), 10 high: 10 · (10 + √500). The first wall's free edge at
+    /// (0, 0) pushed along −x up to the plane x = −5 adds 10 · 5; the plane also crosses the second
+    /// wall, at y = 7.5, which came out cut there.
+    #[test]
+    fn a_face_beside_crossed_by_the_target_is_kept_whole() {
+        let corner = Vec2::new(10.0, 0.0);
+        let walls = vec![Seg2::Line { a: Vec2::new(0.0, 0.0), b: corner }, Seg2::Line { a: corner, b: Vec2::new(-10.0, 10.0) }];
+        let s = crate::extrude_sheet(&Plane::XY, &[walls], 0.0, 10.0).unwrap();
+        let before = 10.0 * (10.0 + 500f64.sqrt());
+        assert!(rel(area(&s), before) < 1e-9, "{}", area(&s));
+        let target = SplitTool::Plane(Plane::from_normal(Vec3::new(-5.0, 0.0, 0.0), Vec3::X).unwrap());
+        let out = extend_surface(&s, &[Vec3::new(0.0, 0.0, 5.0)], &with(ExtendMode::Natural, ExtendLimit::UpTo(&target), true)).unwrap();
+        assert!(rel(area(&out), before + 50.0) < 1e-9, "{} vs {}", area(&out), before + 50.0);
+        assert_eq!(out.face_count(), 2);
+    }
+
+    /// The square 0…20 × 0…20 on XY (its normal +z).
+    fn plate() -> Body {
+        let r = Region2 {
+            outer: Loop2::polygon(&[Vec2::new(0.0, 0.0), Vec2::new(20.0, 0.0), Vec2::new(20.0, 20.0), Vec2::new(0.0, 20.0)]),
+            holes: vec![],
+        };
+        patch_region(&Plane::XY, &r).unwrap()
+    }
+
+    fn opts_err(b: &Body, at: &[Vec3], opts: &ExtendOptions) -> String {
+        extend_surface(b, at, opts).unwrap_err().to_string()
     }
 }

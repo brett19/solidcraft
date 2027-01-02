@@ -49,12 +49,12 @@ pub fn read(model: &x::Model) -> Result<Vec<BodyRead>, String> {
         .into_iter()
         .map(|body| BodyRead {
             id: body.id,
-            outcome: body.outcome.map_err(|cause| cause.to_string()).map(|read| {
+            outcome: body.outcome.map_err(|cause| told(&cause)).map(|read| {
                 let regions = read
                     .regions
                     .into_iter()
                     .map(|region| {
-                        let loaded = region.outcome.map_err(|cause| cause.to_string())?;
+                        let loaded = region.outcome.map_err(|cause| told(&cause))?;
                         let (record, face_origin) = kept(&loaded)?;
                         Ok(RegionRead {
                             record,
@@ -62,7 +62,7 @@ pub fn read(model: &x::Model) -> Result<Vec<BodyRead>, String> {
                             // A solid that lost faces can still hold a closed region beside its
                             // open ones: no solid either.
                             sheet: matches!(loaded.kind, scx_step::SolidOrSheet::Sheet) || !crate::step_in::part::closed(&loaded.body),
-                            refused: region.refused.iter().map(|r| format!("face {}: {}", r.face, r.cause)).collect(),
+                            refused: region.refused.iter().map(|r| format!("face {}: {}", r.face, told(&r.cause))).collect(),
                         })
                     })
                     .collect();
@@ -70,6 +70,13 @@ pub fn read(model: &x::Model) -> Result<Vec<BodyRead>, String> {
             }),
         })
         .collect())
+}
+
+/// scx's words for why it refused something, in ours where it is a kind scx does not take.
+fn told(cause: &scx_cadir::Cause) -> String {
+    let scx_cadir::Cause::Unsupported { kind, id, name } = cause else { return cause.to_string() };
+    let article = if name.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+    format!("{kind} \"{id}\" is {article} {name}, which is not supported yet")
 }
 
 /// A region built, as its text record and the model face of each of its faces in face id order.
@@ -98,6 +105,8 @@ pub struct Written {
     pub model: x::Model,
     /// Each face written: its index in the body's face order and its id in the model.
     pub faces: Vec<(usize, String)>,
+    /// What of the body isn't certified (scx's `not certified: ..` lines); none for a certified one.
+    pub uncertified: Vec<String>,
 }
 
 /// `body` written as scx's neutral model (`scx_cadir::write`).
@@ -113,8 +122,7 @@ pub fn write(body: &crate::Body) -> Result<Written, String> {
     let faces = written.faces.iter().filter_map(|(f, id)| Some((held.ids().face_index(*f)?, id.clone()))).collect();
     // A sampled or deferred body is written as built; its model's description says so.
     let (model, provenance) = written.into_parts();
-    crate::validation::note_export_provenance(provenance.lines());
-    Ok(Written { model, faces })
+    Ok(Written { model, faces, uncertified: provenance.lines() })
 }
 
 /// scx's refusal to write a body in the neutral model, in the user's words where the body itself is
@@ -135,7 +143,7 @@ fn refused(e: &scx_cadir::WriteError) -> String {
 /// # Errors
 /// As [`write`], or a face the writer did not name, or a number that is not finite.
 pub fn write_json(body: &crate::Body) -> Result<serde_json::Value, String> {
-    let Written { mut model, faces } = write(body)?;
+    let Written { mut model, faces, .. } = write(body)?;
     let place: std::collections::HashMap<&str, usize> = faces.iter().map(|(i, id)| (id.as_str(), *i)).collect();
     if model.faces.iter().any(|f| !place.contains_key(f.id.as_str())) {
         return Err("a face of the model names no face of the body".into());

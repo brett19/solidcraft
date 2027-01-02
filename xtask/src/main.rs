@@ -47,6 +47,8 @@ mod python;
 mod raw_files;
 mod render_assets;
 mod rustfmt;
+mod saved_fields;
+mod scx_crates;
 mod shared;
 mod skills;
 mod symbols;
@@ -72,8 +74,12 @@ commands:
   ui-modules      check toolkit-free modules and the shrinking inventory of in-situ surfaces
   layers          enforce the crate dependency layering (plan/architecture.md §3), that no crate
                   depends on solidcore (SolidCraft runs on scx), and that outside crates/kernel
-                  crates use only scx's base crates (xtask/scx-base.txt);
+                  crates use only scx's base crates (xtask/scx-base.txt), and that Cargo.lock has one
+                  copy of each scx crate and no scx patch cargo left out;
                   and every app that has the window turns on all default features of solidcraft-ui-egui
+  scx-patch <scx checkout> | --off
+                  build on that checkout instead of the published scx (Cargo.toml's [patch.crates-io] and
+                  Cargo.lock), or on the published one again; fails when cargo would leave the patch out
   shared          check that each shared crate (layers' Shared class) has workspace lints, a licence,
                   a README and no includes from outside its directory, then build and test it in a
                   scratch workspace holding only it and the shared crates it uses
@@ -196,14 +202,14 @@ commands:
   licences [--check]
                   write THIRD-PARTY-LICENSES.txt (the licences of every shipped crate, embedded
                   in the programs); --check only reports when it is out of date: pull requests
-                  leave it to the Generated files workflow on main
+                  leave it alone, it is rewritten for each release
   symbols BIN --out FILE
                   write the gzip symbol index the macOS app bundle carries for crash reports
                   (docs/crash-reports.md): the stripped app's text symbols, by offset from its
                   image base; BIN is one architecture's binary, not the universal one
   fold-pending    fold assets/locales/pending/*.json into the catalogs and attribution/pending/*.md
-                  into ATTRIBUTION.md, and delete them (the Generated files workflow runs this on
-                  main; pull requests add the pending files instead of editing the shared ones)
+                  into ATTRIBUTION.md, and delete them (run for each release; other pull requests add
+                  the pending files instead of editing the shared ones)
   fmt [--check]   rustfmt over the workspace and its path dependencies (what `cargo fmt --all`
                   formats), a few files at a time: `cargo fmt --all` itself cannot start on
                   Windows, where its one command line is too long; --check only reports
@@ -247,7 +253,8 @@ commands:
   math-api [--print]
                   check that crates/math and crates/geom gain no public item: fails on one
                   xtask/math-api.txt does not list (a new item needs `scx has no equivalent:
-                  PF<row>`), on a listed one that is gone, and on seed lines beyond the seed.
+                  PF<row>`), on a listed one that is gone, on seed lines beyond the seed, and on
+                  lines `scx has it: <scx path>` beyond the ones that wait to move there.
                   --print writes today's items
   drawn-samplers [--print]
                   check that no app crate or the adapter adds a curve-sampling loop of its own (a
@@ -267,6 +274,10 @@ commands:
                   calling scx: fails on one xtask/maths-signatures.txt does not list (or
                   xtask/maths-not-copies.txt excuses), and on a listed one that is gone. --print
                   writes today's copies
+  saved-fields [--print]
+                  check that every field a design saves names the format change that brought it
+                  (xtask/saved-fields.txt), so that an older program keeps what it can't read;
+                  --print writes the list, with `?` for a new field
   port-tests [--print | --since <old-main> <new-main>]
                   check that every test carrying a `Test change` note is listed in
                   xtask/port-test-changes.txt (the port changed it, with the decision or scx row
@@ -325,7 +336,7 @@ commands:
   ci [--all] [--base REF] [--status-file PATH]
                   the check before a push: runs what the change needs. Always fmt --check,
                   assets, icons, licences --check, lists, skills, layers, shared, ui-containers, ui-modules,
-                  mesh-decisions, app-geometry, math-api, maths-copies, raw-files, maths-signatures, drawn-samplers, port-tests, ui-text-ids, clippy -D warnings, then the tests with the wasm
+                  mesh-decisions, app-geometry, math-api, maths-copies, raw-files, maths-signatures, drawn-samplers, port-tests, saved-fields, ui-text-ids, clippy -D warnings, then the tests with the wasm
                   check alongside, then web-offline-test when Chrome is installed; and, when the
                   branch (against the merge-base with REF, default origin/main) changes their
                   paths, i18n --check, kernel-cases --coverage, plugin-examples, the
@@ -342,6 +353,7 @@ fn main() -> ExitCode {
             None => cmd_layers(),
             Some(other) => Err(format!("unknown argument `{other}`: `cargo xtask layers` takes none")),
         },
+        Some("scx-patch") => scx_crates::patch(&root(), &rest),
         Some("shared") => shared::run(&root()),
         Some("ui-containers") => ui_containers::run(&root()),
         Some("ui-modules") => ui_modules::run(&root(), None),
@@ -382,6 +394,7 @@ fn main() -> ExitCode {
         Some("drawn-samplers") => drawn_samplers::run(&root(), &rest),
         Some("maths-copies") => maths_copies::run(&root(), &rest),
         Some("maths-signatures") => maths_signatures::run(&root(), &rest),
+        Some("saved-fields") => saved_fields::run(&root(), &rest),
         Some("port-tests") => port_tests::run(&root(), &rest),
         Some("raw-files") => raw_files::run(&root(), &rest),
         Some("ui-text-ids") => ui_text_ids::run(&root(), &rest),
@@ -588,12 +601,26 @@ fn cmd_layers() -> Result<(), String> {
     violations.extend(layers::window_features_check(&manifests));
     let scx_base = std::fs::read_to_string(root().join(layers::SCX_BASE_LIST)).map_err(|e| format!("{}: {e}", layers::SCX_BASE_LIST))?;
     violations.extend(layers::scx_base_check(&crates, &scx_base));
-    // The base list is scx's: where the sibling checkout is there, the two must agree.
-    if let Ok(scx_layers) = std::fs::read_to_string(root().join("../scx/layers.txt")) {
-        let theirs = layers::scx_base_section(&scx_layers);
-        if !theirs.is_empty() && theirs != layers::SCX_BASE {
-            violations.push(format!("xtask/src/layers.rs SCX_BASE {:?} differs from ../scx/layers.txt [base] {theirs:?}", layers::SCX_BASE));
+    violations.extend(scx_crates::check(&root())?);
+    // The base list is scx's: on a checkout of scx the two must agree. Its packages don't have it.
+    let scx_num = scx_crates::folders(&root())?.remove("scx-num").ok_or("scx-num is not in Cargo.lock")?;
+    let layers_txt = scx_num.join("../../layers.txt");
+    match std::fs::read_to_string(&layers_txt) {
+        Ok(scx_layers) => {
+            let theirs = layers::scx_base_section(&scx_layers);
+            if theirs != layers::SCX_BASE {
+                violations.push(format!(
+                    "xtask/src/layers.rs SCX_BASE {:?} differs from {} [base] {theirs:?}",
+                    layers::SCX_BASE,
+                    layers_txt.display()
+                ));
+            }
         }
+        Err(e) => println!(
+            "\nNOT CHECKED: that SCX_BASE (xtask/src/layers.rs) is scx's own base list. It is in scx's layers.txt, which the published \
+             packages don't have ({}: {e}). It is checked on a checkout of scx (`cargo xtask scx-patch <checkout>`).",
+            layers_txt.display()
+        ),
     }
     println!("\nscx crates beyond its base, outside {} ({}):", layers::SCX_ADAPTER_PACKAGES.join(", "), layers::SCX_BASE_LIST);
     let beyond = layers::scx_beyond_base(&crates);

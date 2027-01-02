@@ -1,0 +1,50 @@
+{
+  "en": {
+    "open_rebuild.start_again_tip": "This version has not rebuilt the design yet, so it shows the shapes it was saved with. Click to start the rebuild again.",
+    "open_rebuild.stopped": "Rebuild stopped",
+    "open_rebuild.stopped_status": "Rebuild stopped. The design shows the shapes it was saved with.",
+    "operations.open_rebuild": "Rebuilding the design"
+  },
+  "ar": {
+    "open_rebuild.start_again_tip": "لم يُعد هذا الإصدار بناء التصميم بعد، لذلك يعرض الأشكال التي حُفظ بها. انقر لبدء إعادة البناء من جديد.",
+    "open_rebuild.stopped": "توقفت إعادة البناء",
+    "open_rebuild.stopped_status": "توقفت إعادة البناء. يعرض التصميم الأشكال التي حُفظ بها.",
+    "operations.open_rebuild": "إعادة بناء التصميم"
+  },
+  "de": {
+    "open_rebuild.start_again_tip": "Diese Version hat den Entwurf noch nicht neu aufgebaut. Er zeigt die Formen, mit denen er gespeichert wurde. Klicken, um den Neuaufbau erneut zu starten.",
+    "open_rebuild.stopped": "Neuaufbau angehalten",
+    "open_rebuild.stopped_status": "Neuaufbau angehalten. Der Entwurf zeigt die Formen, mit denen er gespeichert wurde.",
+    "operations.open_rebuild": "Entwurf wird neu aufgebaut"
+  },
+  "he": {
+    "open_rebuild.start_again_tip": "גרסה זו עדיין לא בנתה מחדש את התכנון, ולכן הוא מציג את הצורות שאיתן נשמר. לחצו כדי להתחיל את הבנייה מחדש שוב.",
+    "open_rebuild.stopped": "הבנייה מחדש נעצרה",
+    "open_rebuild.stopped_status": "הבנייה מחדש נעצרה. התכנון מציג את הצורות שאיתן נשמר.",
+    "operations.open_rebuild": "בנייה מחדש של התכנון"
+  },
+  "ja": {
+    "open_rebuild.start_again_tip": "このバージョンではまだデザインを再構築していないため、保存時の形状を表示しています。クリックすると再構築をもう一度開始します。",
+    "open_rebuild.stopped": "再構築を停止しました",
+    "open_rebuild.stopped_status": "再構築を停止しました。デザインは保存時の形状を表示しています。",
+    "operations.open_rebuild": "デザインを再構築中"
+  },
+  "ko": {
+    "open_rebuild.start_again_tip": "이 버전에서 아직 디자인을 다시 빌드하지 않아 저장된 형상을 표시합니다. 클릭하면 다시 빌드를 처음부터 시작합니다.",
+    "open_rebuild.stopped": "다시 빌드 중지됨",
+    "open_rebuild.stopped_status": "다시 빌드를 중지했습니다. 디자인은 저장된 형상을 표시합니다.",
+    "operations.open_rebuild": "디자인 다시 빌드 중"
+  },
+  "vi": {
+    "open_rebuild.start_again_tip": "Phiên bản này chưa dựng lại thiết kế nên hiển thị các hình dạng đã lưu. Nhấp để bắt đầu dựng lại.",
+    "open_rebuild.stopped": "Đã dừng dựng lại",
+    "open_rebuild.stopped_status": "Đã dừng dựng lại. Thiết kế hiển thị các hình dạng đã lưu.",
+    "operations.open_rebuild": "Đang dựng lại thiết kế"
+  },
+  "zh": {
+    "open_rebuild.start_again_tip": "此版本尚未重建该设计，因此显示的是保存时的形状。单击可重新开始重建。",
+    "open_rebuild.stopped": "重建已停止",
+    "open_rebuild.stopped_status": "重建已停止。设计显示的是保存时的形状。",
+    "operations.open_rebuild": "正在重建设计"
+  }
+}

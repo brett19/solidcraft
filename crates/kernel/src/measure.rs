@@ -134,6 +134,92 @@ pub fn measure_inertia(b: &Body) -> Result<Option<[[f64; 3]; 3]>> {
     Ok(Some(tensor))
 }
 
+/// The relative accuracy a volume is measured to for a message ([`volume_to_say`]): ten times
+/// finer than the 1e-6 two volumes have to differ by to be told apart there.
+const SAID_ACCURACY: f64 = 1e-7;
+
+/// The work a volume for a message may take (scx's budget units). Nine bodies in ten of the saved
+/// designs need less; on the walls of a thickened loft it lasts for under a second, where their
+/// whole volume took thirty.
+const SAID_WORK: u64 = 1 << 17;
+
+/// A volume measured to be said, and how far off it may be.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SaidVolume {
+    /// mm³.
+    pub volume: f64,
+    /// The integration's own estimate of its error (mm³).
+    pub error: f64,
+}
+
+impl SaidVolume {
+    /// The volume in mm³ with the decimals its error leaves certain, three at most. Where the error
+    /// reaches the whole digits it is "about" the volume, rounded to the tens, hundreds and so on
+    /// that are certain.
+    pub fn text(&self) -> String {
+        // The finest power of ten whose half the error stays within.
+        let power = (-3..=15).find(|p| self.error <= 0.5 * solidcraft_math::det::powi(10.0, *p)).unwrap_or(15);
+        match usize::try_from(-power) {
+            Ok(decimals) => format!("{:.decimals$}", self.volume),
+            Err(_) => {
+                let unit = solidcraft_math::det::powi(10.0, power);
+                format!("about {:.0}", (self.volume / unit).round() * unit)
+            }
+        }
+    }
+}
+
+/// Why a body has no volume for a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unsaid {
+    /// It takes more than [`SAID_WORK`] to measure.
+    TooLong,
+    /// It cannot be measured, or not to a use, or the measuring was called off.
+    Unmeasured,
+}
+
+/// The volume of `b` for a message, measured with no more than [`SAID_WORK`]: a message is not worth
+/// more. It takes far less than [`measure_mass`], which integrates the area and the moments too, to
+/// 1e-9: that took most of the time a design with thick offset walls needed to open. What was
+/// measured already is read back, and a body is integrated for this once, refused or not. A sheet
+/// encloses nothing and costs nothing.
+///
+/// # Errors
+/// [`Unsaid`].
+pub fn volume_to_say(b: &Body) -> std::result::Result<SaidVolume, Unsaid> {
+    let _span = solidcraft_profile::span("kernel", "volume_to_say");
+    if let Some(mb) = &b.mesh {
+        return Ok(SaidVolume { volume: mb.measure().0.volume, error: 0.0 });
+    }
+    let known = b.mass.lock().ok().and_then(|m| *m).map(|(v, _, _)| v).or_else(|| b.volume.lock().ok().and_then(|v| *v));
+    if let Some(volume) = known {
+        return Ok(SaidVolume { volume, error: volume.abs() * ACCURACY });
+    }
+    if let Some(said) = b.said_volume.get() {
+        return *said;
+    }
+    let said = volume_within(b, SAID_WORK);
+    // One that was called off says nothing of the body.
+    if said.is_ok() || !crate::watch::cancelled() {
+        let _ = b.said_volume.set(said);
+    }
+    said
+}
+
+/// [`volume_to_say`], measured with `work` at most.
+fn volume_within(b: &Body, work: u64) -> std::result::Result<SaidVolume, Unsaid> {
+    let accuracy = scx_mass::RelAccuracy::new(SAID_ACCURACY).map_err(|_| Unsaid::Unmeasured)?;
+    let mut budget = scx_num::budget::Budget::new(work);
+    let mut scratch = scx_brep::op::Scratch::new();
+    let brep = b.scx().map_err(|_| Unsaid::Unmeasured)?;
+    match scx_mass::volume(brep, accuracy, &mut scratch, &mut budget, &crate::scx::call_stop()) {
+        // One whose error is a good part of it would be no volume to say.
+        Ok(found) if found.error <= 1e-3 * found.value.abs() => Ok(SaidVolume { volume: found.value, error: found.error }),
+        Err(scx_mass::MassError::Exhausted { .. }) => Err(Unsaid::TooLong),
+        _ => Err(Unsaid::Unmeasured),
+    }
+}
+
 /// scx's inertia as the tensor's rows.
 fn tensor_of(i: &scx_mass::Sym3) -> [[f64; 3]; 3] {
     [[i.xx, i.xy, i.zx], [i.xy, i.yy, i.yz], [i.zx, i.yz, i.zz]]
@@ -198,7 +284,8 @@ pub fn measure_mass(b: &Body) -> Result<MassMeasure> {
 ///   surface bounded by the same edges, and its other faces making up whole shells of their own,
 ///   `after`'s boundary is `before`'s with those shells added: closed voids the cut left, nothing
 ///   else. What it took is then their volume, enclosed on their faces alone
-///   (`scx_mass::enclose_shell`) to a width far below a hundredth of a mm³, its middle taken.
+///   (`scx_mass::enclose_shell`) to a width far below a hundredth of a mm³, or for a large void
+///   to [`MASS_ACCURACY`] of its volume (see [`void_width`]), its middle taken.
 /// - **Otherwise** both bodies' volumes, through one face memo (`scx_mass`'s, keyed by each face's
 ///   bits): `after`'s faces the cut kept are read from `before`'s, the same bits as integrating
 ///   them again, so the difference is [`measure_mass`]'s. A body's kept mass is used as it is,
@@ -246,9 +333,19 @@ pub fn cut_taken_volume(before: &Body, after: &Body) -> Result<f64> {
     Ok(was - now)
 }
 
-/// Widest enclosure of a new void's volume [`cut_taken_volume`] takes the middle of (mm³): the
-/// warning shows hundredths.
+/// Widest enclosure of a small new void's volume [`cut_taken_volume`] takes the middle of (mm³):
+/// the warning shows hundredths.
 const VOID_WIDTH: f64 = 1e-6;
+
+/// The width a void's enclosure is refined to, from a first enclosure `e` of it: [`VOID_WIDTH`],
+/// or [`MASS_ACCURACY`] of the most the void can hold where that is wider. A fixed width is below
+/// what a double reaches on a void a few hundred mm across (about 1e-13 of its volume): the
+/// enclosure then ran to its cell cap, about 5 s, gave up, and both bodies were measured anyway,
+/// each to [`MASS_ACCURACY`] of its own volume, no finer than this.
+fn void_width(e: &scx_mass::VolumeEnclosure) -> f64 {
+    let most = e.lo.abs().max(e.hi.abs());
+    if most.is_finite() { VOID_WIDTH.max(MASS_ACCURACY * most) } else { VOID_WIDTH }
+}
 
 /// [`cut_taken_volume`]'s volume of the voids `after` adds to `before`, when its history proves
 /// that is all the cut changed; `None` when it does not, or an enclosure does not settle.
@@ -303,8 +400,11 @@ fn new_voids_volume(before: &Body, after: &Body) -> Option<f64> {
         }
         let stop = crate::scx::call_stop();
         let mut budget = scx_num::budget::Budget::new(MASS_WORK);
-        let e = scx_mass::enclose_shell(a, shell.id(), VOID_WIDTH, &mut budget, &stop).ok()?;
-        if e.settle != scx_mass::Settle::Reached || !(e.lo.is_finite() && e.hi.is_finite()) || e.width() > VOID_WIDTH {
+        // A first coarse enclosure gives the void's size, then the width that size allows.
+        let rough = scx_mass::enclose_shell(a, shell.id(), f64::MAX, &mut budget, &stop).ok()?;
+        let width = void_width(&rough);
+        let e = if rough.width() <= width { rough } else { scx_mass::enclose_shell(a, shell.id(), width, &mut budget, &stop).ok()? };
+        if e.settle != scx_mass::Settle::Reached || !(e.lo.is_finite() && e.hi.is_finite()) || e.width() > width {
             return None;
         }
         total += (0.5 * (e.lo + e.hi)).abs();
@@ -1191,6 +1291,52 @@ mod tests {
         assert!((m.centroid - (first.centroid + Vec3::new(12.0, -4.0, 3.0))).len() < 1e-9);
     }
 
+    /// A volume for a message is measured once for a body and its clones, within the error it
+    /// states, and is said with the digits that error leaves certain.
+    ///
+    /// Test change (decision 251): an error of 3 mm³ was said as "48019", whose last digits are not
+    /// certain: 48016 to 48022 is all that is known. It is "about 48020" now.
+    #[test]
+    fn a_volume_to_say_is_measured_once_and_said_as_far_as_it_is_certain() {
+        let post = cylinder(Vec3::ZERO, Vec3::Z, 2.0, 10.0).unwrap();
+        let said = volume_to_say(&post).unwrap();
+        assert!((said.volume - 40.0 * PI).abs() <= said.error.max(1e-9) && said.error <= 1e-7 * 40.0 * PI, "{said:?}");
+        assert_eq!(said.text(), "125.664");
+        assert!(post.mass.lock().unwrap().is_none(), "the area and the moments are not integrated for it");
+        assert_eq!(post.clone().said_volume.get(), Some(&Ok(said)), "shared by clones");
+
+        // One that was measured already is read back.
+        let other = cylinder(Vec3::ZERO, Vec3::Z, 2.0, 10.0).unwrap();
+        let exact = measure_mass(&other).unwrap().volume;
+        assert_eq!(volume_to_say(&other).unwrap().volume.to_bits(), exact.to_bits());
+        assert!(other.said_volume.get().is_none(), "not measured again");
+
+        // One that took too much work stays without, and is not tried again.
+        let hard = cylinder(Vec3::ZERO, Vec3::Z, 2.0, 10.0).unwrap();
+        assert_eq!(volume_within(&hard, 10), Err(Unsaid::TooLong));
+        hard.said_volume.set(Err(Unsaid::TooLong)).unwrap();
+        assert_eq!(volume_to_say(&hard.clone()), Err(Unsaid::TooLong));
+
+        let text = |volume: f64, error: f64| SaidVolume { volume, error }.text();
+        assert_eq!(text(48019.0584, 0.0004), "48019.058");
+        assert_eq!(text(48019.0584, 0.004), "48019.06");
+        assert_eq!(text(48019.0584, 0.04), "48019.1");
+        assert_eq!(text(48019.0584, 0.5), "48019");
+        assert_eq!(text(48019.0584, 3.0), "about 48020");
+        assert_eq!(text(48019.0584, 30.0), "about 48000");
+    }
+
+    /// A cube of 200 mm, measured as roughly as a message allows (1e-7 of 8,000,000 mm³), has an error
+    /// past half a cubic millimetre: its last digit is not said as if it were known.
+    #[test]
+    fn a_large_volume_is_said_to_be_about_what_it_is() {
+        let cube = crate::box_solid(Vec3::ZERO, Vec3::new(200.0, 200.0, 200.0)).unwrap();
+        let said = volume_to_say(&cube).unwrap();
+        assert!((said.volume - 8e6).abs() <= 0.8, "{said:?}");
+        assert_eq!(SaidVolume { error: SAID_ACCURACY * said.volume, ..said }.text(), "about 8000000");
+        assert_eq!(SaidVolume { volume: 7_999_997.2, error: 0.8 }.text(), "about 8000000");
+    }
+
     /// What a cut took: a block 20 mm on a side less a 4 × 6 × 8 mm box strictly inside it is a
     /// closed void of 192 mm³, measured on the void's own faces (neither body's whole mass is
     /// integrated); a cut that also opens the block (a second box through its top) changes the
@@ -1215,6 +1361,23 @@ mod tests {
         assert!((taken - (192.0 + 2.0 * 2.0 * 10.0)).abs() < 1e-6, "{taken}");
         let (was, now) = (block(), boolean(&block(), &tools, BoolOp::Cut).unwrap().unwrap());
         assert_eq!(taken.to_bits(), (measure_mass(&was).unwrap().volume - measure_mass(&now).unwrap().volume).to_bits());
+    }
+
+    /// A large closed void is measured on its own faces too: a cube 4 m on a side less a ball of
+    /// radius 1 m in its middle. Enclosed to a fixed 1e-6 mm³, finer than a double reaches on a
+    /// void this size, the enclosure ran to its cell cap (about 5 s) and both bodies' masses were
+    /// measured after all; to [`MASS_ACCURACY`] of the void's volume it settles at once.
+    #[test]
+    fn a_large_voids_taken_volume_is_measured_on_the_void() {
+        let r = 1000.0;
+        let before = crate::box_solid(Vec3::ZERO, Vec3::new(4.0 * r, 4.0 * r, 4.0 * r)).unwrap();
+        let ball = crate::sphere(Vec3::new(2.0 * r, 2.0 * r, 2.0 * r), r).unwrap();
+        let after = boolean(&before, &ball, BoolOp::Cut).unwrap().unwrap();
+        assert!(after.shell_count() > before.shell_count(), "the cut leaves a void");
+        let taken = cut_taken_volume(&before, &after).unwrap();
+        let ball = 4.0 / 3.0 * std::f64::consts::PI * r * r * r;
+        assert!((taken - ball).abs() <= 1e-8 * ball, "{taken} against {ball}");
+        assert!(!before.has_cached_mass() && !after.has_cached_mass(), "measured on the void alone");
     }
 
     /// Whether a face's normals turn past an angle, through the adapter (#35612): the loft of

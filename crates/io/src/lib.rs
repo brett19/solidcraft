@@ -35,6 +35,7 @@ pub use design::DesignStampFacts;
 pub use design::FileKind;
 pub use design::ImportCache;
 pub use design::KeptLink;
+pub use design::LinkedComponent;
 pub use design::MAX_FORM_DRAFT_BYTES;
 pub use design::OpenPgpSignature;
 pub use design::OpenPgpSigner;
@@ -49,12 +50,14 @@ pub use design::SAVED_MODEL_LEVEL;
 pub use design::SAVED_MODEL_LEVELS;
 pub use design::SignatureSource;
 pub use design::Signer;
+pub use design::StaleModel;
 pub use design::THUMBNAIL_SIZE;
 pub use design::UnreadStale;
 pub use design::design_content_sha256;
 pub use design::design_stamp_facts;
 pub use design::design_stamp_facts_file;
 pub use design::design_text;
+pub use design::exceeds_expanded_limits;
 pub use design::file_kind;
 pub use design::has_design_provenance;
 pub use design::has_form_recovery_draft;
@@ -74,6 +77,7 @@ pub use design::read_design_kept_links_bytes;
 pub use design::read_design_link_paths;
 pub use design::read_design_link_paths_bytes;
 pub use design::read_design_link_paths_file;
+pub use design::read_design_linked_components_file;
 pub use design::read_design_preview;
 pub use design::read_design_provenance;
 pub use design::read_design_provenance_chain;
@@ -88,7 +92,9 @@ pub use design::read_design_with_stale_model;
 pub use design::read_drawing;
 pub use design::read_drawing_file;
 pub use design::read_recovery_container;
-pub use design::read_stale_model;
+pub use design::read_saved_body;
+pub use design::reads_saved_body;
+pub use design::saved_model_as_it_is;
 pub use design::saved_model_level;
 pub use design::take_last_cache_partial;
 pub use design::take_last_cache_refusal;
@@ -106,6 +112,7 @@ pub use design::write_recovery_container;
 pub use design::write_recovery_container_reusing;
 pub use design::written_design_provenance_chain;
 pub use design::{DesignPreview, PreviewInstance};
+pub use design::{read_kept_model, read_kept_on_solidcore, read_kept_on_solidcore_bytes, read_stale_model};
 pub use formats::Format;
 pub use glb::DEFAULT_COLOR as GLB_DEFAULT_COLOR;
 pub use glb::GlbOptions;
@@ -126,7 +133,12 @@ mod native_cad;
 pub use native_cad::CadmpegOptions;
 pub use native_cad::CouplingForm;
 pub use native_cad::DecalPlan;
+pub use native_cad::Exported;
+pub use native_cad::FileJoint;
+pub use native_cad::FileSide;
+pub use native_cad::FileValue;
 pub use native_cad::Hidden;
+pub use native_cad::JointSetting;
 pub use native_cad::NATIVE_CAD_EXTS;
 pub use native_cad::NativeDesign;
 pub use native_cad::OpticsPlan;
@@ -135,6 +147,7 @@ pub use native_cad::Simulation;
 pub use native_cad::SurfaceMap;
 pub use native_cad::SurfacePlan;
 pub use native_cad::USD_EXTS;
+pub use native_cad::WrittenJoint;
 pub use native_cad::cad_extension;
 pub use native_cad::cadmpeg_export;
 pub use native_cad::cadmpeg_iges_records;
@@ -145,14 +158,20 @@ pub use native_cad::is_creo_path;
 pub use native_cad::is_freecad_path;
 pub use native_cad::is_native_cad_path;
 pub use native_cad::is_usd_path;
+pub use native_cad::match_joints;
+pub use native_cad::named_origin;
 pub use native_cad::native_cad_design;
+pub use native_cad::native_cad_history;
 pub use native_cad::native_cad_records;
 pub use native_cad::native_cad_shapeless_sketches;
 pub use native_cad::native_cad_sketches;
 pub use native_cad::native_cad_to_step;
 pub use native_cad::read_usd;
+pub use native_cad::read_usd_joints;
 pub use native_cad::usd_from_design;
+pub use native_cad::usd_joint_values;
 pub use native_cad::usd_records;
+pub use native_cad::{NativeHistory, NativeSketches};
 pub use native_cad::{dialog_extensions, dialog_last_extensions, dialog_patterns};
 pub mod paper;
 mod pat;
@@ -178,6 +197,7 @@ pub mod step_links;
 pub mod step_package;
 mod step_pmi;
 pub mod step_xml;
+pub mod step_xml_pmi;
 mod svg;
 mod svg_fill;
 mod svg_out;
@@ -197,6 +217,7 @@ pub use airfoil::AirfoilFormat;
 pub use airfoil::MAX_AIRFOIL_BYTES;
 pub use airfoil::MAX_AIRFOIL_POINTS;
 pub use airfoil::read_airfoil;
+pub use dxf::DxfLabel;
 pub use dxf::DxfReadProfile;
 pub use dxf::DxfWriteOptions;
 pub use dxf::dxf_text_from_bytes;
@@ -205,6 +226,7 @@ pub use dxf::read_dxf;
 pub use dxf::read_dxf_counting;
 pub use dxf::read_dxf_file;
 pub use dxf::read_dxf_file_with_profile;
+pub use dxf::read_dxf_labels;
 pub use dxf::read_dxf_sketch_file;
 pub use dxf::read_dxf_thinned;
 pub use dxf::write_dxf;
@@ -365,7 +387,7 @@ pub use vrml_in::read_vrml;
 use solidcraft_doc::{Document, Metadata, ModelState};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::{MassProperties, Mesh, weld_distance};
-use solidcraft_kernel::{Ap242Edition, CurveSet};
+use solidcraft_kernel::{Ap242Edition, CurveSet, LengthUnit};
 use solidcraft_values::Vec3;
 
 static SOURCE_COMMIT: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
@@ -392,12 +414,14 @@ pub fn source_commit_set() -> Option<&'static str> {
 
 static EVALUATION_SOURCE: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 
-/// Records the digest of the source that computes models, for [`evaluation_source`] and the model
-/// and import caches' key. Each program stamps it in its own build script and calls this when it
+/// Records the digest of the source that computes models, for [`evaluation_source`], the model
+/// and import caches' key, and the numbers a saved step holds by. Each program stamps it in its own build script and calls this when it
 /// starts, so an edit to a modelling crate or the root manifest rebuilds the program, not this
 /// crate and every crate above it. The first call wins.
 pub fn set_evaluation_source(source: &'static str) {
     let _ = EVALUATION_SOURCE.set(source);
+    // The number each saved step keeps follows the same digest.
+    solidcraft_kernel::result_versions::set_source(source);
 }
 
 /// The evaluation source digest recorded by [`set_evaluation_source`]: `"unknown"` when no
@@ -426,6 +450,21 @@ pub const DESIGN_EXTS: [&str; 4] = [DESIGN_EXT, PART_EXT, ASSEMBLY_EXT, LEGACY_D
 /// Is this extension (without the dot) one a design file may have (`sc` or a legacy one), any case?
 pub fn is_design_ext(ext: &str) -> bool {
     DESIGN_EXTS.iter().any(|x| ext.eq_ignore_ascii_case(x))
+}
+
+/// Whether writing something else at `path` would destroy a SolidCraft file: a design, drawing
+/// or drawing template name, or a `.json` file that holds a design or a drawing, or that is there
+/// but cannot be read to tell (too large, no permission).
+pub fn holds_solidcraft_file(path: &str) -> bool {
+    let Some(ext) = std::path::Path::new(path).extension().and_then(|e| e.to_str()) else { return false };
+    if is_design_ext(ext) || [DRAWING_EXT, TEMPLATE_EXT].iter().any(|d| ext.eq_ignore_ascii_case(d)) {
+        return true;
+    }
+    ext.eq_ignore_ascii_case("json")
+        && match vfs::read(path, limits::max_design_bytes()) {
+            Ok(bytes) => read_design(&bytes).is_ok() || read_drawing(&bytes).is_ok(),
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        }
 }
 
 /// Is this a design file name (`.sc`, a legacy extension, or plain `.json`), any case?
@@ -513,7 +552,8 @@ pub fn is_step_xml_path(path: &str) -> bool {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StepNames {
     /// Keep meaningful solid names; use a shared face label for `NONE`, otherwise replace
-    /// placeholders with the nearest named product.
+    /// placeholders with the nearest named product. In a file SolidWorks wrote, a name it made up
+    /// from the body's last feature (`Chamfer8`) is a placeholder.
     #[default]
     Auto,
     /// The solid's own name in the file, else the name of the product that holds it.
@@ -571,13 +611,72 @@ pub fn translator_name(n: &str) -> bool {
     label("step translator") || label("step processor") || n.starts_with("=>[")
 }
 
+/// Whether the header of the file `import` was read from names SolidWorks as the program that
+/// wrote it. A file SolidCraft wrote is its own, whatever its description says.
+pub fn written_by_solidworks(import: &solidcraft_kernel::StepImport) -> bool {
+    !import.system.trim().starts_with("SolidCraft")
+        && [&import.system, &import.preprocessor, &import.description].iter().any(|h| h.to_ascii_lowercase().contains("solidworks"))
+}
+
+/// The features SolidWorks names a body after when its user gave it no name: in small letters,
+/// without the hyphens and spaces some of them are written with.
+const SOLIDWORKS_FEATURES: &[&str] = &[
+    "bossextrude",
+    "bossthin",
+    "chamfer",
+    "cirpattern",
+    "combine",
+    "cutextrude",
+    "cutloft",
+    "cutrevolve",
+    "cutsweep",
+    "cutthin",
+    "dome",
+    "draft",
+    "extrude",
+    "fillet",
+    "hole",
+    "loft",
+    "lpattern",
+    "mirror",
+    "pattern",
+    "revolve",
+    "rib",
+    "scale",
+    "shell",
+    "split",
+    "sweep",
+    "thicken",
+    "varfillet",
+];
+
+/// A name SolidWorks gives a body by itself: the last feature that made it and that feature's
+/// number (`Chamfer8`, `Boss-Extrude1`), with the body's number behind it where one feature made
+/// several (`LPattern1[2]`), or `Sharp Edges`. A feature word alone, or with more words, is a
+/// name somebody chose (`Chamfer`, `Mirror bracket 2`).
+fn solidworks_feature_name(n: &str) -> bool {
+    let n = n.trim();
+    let counted = n.strip_suffix(']').and_then(|n| n.rsplit_once('[')).filter(|(_, k)| !k.is_empty() && k.chars().all(|c| c.is_ascii_digit()));
+    let n = counted.map_or(n, |(n, _)| n);
+    let word = n.trim_end_matches(|c: char| c.is_ascii_digit());
+    let word_alone: String = word.chars().filter(|c| !matches!(c, '-' | ' ')).map(|c| c.to_ascii_lowercase()).collect();
+    (word.len() < n.len() && SOLIDWORKS_FEATURES.contains(&word_alone.as_str())) || n.eq_ignore_ascii_case("sharp edges")
+}
+
 /// The name an imported body gets under the `names` choice; the solid's name when the chosen
-/// one is missing or says nothing.
-fn choose_body_name(name: &str, common_face_name: Option<&String>, path: &[String], instance: Option<&String>, names: StepNames) -> String {
+/// one is missing or says nothing. `solidworks`: a name SolidWorks made up says nothing either.
+fn choose_body_name(
+    name: &str,
+    common_face_name: Option<&String>,
+    path: &[String],
+    instance: Option<&String>,
+    names: StepNames,
+    solidworks: bool,
+) -> String {
     let usable = |n: &&String| !generic_name(n);
     let chosen = match names {
         StepNames::Auto if name.trim().eq_ignore_ascii_case("none") => common_face_name.filter(usable),
-        StepNames::Auto if !generic_name(name) => None,
+        StepNames::Auto if !generic_name(name) && !(solidworks && solidworks_feature_name(name)) => None,
         StepNames::Auto => path.iter().rev().find(usable).or_else(|| instance.filter(usable)),
         StepNames::Solid => None,
         StepNames::Product => path.last().filter(usable),
@@ -586,14 +685,25 @@ fn choose_body_name(name: &str, common_face_name: Option<&String>, path: &[Strin
     chosen.cloned().unwrap_or_else(|| name.to_string())
 }
 
-fn body_name(b: &solidcraft_kernel::ImportedBody, names: StepNames) -> String {
-    choose_body_name(&b.name, b.common_face_name.as_ref(), &b.path, b.instance.as_ref(), names)
+fn body_name(b: &solidcraft_kernel::ImportedBody, names: StepNames, solidworks: bool) -> String {
+    choose_body_name(&b.name, b.common_face_name.as_ref(), &b.path, b.instance.as_ref(), names, solidworks)
+}
+
+/// The automatic names the bodies of a SolidWorks file had while its feature names counted as
+/// names (before #8196), in one flat component or not; `None` for any other file. A link
+/// finds its bodies by them: the part's name is the same for all its bodies.
+pub fn names_with_solidworks_features(import: &solidcraft_kernel::StepImport, flat: bool) -> Option<Vec<String>> {
+    if !written_by_solidworks(import) {
+        return None;
+    }
+    let names: Vec<String> = import.bodies.iter().map(|b| body_name(b, StepNames::Auto, false)).collect();
+    Some(if flat { flat_body_names(import, &names) } else { names })
 }
 
 /// The body names `records` produces under `names`, read directly from the stored metadata without
 /// rebuilding any B-rep bodies.
 pub fn records_body_names(records: &solidcraft_kernel::ImportRecords, names: StepNames) -> Vec<String> {
-    records.bodies.iter().map(|b| choose_body_name(&b.name, None, &b.path, b.instance.as_ref(), names)).collect()
+    records.bodies.iter().map(|b| choose_body_name(&b.name, None, &b.path, b.instance.as_ref(), names, false)).collect()
 }
 
 /// A name a flattened body should not keep: one [`generic_name`] gives up on, a name an exporting
@@ -909,11 +1019,12 @@ pub(crate) fn restated_import_feature(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "Import".into());
     // Automatic names never keep a translator's: with no named product, the file's name.
+    let solidworks = written_by_solidworks(&imp);
     let body_names: Vec<String> = imp
         .bodies
         .iter()
         .map(|b| {
-            let n = body_name(b, names);
+            let n = body_name(b, names, solidworks);
             if names == StepNames::Auto && translator_name(&n) { stem.clone() } else { n }
         })
         .collect();
@@ -1011,7 +1122,8 @@ pub(crate) fn records_import_feature(read: RecordsRead, file: &str, names: StepN
         .map(|s| s.to_string_lossy().to_string())
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "Import".into());
-    let body_names: Vec<String> = imp.bodies.iter().map(|b| body_name(b, names)).collect();
+    let solidworks = written_by_solidworks(&imp);
+    let body_names: Vec<String> = imp.bodies.iter().map(|b| body_name(b, names, solidworks)).collect();
     let skip: Vec<u64> = if freecad { imp.bodies.iter().zip(0u64..).filter(|(b, _)| b.hidden).map(|(_, i)| i).collect() } else { Vec::new() };
     let skip = if skip.len() == imp.bodies.len() { Vec::new() } else { skip };
     let invisible: Vec<bool> = imp.bodies.iter().map(|b| b.hidden).collect();
@@ -1054,6 +1166,22 @@ pub fn native_records_import_feature(design_name: &str, bodies: &[solidcraft_ker
     let _span = solidcraft_profile::span("import", "native_records_import_feature");
     let (records, imp) = solidcraft_kernel::records_from_bodies(design_name, bodies)?;
     design::check_step_importable_bytes(records.digest()?.bytes)?;
+    own_bodies_feature("".into(), Some(records), imp, file)
+}
+
+/// [`native_records_import_feature`] of bodies of which one can't be kept as a record
+/// ([`solidcraft_kernel::can_be_recorded`]): `step` is their STEP text and `imp` what it reads as.
+pub fn own_step_import_feature(step: std::sync::Arc<str>, imp: std::sync::Arc<solidcraft_kernel::StepImport>, file: &str) -> Result<StepFeature> {
+    design::check_step_importable_bytes(step.len())?;
+    own_bodies_feature(step, None, imp, file)
+}
+
+fn own_bodies_feature(
+    step: std::sync::Arc<str>,
+    records: Option<solidcraft_kernel::SharedRecords>,
+    imp: std::sync::Arc<solidcraft_kernel::StepImport>,
+    file: &str,
+) -> Result<StepFeature> {
     if imp.bodies.is_empty() {
         return Err(IoError::Invalid(format!("{file}: no bodies could be made of this file")));
     }
@@ -1062,7 +1190,7 @@ pub fn native_records_import_feature(design_name: &str, bodies: &[solidcraft_ker
         .map(|s| s.to_string_lossy().to_string())
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "Import".into());
-    let body_names: Vec<String> = imp.bodies.iter().map(|b| body_name(b, StepNames::default())).collect();
+    let body_names: Vec<String> = imp.bodies.iter().map(|b| body_name(b, StepNames::default(), false)).collect();
     let invisible: Vec<bool> = imp.bodies.iter().map(|b| b.hidden).collect();
     let name = match (imp.tree.as_slice(), body_names.as_slice()) {
         ([root], _) if !generic_name(&root.name) => root.name.clone(),
@@ -1076,10 +1204,10 @@ pub fn native_records_import_feature(design_name: &str, bodies: &[solidcraft_ker
         invisible,
         kind: solidcraft_doc::FeatureKind::Import {
             file: file_name,
-            step: "".into(),
+            step,
             components: imp.tree.clone(),
             skip: Vec::new(),
-            records: Some(records),
+            records,
             body_index: None,
         },
         warnings: imp.warnings.clone(),
@@ -2153,6 +2281,15 @@ fn exact_bodies_named<'a>(
     Ok((exact, notes))
 }
 
+/// What a STEP file says of itself, with the same model in each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StepForm {
+    /// The AP242 edition the file declares.
+    pub edition: Ap242Edition,
+    /// The unit the file states its lengths in.
+    pub length_unit: LengthUnit,
+}
+
 /// An edge shorter than this (mm) gets a warning in a STEP export ([`tiny_edges_note`]).
 /// Bodies whose edges went down to 0.0002 mm came out of OpenCascade's mesher with open edges
 /// where the same bodies' 3MF was closed (#37033). A thousandth of a millimetre leaves a margin
@@ -2205,14 +2342,8 @@ fn tiny_edges_in_products(products: &[solidcraft_kernel::ExportProduct], start: 
 /// Write each selected body (all when `bodies` is empty) as its own STEP product under one
 /// assembly. Unlike [`step_assembly`], this takes placed bodies, so the occurrences need no
 /// further transform. Mesh bodies are skipped with a note as for a flat STEP export.
-pub fn export_step_products(
-    state: &ModelState,
-    bodies: &[String],
-    name: &str,
-    meta: &Metadata,
-    edition: Ap242Edition,
-) -> Result<(Vec<u8>, Vec<String>)> {
-    export_step_products_with_curves(state, bodies, &[], name, meta, edition)
+pub fn export_step_products(state: &ModelState, bodies: &[String], name: &str, meta: &Metadata, form: StepForm) -> Result<(Vec<u8>, Vec<String>)> {
+    export_step_products_with_curves(state, bodies, &[], name, meta, form)
 }
 
 /// [`export_step_products`] with the curves of sketches, placed as the bodies are, in the top
@@ -2223,7 +2354,7 @@ pub fn export_step_products_with_curves(
     curves: &[CurveSet],
     name: &str,
     meta: &Metadata,
-    edition: Ap242Edition,
+    form: StepForm,
 ) -> Result<(Vec<u8>, Vec<String>)> {
     use solidcraft_kernel::{ExportBody, ExportProduct};
     let (bodies, mut notes) = exact_bodies(&selected_beside(state, bodies, curves)?, "STEP", !curves.is_empty())?;
@@ -2244,7 +2375,7 @@ pub fn export_step_products_with_curves(
         bodies: vec![ExportBody { name: b.name.clone(), body: body.as_ref(), color: b.body.color() }],
         children: Vec::new(),
     }));
-    let header = solidcraft_kernel::StepHeader { edition, ..step_header(format!("{name}.step"), meta) };
+    let header = solidcraft_kernel::StepHeader { edition: form.edition, length_unit: form.length_unit, ..step_header(format!("{name}.step"), meta) };
     Ok((solidcraft_kernel::step_export_products_with_curves(&products, &[curves.to_vec()], 0, &header)?.into_bytes(), notes))
 }
 
@@ -2254,7 +2385,7 @@ pub type StepFaceNames = std::collections::BTreeMap<String, std::collections::BT
 /// Resolve face references on the exported bodies before writing anything. With `persistent`,
 /// every face that `names` leaves out is named by its persistent name
 /// ([`solidcraft_doc::naming::face_names`], what `model.faces` lists); `names` wins where it
-/// names a face. With neither, the faces are unnamed. The file declares `edition`.
+/// names a face. With neither, the faces are unnamed. The file is written as `form` says.
 pub fn export_named_step(
     state: &ModelState,
     bodies: &[String],
@@ -2262,9 +2393,9 @@ pub fn export_named_step(
     persistent: bool,
     name: &str,
     meta: &Metadata,
-    edition: Ap242Edition,
+    form: StepForm,
 ) -> Result<(Vec<u8>, Vec<String>)> {
-    export_named_step_with_curves(state, bodies, &[], names, persistent, name, meta, edition)
+    export_named_step_with_curves(state, bodies, &[], names, persistent, name, meta, form)
 }
 
 /// [`export_named_step`] with the curves of sketches beside the bodies, placed as they are.
@@ -2277,11 +2408,11 @@ pub fn export_named_step_with_curves(
     persistent: bool,
     name: &str,
     meta: &Metadata,
-    edition: Ap242Edition,
+    form: StepForm,
 ) -> Result<(Vec<u8>, Vec<String>)> {
     let names = (persistent || !names.is_empty()).then_some((names, persistent));
     let bodies = selected_beside(state, bodies, curves)?;
-    export_step_bodies(&bodies, curves, name, meta, edition, names, None).map(|(bytes, notes, _)| (bytes, notes))
+    export_step_bodies(&bodies, curves, name, meta, form, names, None).map(|(bytes, notes, _)| (bytes, notes))
 }
 
 /// A flat STEP export of the given bodies (all when `bodies` is empty) with the model annotations'
@@ -2298,7 +2429,7 @@ pub fn export_step_with_pmi(
     persistent: bool,
     name: &str,
     meta: &Metadata,
-    edition: Ap242Edition,
+    form: StepForm,
     annotations: &solidcraft_doc::annotations::Annotations,
     sketches: &[solidcraft_doc::sketch_pmi::SketchPmi],
     units: &str,
@@ -2309,8 +2440,49 @@ pub fn export_step_with_pmi(
         None => persistent.then_some((&none, true)),
     };
     let bodies = selected_beside(state, bodies, curves)?;
-    let (bytes, notes, report) = export_step_bodies(&bodies, curves, name, meta, edition, names, Some((annotations, sketches, units)))?;
+    let (bytes, notes, report) = export_step_bodies(&bodies, curves, name, meta, form, names, Some((annotations, sketches, units)))?;
     Ok((bytes, notes, report.unwrap_or_default()))
+}
+
+/// What [`export_step_with_pmi`] says it left out, without writing the file: the same notes and
+/// report, and the same refusal of a name in `names`. The kernel's writer does not run.
+pub fn step_pmi_report(
+    state: &ModelState,
+    bodies: &[String],
+    curves: &[CurveSet],
+    names: &StepFaceNames,
+    annotations: &solidcraft_doc::annotations::Annotations,
+    sketches: &[solidcraft_doc::sketch_pmi::SketchPmi],
+    units: &str,
+) -> Result<(Vec<String>, PmiReport)> {
+    let (bodies, notes) = exact_bodies(&selected_beside(state, bodies, curves)?, "STEP", !curves.is_empty())?;
+    named_faces(&bodies, names)?;
+    Ok((notes, step_pmi::step_pmi(annotations, sketches, units, &bodies).1))
+}
+
+/// The faces of `bodies` that `names` names, by body and face index, each with its name. A body
+/// outside the export, a face it does not have and a name that is empty or ambiguous are refused.
+fn named_faces<'a>(bodies: &[&solidcraft_doc::ModelBody], names: &'a StepFaceNames) -> Result<std::collections::BTreeMap<(usize, usize), &'a str>> {
+    let mut resolved = std::collections::BTreeMap::new();
+    let by_body: std::collections::BTreeMap<_, _> = bodies.iter().enumerate().map(|(i, b)| (b.name.as_str(), i)).collect();
+    for (body, wanted) in names {
+        let index = *by_body.get(body.as_str()).ok_or_else(|| IoError::Invalid(format!("STEP face names: body {body} is outside the export")))?;
+        let placed = bodies.get(index).ok_or(IoError::Empty)?;
+        let refs = solidcraft_doc::naming::face_names(placed);
+        let mut seen = std::collections::BTreeSet::new();
+        for (face, reference) in refs.iter().enumerate() {
+            if let Some(label) = wanted.get(reference) {
+                if label.trim().is_empty() || label.chars().any(char::is_control) || reference.is_empty() || !seen.insert(reference) {
+                    return Err(IoError::Invalid(format!("STEP face names: invalid name or ambiguous reference on {body}, face {reference}")));
+                }
+                resolved.insert((index, face), label.as_str());
+            }
+        }
+        if let Some(missing) = wanted.keys().find(|key| !seen.contains(key)) {
+            return Err(IoError::Invalid(format!("STEP face names: body {body} has no face {missing}")));
+        }
+    }
+    Ok(resolved)
 }
 
 fn export_step_bodies(
@@ -2318,12 +2490,12 @@ fn export_step_bodies(
     curves: &[CurveSet],
     name: &str,
     meta: &Metadata,
-    edition: Ap242Edition,
+    form: StepForm,
     names: Option<(&StepFaceNames, bool)>,
     pmi: Option<(&solidcraft_doc::annotations::Annotations, &[solidcraft_doc::sketch_pmi::SketchPmi], &str)>,
 ) -> Result<(Vec<u8>, Vec<String>, Option<PmiReport>)> {
     let (bodies, mut notes) = exact_bodies(selected, "STEP", !curves.is_empty())?;
-    let header = solidcraft_kernel::StepHeader { edition, ..step_header(format!("{name}.step"), meta) };
+    let header = solidcraft_kernel::StepHeader { edition: form.edition, length_unit: form.length_unit, ..step_header(format!("{name}.step"), meta) };
     let exchange: Vec<std::borrow::Cow<'_, solidcraft_kernel::Body>> =
         bodies.iter().map(|b| b.exchange_body()).collect::<std::result::Result<_, _>>()?;
     notes.extend(bodies.iter().zip(&exchange).filter_map(|(b, body)| tiny_edges_note(&b.name, body)));
@@ -2336,28 +2508,7 @@ fn export_step_bodies(
         return Ok((solidcraft_kernel::step_export_bodies(&exported, &header)?.into_bytes(), notes, None));
     }
     let persistent = names.is_some_and(|(_, persistent)| persistent);
-    let names = names.map(|(names, _)| names);
-    let mut resolved = std::collections::BTreeMap::new();
-    if let Some(names) = names {
-        let by_body: std::collections::BTreeMap<_, _> = bodies.iter().enumerate().map(|(i, b)| (b.name.as_str(), i)).collect();
-        for (body, wanted) in names {
-            let index = *by_body.get(body.as_str()).ok_or_else(|| IoError::Invalid(format!("STEP face names: body {body} is outside the export")))?;
-            let placed = bodies.get(index).ok_or(IoError::Empty)?;
-            let refs = solidcraft_doc::naming::face_names(placed);
-            let mut seen = std::collections::BTreeSet::new();
-            for (face, reference) in refs.iter().enumerate() {
-                if let Some(label) = wanted.get(reference) {
-                    if label.trim().is_empty() || label.chars().any(char::is_control) || reference.is_empty() || !seen.insert(reference) {
-                        return Err(IoError::Invalid(format!("STEP face names: invalid name or ambiguous reference on {body}, face {reference}")));
-                    }
-                    resolved.insert((index, face), label.as_str());
-                }
-            }
-            if let Some(missing) = wanted.keys().find(|key| !seen.contains(key)) {
-                return Err(IoError::Invalid(format!("STEP face names: body {body} has no face {missing}")));
-            }
-        }
-    }
+    let resolved = names.map(|(names, _)| named_faces(&bodies, names)).transpose()?.unwrap_or_default();
     let (pmi, report) = match pmi {
         Some((annotations, sketches, units)) => {
             let (pmi, report) = step_pmi::step_pmi(annotations, sketches, units, &bodies);
@@ -2533,7 +2684,7 @@ fn shared_placements(sel: &[&solidcraft_doc::ModelBody]) -> Vec<Placed> {
             } else {
                 return own;
             };
-            if b.body.is_mesh() || b.body.vertex_count() == 0 {
+            if b.body.is_mesh() || b.body.topology().vertex_count() == 0 {
                 return own;
             }
             match leaders.get(&group) {
@@ -3064,6 +3215,9 @@ pub enum StepAssemblyRoot {
     Design,
     /// Use the design's only child, when the design adds neither geometry nor a placement.
     Component,
+    /// This component, in its own frame, wherever and however often it is placed: with everything
+    /// placed inside it (`contents`), or its own bodies alone.
+    Part { component: u64, contents: bool },
 }
 
 /// Options for writing a STEP assembly ([`step_assembly_with_options`]).
@@ -3073,13 +3227,13 @@ pub struct StepAssemblyOptions {
     /// (default: `true`). `false` strips the trailing `:<n>` instance suffix to preserve clean base
     /// names for downstream CAE/EM tools (#31153).
     pub instance_suffix: bool,
-    /// The AP242 edition the file declares.
-    pub edition: Ap242Edition,
+    /// The edition and the length unit the file is written in.
+    pub form: StepForm,
 }
 
 impl Default for StepAssemblyOptions {
     fn default() -> Self {
-        Self { instance_suffix: true, edition: Ap242Edition::default() }
+        Self { instance_suffix: true, form: StepForm::default() }
     }
 }
 
@@ -3198,9 +3352,32 @@ pub fn step_assembly_from(
             Some([(child, _, _)]) => *child,
             _ => return Err(IoError::Invalid("`structure: component` needs exactly one top-level occurrence".into())),
         },
+        StepAssemblyRoot::Part { component, contents } => {
+            let at = *index.get(&component).ok_or_else(|| IoError::Invalid(format!("the design has no component {component}")))?;
+            if let Some(own) = products.get_mut(at).filter(|_| !contents) {
+                own.children.clear();
+            }
+            at
+        }
     };
     notes.extend(tiny_edges_in_products(&products, start));
-    let header = solidcraft_kernel::StepHeader { edition: options.edition, ..step_header(format!("{name}.step"), &doc.metadata) };
+    let mut header = solidcraft_kernel::StepHeader {
+        edition: options.form.edition,
+        length_unit: options.form.length_unit,
+        ..step_header(format!("{name}.step"), &doc.metadata)
+    };
+    // A part's file says which part it is, and has the design's author.
+    if let StepAssemblyRoot::Part { component, .. } = root
+        && let Some(part) = doc.components.iter().find(|c| c.id == component)
+    {
+        header = solidcraft_kernel::StepHeader {
+            author: header.author,
+            organization: header.organization,
+            edition: options.form.edition,
+            length_unit: options.form.length_unit,
+            ..step_header(header.file_name, &part.metadata)
+        };
+    }
     let mut sets = vec![Vec::new(); products.len()];
     let shared = index.iter().map(|(component, at)| (*component, *at));
     // A component's own arrangement of a posed occurrence holds what the component does.
@@ -3336,7 +3513,11 @@ pub fn step_assembly_of(
         root.children = content.children;
         *set = own;
     }
-    let header = solidcraft_kernel::StepHeader { edition: options.edition, ..step_header(format!("{name}.step"), &doc.metadata) };
+    let header = solidcraft_kernel::StepHeader {
+        edition: options.form.edition,
+        length_unit: options.form.length_unit,
+        ..step_header(format!("{name}.step"), &doc.metadata)
+    };
     Ok((solidcraft_kernel::step_export_products_with_curves(&products, &sets, 0, &header)?.into_bytes(), notes))
 }
 
@@ -4757,11 +4938,11 @@ mod tests {
         let solid_body = st.bodies.iter().find(|b| b.name == solid).unwrap();
         let face = solidcraft_doc::naming::face_names(solid_body)[0].clone();
         let names = [(solid.clone(), [(face.clone(), "outer".to_string())].into())].into();
-        let (bytes, notes) = export_named_step(&st, &[], &names, false, "t", &Metadata::default(), Ap242Edition::default()).unwrap();
+        let (bytes, notes) = export_named_step(&st, &[], &names, false, "t", &Metadata::default(), StepForm::default()).unwrap();
         assert_eq!(String::from_utf8(bytes).unwrap().matches("ADVANCED_FACE('outer',").count(), 1);
         assert!(matches!(notes.as_slice(), [note] if note.starts_with(&format!("{mesh}: skipped: "))));
         let names = [(mesh, [(face, "outer".to_string())].into())].into();
-        assert!(export_named_step(&st, &[], &names, false, "t", &Metadata::default(), Ap242Edition::default()).is_err());
+        assert!(export_named_step(&st, &[], &names, false, "t", &Metadata::default(), StepForm::default()).is_err());
     }
 
     /// A body with edges of 0.0002 mm gets one warning from every STEP export, which names it,
@@ -4773,8 +4954,8 @@ mod tests {
         let every_step = |doc: &Document, st: &ModelState| {
             let meta = Metadata::default();
             let flat = export_with_parts_noted(st, &[], &[], Format::STEP, "t", &meta, MeshQuality::Standard, None).unwrap().1;
-            let named = export_named_step(st, &[], &StepFaceNames::new(), true, "t", &meta, Ap242Edition::default()).unwrap().1;
-            let products = export_step_products(st, &[], "t", &meta, Ap242Edition::default()).unwrap().1;
+            let named = export_named_step(st, &[], &StepFaceNames::new(), true, "t", &meta, StepForm::default()).unwrap().1;
+            let products = export_step_products(st, &[], "t", &meta, StepForm::default()).unwrap().1;
             let assembly = step_assembly(doc, st, "t").unwrap().1;
             [flat, named, products, assembly]
         };
@@ -5103,7 +5284,7 @@ mod tests {
 
         let flat = export(&st, &[], Format::STEP, "ball").unwrap();
         check_step("flat", &flat);
-        let (prods, _) = export_step_products(&st, &[], "ball", &doc.metadata, Ap242Edition::default()).unwrap();
+        let (prods, _) = export_step_products(&st, &[], "ball", &doc.metadata, StepForm::default()).unwrap();
         check_step("products", &prods);
         let (asm, _) = step_assembly_with_options(&doc, &st, "ball", StepAssemblyOptions::default()).unwrap();
         check_step("assembly", &asm);
@@ -5201,6 +5382,12 @@ ENDSEC;END-ISO-10303-21;";
         selected.save(&destination).unwrap();
         assert_eq!(std::fs::read(destination.join("parts/pin.P21")).unwrap(), bytes);
         assert_eq!(std::fs::read(destination.join("assembly.step")).unwrap(), parent.as_bytes());
+        let manifest = std::fs::read(destination.join("selection.json")).unwrap();
+        let restored = assembly.reopen_selection(destination.to_str().unwrap(), &manifest).unwrap();
+        assert!(matches!(restored.geometry(1, 7), Some(Geometry::Loaded(_))));
+        assert_eq!(restored.usage().member_reads, 1);
+        std::fs::write(destination.join("parts/pin.P21"), step.as_bytes()).unwrap();
+        assert!(assembly.reopen_selection(destination.to_str().unwrap(), &manifest).is_err());
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -5378,6 +5565,120 @@ ENDSEC;END-ISO",
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn linked_step_reopens_only_the_saved_occurrence_of_the_original_delivery() {
+        use crate::linked_step_fixture::{member, parent};
+        use scx_p21::product::{Frame, Transformation};
+        use step_links::{Assembly, Geometry, inspect};
+
+        fn position(assembly: &Assembly<'_>, row: usize) -> f64 {
+            let tree = assembly.structure();
+            let occurrence = &tree.occurrences[assembly.instances()[row].occurrence.unwrap()];
+            let link = &tree.links[occurrence.placements[0]];
+            let Some(Transformation::Items { item_2: Frame::Placement(at), .. }) = &link.transformation else { panic!("missing placement") };
+            at.origin[0]
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_str().unwrap();
+        let part = "parts/pin-000.step";
+        std::fs::create_dir(dir.path().join("parts")).unwrap();
+        std::fs::write(dir.path().join(part), member(0, 64 * 1024).unwrap()).unwrap();
+        let original = parent(1, 2, None).unwrap().replace("(10.,0.,0.)", "(80.,0.,0.)");
+        let destination = dir.path().join("selection");
+        let folder = destination.to_str().unwrap();
+        inspect(original.as_bytes(), Default::default()).unwrap().load_branch(root, 2).unwrap().save(&destination).unwrap();
+
+        let bytes = std::fs::read(destination.join("assembly.step")).unwrap();
+        let manifest = std::fs::read(destination.join("selection.json")).unwrap();
+        let inventory = inspect(&bytes, Default::default()).unwrap();
+        let restored = inventory.reopen_selection(folder, &manifest).unwrap();
+        assert_eq!([position(&inventory, 1), position(&inventory, 2)], [0., 80.]);
+        assert_eq!(restored.excluded_paths().collect::<Vec<_>>(), [0]);
+        assert!(matches!(restored.geometry(1, 1003), Some(Geometry::Pending)));
+        assert!(matches!(restored.geometry(2, 1003), Some(Geometry::Loaded(_))));
+        assert_eq!(restored.usage().member_reads, 1);
+
+        // Swap occurrence ids and their references together. The same two
+        // placements now occur in reverse order, with identical row counts.
+        let reversed = original.replace("#10002", "#99999").replace("#10012", "#10002").replace("#99999", "#10012");
+        let revised = inspect(reversed.as_bytes(), Default::default()).unwrap();
+        assert_eq!(revised.instances().len(), inventory.instances().len());
+        assert!(matches!(revised.reopen_selection(folder, &manifest), Err(e) if e.to_string().contains("stale")));
+        assert_eq!([position(&revised, 1), position(&revised, 2)], [80., 0.]);
+
+        // Another delivery has the same parent and filenames but different
+        // part bytes. Copying its manifest alone must not select the first pin.
+        let other = dir.path().join("other");
+        let replacement = member(1, 64 * 1024).unwrap();
+        std::fs::write(dir.path().join(part), &replacement).unwrap();
+        inventory.load_branch(root, 1).unwrap().save(&other).unwrap();
+        let foreign = std::fs::read(other.join("selection.json")).unwrap();
+        assert!(matches!(inventory.reopen_selection(folder, &foreign), Err(e) if e.to_string().contains("stale")));
+        std::fs::write(destination.join(part), replacement).unwrap();
+        assert!(matches!(inventory.reopen_selection(folder, &manifest), Err(e) if e.to_string().contains("stale")));
+        assert_eq!(inventory.branch(0).unwrap(), 0..3);
+        assert_eq!(position(&inventory, 2), 80.);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn linked_step_rejects_unverifiable_selections_before_loading_members() {
+        use serde_json::json;
+        use step_links::{Limits, inspect};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_str().unwrap();
+        std::fs::create_dir(dir.path().join("parts")).unwrap();
+        std::fs::write(dir.path().join("parts/pin.step"), frame_step()).unwrap();
+        let destination = dir.path().join("selection");
+        inspect(LINKED_STEP, Limits::default()).unwrap().load_branch(root, 2).unwrap().save(&destination).unwrap();
+        let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(destination.join("selection.json")).unwrap()).unwrap();
+        // Any member read would hit the byte limit before checking its digest.
+        let inventory = inspect(LINKED_STEP, Limits { bytes: LINKED_STEP.len(), ..Default::default() }).unwrap();
+        let reject = |value: &serde_json::Value| {
+            let result = inventory.reopen_selection(destination.to_str().unwrap(), &serde_json::to_vec(value).unwrap());
+            assert!(matches!(result, Err(e) if e.to_string().contains("stale")), "{value}");
+        };
+        let mut legacy = manifest.clone();
+        legacy.as_object_mut().unwrap().remove("version");
+        legacy.as_object_mut().unwrap().remove("parent_sha256");
+        legacy["documents"][0].as_object_mut().unwrap().remove("sha256");
+        reject(&legacy);
+        for (field, value) in [
+            ("version", json!(2)),
+            ("parent", json!("../assembly.step")),
+            ("parent_sha256", json!("0".repeat(64))),
+            ("excluded_rows", json!([1, 0])),
+            ("excluded_rows", json!([0, 1, 3])),
+            ("excluded_rows", json!([0, 1, 1])),
+            ("excluded_rows", json!([1])),
+            ("excluded_paths", json!([1])),
+            ("documents", json!([])),
+        ] {
+            let mut bad = manifest.clone();
+            bad[field] = value;
+            reject(&bad);
+        }
+        for (field, value) in [("document", json!(8)), ("definition", json!(3)), ("sha256", json!(null)), ("path", json!("../pin.step"))] {
+            let mut bad = manifest.clone();
+            bad["documents"][0][field] = value;
+            reject(&bad);
+        }
+        assert_eq!(inventory.branch(0).unwrap(), 0..3);
+
+        // Even a matching fingerprint cannot authorize following a symlink.
+        #[cfg(unix)]
+        {
+            std::fs::rename(destination.join("parts"), destination.join("saved-parts")).unwrap();
+            std::os::unix::fs::symlink(dir.path().join("parts"), destination.join("parts")).unwrap();
+            let fresh = inspect(LINKED_STEP, Limits::default()).unwrap();
+            let result = fresh.reopen_selection(destination.to_str().unwrap(), &serde_json::to_vec(&manifest).unwrap());
+            assert!(matches!(result, Err(e) if e.to_string().contains("stale")));
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn linked_step_multi_selection_keeps_missing_references_on_save() {
         use step_links::{Geometry, Limits, inspect};
         let dir = tempfile::tempdir().unwrap();
@@ -5406,7 +5707,8 @@ ENDSEC;END-ISO",
         assert_eq!(saved, parent.as_bytes());
         assert_eq!(std::fs::read(destination.join("parts/pin.step")).unwrap(), pin.as_bytes());
         assert!(!destination.join("parts/missing.step").exists());
-        let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(destination.join("selection.json")).unwrap()).unwrap();
+        let bytes = std::fs::read(destination.join("selection.json")).unwrap();
+        let manifest: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(manifest["excluded_rows"], serde_json::json!([0, 2]));
         assert_eq!(manifest["excluded_paths"], serde_json::json!([1]));
         assert_eq!(manifest["documents"][1]["state"], "missing");
@@ -5417,6 +5719,13 @@ ENDSEC;END-ISO",
         assert_eq!(complete.usage().definitions_loaded, 1);
         assert_eq!(complete.excluded().count(), 0);
         assert!(matches!(complete.geometry(3, 12), Some(Geometry::Missing)));
+        std::fs::write(destination.join("parts/missing.step"), &pin).unwrap();
+        let restored = reopened.reopen_selection(destination.to_str().unwrap(), &bytes).unwrap();
+        assert_eq!(restored.excluded_paths().collect::<Vec<_>>(), [1]);
+        assert!(matches!(restored.geometry(1, 7), Some(Geometry::Loaded(_))));
+        assert!(matches!(restored.geometry(2, 7), Some(Geometry::Pending)));
+        assert!(matches!(restored.geometry(3, 12), Some(Geometry::Missing)));
+        assert_eq!(restored.usage().member_reads, 1);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -5457,6 +5766,13 @@ ENDSEC;END-ISO",
         assert!(std::sync::Arc::ptr_eq(&left, &feature(2, 7)));
         assert!(!std::sync::Arc::ptr_eq(&left, &feature(3, 7)));
         assert!(!std::sync::Arc::ptr_eq(&left, &feature(4, 14)));
+        let destination = dir.path().join("selection");
+        selected.save(&destination).unwrap();
+        let manifest = std::fs::read(destination.join("selection.json")).unwrap();
+        let restored = assembly.reopen_selection(destination.to_str().unwrap(), &manifest).unwrap();
+        assert_eq!(restored.usage().member_reads, 1);
+        assert_eq!(restored.usage().definitions_loaded, 3);
+        assert!(matches!(restored.geometry(4, 15), Some(Geometry::Pending)));
     }
 
     #[test]
@@ -5595,9 +5911,9 @@ ENDSEC;END-ISO",
         assert_eq!(body.common_face_name, None);
         body.path = vec!["Part".into()];
         body.instance = Some("Part-1".into());
-        assert_eq!(body_name(&body, StepNames::Auto), "nOnE", "without a shared face name, preserve the source label");
+        assert_eq!(body_name(&body, StepNames::Auto, false), "nOnE", "without a shared face name, preserve the source label");
         body.path.clear();
-        assert_eq!(body_name(&body, StepNames::Auto), "nOnE", "an instance does not replace an unchanged source label");
+        assert_eq!(body_name(&body, StepNames::Auto, false), "nOnE", "an instance does not replace an unchanged source label");
         // The timeline entry is the root product's name whatever the bodies are called.
         for choice in [StepNames::Auto, StepNames::Solid, StepNames::Product, StepNames::Instance] {
             assert_eq!(step_import_feature_named(text.as_bytes(), "frame.step", choice).unwrap().name, "Frame");
@@ -5616,6 +5932,43 @@ ENDSEC;END-ISO",
         assert_eq!(StepNames::parse(" Product "), Some(StepNames::Product));
         assert_eq!(StepNames::parse("INSTANCE"), Some(StepNames::Instance));
         assert_eq!(StepNames::parse("label"), None);
+    }
+
+    /// The frame as SolidWorks would write it: automatic names pass over the last feature's name,
+    /// whichever part of the header names the program, and keep a name somebody chose.
+    #[test]
+    fn a_solidworks_files_feature_names_give_way_to_the_parts() {
+        let ours = frame_step();
+        let text = ours.replace("'SolidCraft'", "'SolidWorks 2021'");
+        assert_ne!(ours, text, "the header names the program");
+        let names = |text: &str, choice| step_import_feature_named(text.as_bytes(), "frame.step", choice).unwrap().body_names;
+        assert_eq!(names(&text, StepNames::Auto), ["Plate", "Post", "Post"]);
+        assert_eq!(names(&text, StepNames::Solid), ["Cut-Extrude3", "Boss-Extrude1", "Boss-Extrude1"]);
+        let before = |text: &str| names_with_solidworks_features(&step_import_feature(text.as_bytes(), "frame.step").unwrap().import, false);
+        assert_eq!(before(&text), Some(names(&text, StepNames::Solid)));
+        assert_eq!(before(&ours), None);
+        // A name of the user's own stays.
+        let chosen = text.replace("'Cut-Extrude3'", "'Mirror'").replace("'Boss-Extrude1'", "'Fillet gauge 5'");
+        assert_eq!(names(&chosen, StepNames::Auto), ["Mirror", "Fillet gauge 5", "Fillet gauge 5"]);
+        for name in ["Chamfer8", "Fillet1", "Sharp Edges", "Boss-Extrude1", "Cut-Extrude12", "LPattern1[2]", "CirPattern3", " mirror2 "] {
+            assert!(solidworks_feature_name(name), "{name:?}");
+        }
+        for name in [
+            "",
+            "Chamfer",
+            "8",
+            "Shell",
+            "Fillet gauge 5",
+            "Bracket2",
+            "Mirror bracket 2",
+            "Fillet1 left",
+            "LPattern[2]",
+            "Fillet1[a]",
+            "Fillet1[]",
+            "]",
+        ] {
+            assert!(!solidworks_feature_name(name), "{name:?}");
+        }
     }
 
     fn stl_volume(bytes: &[u8]) -> f64 {
@@ -6957,6 +7310,32 @@ ENDSEC;END-ISO",
         assert!(copy_max_y > 24.0, "the outward arc copy exports its outward side (max_y = {copy_max_y})");
     }
 
+    /// Whether a body is another one moved is told from what the kernel gives of it: a
+    /// 30 x 20 x 10 plate with a bore and a round that grows from 2 to 3 mm, turned 0.4 rad and
+    /// moved, matches with that move and no other; the same plate with the round grown the other
+    /// way does not.
+    ///
+    /// Test change: main also holds the plates in a kernel that gives no record, and in one that gives
+    /// no parameter boxes. Here one kernel holds every body, and there is no record to do without.
+    #[test]
+    fn copies_are_compared_without_their_records() {
+        let plate = |from: f64, to: f64| {
+            let block = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(30.0, 20.0, 10.0)).unwrap();
+            let rod = solidcraft_kernel::cylinder(Vec3::new(15.0, 10.0, -1.0), Vec3::Z, 3.0, 12.0).unwrap();
+            let bored = solidcraft_kernel::boolean(&block, &rod, solidcraft_kernel::BoolOp::Cut).unwrap().unwrap();
+            solidcraft_kernel::fillet_variable(&bored, Vec3::new(0.0, 0.0, 10.0), Vec3::new(30.0, 0.0, 10.0), from, to).unwrap()
+        };
+        let (by, turn) = (Vec3::new(100.0, 50.0, 7.0), 0.4);
+        let moved = |b: &solidcraft_kernel::Body| solidcraft_kernel::transform(b, by, Vec3::ZERO, Vec3::Z, turn).unwrap();
+        let m = solidcraft_doc::rigid(by, Vec3::ZERO, Vec3::Z, turn);
+        let (original, other) = (plate(2.0, 3.0), plate(3.0, 2.0));
+        let copy = moved(&original);
+        assert!(placed_vertices_match(&original, &copy, &m), "solid");
+        assert!(!placed_vertices_match(&original, &moved(&other), &m), "solid, the round the other way");
+        assert!(!placed_vertices_match(&original, &copy, &solidcraft_doc::IDENTITY), "another move");
+        assert!(!placed_vertices_match(&original, &original, &m), "not moved");
+    }
+
     /// #29829: Edited, moved, joined, mirror, scale, stale-body, mesh, and sheet cases stay
     /// isolated; multi-occurrence component with body pattern matches main (never regresses);
     /// different MeshOptions produce distinct meshes.
@@ -7118,6 +7497,19 @@ pub const BRACKET_FCSTD_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/n
 #[cfg(any(test, feature = "test-support"))]
 pub fn bracket_with_drawing_views() -> Vec<u8> {
     with_drawing_views(BRACKET_FCSTD, "Bracket")
+}
+
+/// The bodies part of a saved model unpacked, `length` bytes long (its manifest's `unpacked`), for a
+/// test that changes a body in it; [`packed_bodies_for_tests`] packs it again.
+#[cfg(any(test, feature = "test-support"))]
+pub fn unpacked_bodies_for_tests(packed: &[u8], length: usize) -> Option<Vec<u8>> {
+    design::repeats::unpack(packed, length)
+}
+
+/// `bodies` as a saved model's part holds them.
+#[cfg(any(test, feature = "test-support"))]
+pub fn packed_bodies_for_tests(bodies: &[u8]) -> Vec<u8> {
+    design::repeats::pack(bodies)
 }
 
 /// The FreeCAD file `bytes` with two drawing views of its object `of` added, one placed by a

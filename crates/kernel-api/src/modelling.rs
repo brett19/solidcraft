@@ -92,7 +92,8 @@ pub enum FilletOverflow {
     RollPast,
     /// As [`FilletOverflow::KeepEdges`], and a round filling an inner corner whose contact line
     /// leaves its face partway across a sharp edge and comes back across it rolls on that edge
-    /// between the two crossings. Only to build again a round that was refused (#16948).
+    /// between the two crossings, or up to the point where its face closes at the end of the
+    /// picked edges. Only to build again a round that was refused (#16948).
     RideEdges,
 }
 
@@ -140,6 +141,27 @@ impl RoundEnd {
     pub const UNSAID: RoundEnd = RoundEnd::FollowUnlessLevel;
 }
 
+/// What the flat top of a block standing on a plate does where Transform Face tilts it below the
+/// plate's face (scx PF11756). A move without a turn is no tilt, and the choice has no say in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AtPlate {
+    /// It goes on into the plate, and out of its other side if it reaches that.
+    CutIn,
+    /// It ends at the plate's face, and the plate stays whole.
+    Stop,
+    /// As every tilt was built before the choice: it cuts in, but stops where the axis is on or over
+    /// the top and only a corner of the block's foot goes below the plate. Nobody chooses it; it is
+    /// [`AtPlate::UNSAID`].
+    #[default]
+    AsBefore,
+}
+
+impl AtPlate {
+    /// What a tilt does where nobody chose: one of a design saved before the choice, or one a feature
+    /// other than Transform Face makes.
+    pub const UNSAID: AtPlate = AtPlate::AsBefore;
+}
+
 /// How a blend ends at the end of a picked edge past which the part goes on (scx PF9234).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EndStyle {
@@ -149,8 +171,12 @@ pub enum EndStyle {
     AsBefore,
     /// It stops at the end of the picked edge.
     Square,
-    /// It goes straight on along the edge until the stock it is in ends.
+    /// It goes on past the end: straight along the edge until the stock it is in ends, or, where a
+    /// wall ends the edge and the opening widens behind it, over the opening to the wall there.
     RunOn,
+    /// It stops where a wall ends the edge, and ends as [`Self::AsBefore`] where the part goes on
+    /// smoothly past it: a new blend's rule.
+    StopAtWall,
 }
 
 /// The rule for one end of a blend.
@@ -174,7 +200,8 @@ pub struct EndRules {
 }
 
 impl EndRules {
-    /// Whether any end asks a style by name. Where none does, the blend is built as before the choice.
+    /// Whether any end asks anything but the rule from before the choice. Where none does, the blend
+    /// is built as before the choice.
     #[must_use]
     pub fn asks_a_style(&self) -> bool {
         self.all != EndStyle::AsBefore || self.at.iter().any(|r| r.style != EndStyle::AsBefore)
@@ -197,6 +224,24 @@ pub struct OfferedEnd {
     pub at: Vec3,
     /// The unit direction it leaves its end in.
     pub along: Vec3,
+    /// Whether a wall ends the edge there, rather than the part going on smoothly past it.
+    pub at_wall: bool,
+    /// The style that gives what [`EndStyle::AsBefore`] builds there; `None` where neither does, or
+    /// it isn't known.
+    pub before: Option<EndStyle>,
+}
+
+impl OfferedEnd {
+    /// Which of [`EndStyle::Square`] and [`EndStyle::RunOn`] an end set to `style` is built by here;
+    /// `None` where it has a shape neither gives.
+    #[must_use]
+    pub fn built_by(&self, style: EndStyle) -> Option<EndStyle> {
+        match style {
+            EndStyle::Square | EndStyle::RunOn => Some(style),
+            EndStyle::StopAtWall if self.at_wall => Some(EndStyle::Square),
+            EndStyle::AsBefore | EndStyle::StopAtWall => self.before,
+        }
+    }
 }
 
 /// The second side of an unequal chamfer: a distance along the other face, or the angle the
@@ -466,22 +511,99 @@ pub struct ThickWall {
     pub thickness: f64,
     /// The wall asked for.
     pub asked: f64,
+    /// How far in the face had to move for it: the whole wall, or the part of it on that side.
+    pub moved: f64,
+}
+
+impl ThickWall {
+    /// This wall with `more` grown on its other side, as asked: a shell to both sides.
+    #[must_use]
+    pub fn grown_by(self, more: f64) -> Self {
+        Self { thickness: self.thickness + more, asked: self.asked + more, ..self }
+    }
 }
 
 impl std::fmt::Display for ThickWall {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // to a hundredth: a place to look at, not a number to model with
         let place = |v: f64| trimmed_mm((v * 100.0).round() / 100.0 + 0.0);
-        let asked = trimmed_mm(self.asked);
+        let (asked, moved) = (trimmed_mm(self.asked), trimmed_mm(self.moved));
         let face = self.face.map_or_else(|| "a face".to_owned(), |i| format!("face {}", solidcraft_values::numbering::shown(i)));
         write!(
             f,
-            "the wall under {face} is {:.2} mm thick at ({}, {}, {}), not {asked} mm: that face cannot be moved in by {asked} mm, so the body stays solid under it",
+            "the wall under {face} is {:.2} mm thick at ({}, {}, {}), not {asked} mm: that face cannot be moved in by {moved} mm, so the body stays solid under it",
             self.thickness,
             place(self.at.x),
             place(self.at.y),
             place(self.at.z)
         )
+    }
+}
+
+/// An outer round whose inside corner Shell left sharp: the wall leaves its inside round a radius
+/// smaller than any the kernel builds (tangency-labs/solidcraft#30027).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SharpInside {
+    /// The round's face, by index in the face order of the body shelled; none where the body does not
+    /// say which.
+    pub face: Option<usize>,
+    /// A point of the round; none where the kernel found none.
+    pub at: Option<Vec3>,
+    /// The radius left for the inside round (mm): the outer round's less the wall.
+    pub radius: f64,
+    /// The least radius the kernel builds a round with on the body (mm).
+    pub least: f64,
+}
+
+/// What Shell made otherwise than asked, to say with the result, never silently: nothing for most
+/// shells.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ShellNotes {
+    /// Each place where the wall is thicker than asked.
+    pub walls: Vec<ThickWall>,
+    /// The outer rounds whose inside corner is sharp. A round no larger than the wall is not one
+    /// of them: its inside corner is sharp in any shell.
+    pub sharp_inside: Vec<SharpInside>,
+}
+
+impl ShellNotes {
+    /// The most faces the note of the sharp corners lists.
+    const LISTED: usize = 12;
+
+    /// The notes in the user's words: one for each wall, and one for all the sharp corners.
+    pub fn said(&self) -> Vec<String> {
+        self.walls.iter().map(ToString::to_string).chain(self.sharp_corners_said()).collect()
+    }
+
+    fn sharp_corners_said(&self) -> Option<String> {
+        let first = self.sharp_inside.first()?;
+        let radii = self.sharp_inside.iter().map(|c| c.radius);
+        let (low, high) = radii.fold((first.radius, first.radius), |(low, high), v| (low.min(v), high.max(v)));
+        let least = self.sharp_inside.iter().map(|c| c.least).fold(first.least, f64::min);
+        let mm = |v: f64, digits: usize| {
+            let text = format!("{v:.digits$}");
+            text.trim_end_matches('0').trim_end_matches('.').to_owned()
+        };
+        // six decimals, or as many as show that something is left, that it is below the limit, and
+        // the limit itself: rounded down it would not be enough
+        let whole = |v: f64, d: usize| mm(v, d).parse::<f64>().is_ok_and(|said| (said - v).abs() <= 1e-6 * v);
+        let digits = (6..15).find(|&d| mm(low, d) != "0" && mm(high, d) != mm(least, d) && whole(least, d)).unwrap_or(15);
+        let (low, high, least) = (mm(low, digits), mm(high, digits), mm(least, digits));
+        let radius = if low == high { low } else { format!("{low} to {high}") };
+        let mut said = format!(
+            "Some inside corners were left sharp because their remaining round radius ({radius} mm) is below the supported limit ({least} mm). Make the outer round equal to the wall, or larger than it by at least the limit."
+        );
+        let faces: std::collections::BTreeSet<usize> = self.sharp_inside.iter().filter_map(|c| c.face).collect();
+        if !faces.is_empty() {
+            let listed = faces.iter().take(Self::LISTED).map(|&i| solidcraft_values::numbering::shown(i).to_string()).collect::<Vec<_>>().join(", ");
+            let more = match faces.len().saturating_sub(Self::LISTED) {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            let word = if faces.len() == 1 { "face" } else { "faces" };
+            said.push_str(&format!(" Outer rounds: {word} {listed}{more} of the body before the shell."));
+        }
+        Some(said)
     }
 }
 
@@ -602,6 +724,9 @@ impl std::fmt::Display for OffsetKeptApart {
             "EndpointMismatch" => Some("an edge does not reach its corner"),
             defect if defect.contains("collapsed") => Some("a face closes to nothing there"),
             defect if defect.contains("turns over") => Some("the neighbouring faces' offsets meet past that edge"),
+            defect if defect.contains("runs on past") => {
+                Some("its offset runs through another face's offset and out past that face, so where it ends is not decided")
+            }
             defect if defect.contains("lamina convention") => Some("a corner at a free edge could not be solved"),
             _ => None,
         };
@@ -814,6 +939,58 @@ impl TrimKeep<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Shell's note of the sharp inside corners (#30027) says a radius just under the limit, or next
+    /// to nothing, with the digits that tell it from both, gives several radii as a range, and lists
+    /// each round once, twelve at most, by its face before the shell. Without a face it names none, and without a corner it is
+    /// not said.
+    ///
+    /// Test change (port, behaviour decision 98, APP-1): main's words named the faces by their
+    /// indices from 0. Messages name them by their numbers counted from 1, so the same faces read one
+    /// higher; the note's data keeps the indices.
+    #[test]
+    fn the_note_of_sharp_inside_corners_tells_the_radius_from_the_limit() {
+        let under = |least: f64, corners: &[(f64, Option<usize>)]| {
+            let sharp_inside = corners.iter().map(|&(radius, face)| SharpInside { face, at: None, radius, least });
+            ShellNotes { walls: Vec::new(), sharp_inside: sharp_inside.collect() }.said()
+        };
+        let said = |corners: &[(f64, Option<usize>)]| under(0.00008, corners);
+        let note_under = |least: &str, radius: &str, faces: &str| {
+            vec![format!(
+                "Some inside corners were left sharp because their remaining round radius ({radius} mm) is below the supported limit ({least} mm). \
+                 Make the outer round equal to the wall, or larger than it by at least the limit.{faces}"
+            )]
+        };
+        let note = |radius: &str, faces: &str| note_under("0.00008", radius, faces);
+        assert_eq!(said(&[]), Vec::<String>::new());
+        assert_eq!(said(&[(0.00002, None)]), note("0.00002", ""));
+        assert_eq!(said(&[(0.0000799, Some(4))]), note("0.0000799", " Outer rounds: face 5 of the body before the shell."));
+        assert_eq!(said(&[(0.0000000004, Some(4))]), note("0.0000000004", " Outer rounds: face 5 of the body before the shell."));
+        assert_eq!(
+            said(&[(0.00005, Some(9)), (0.00001, Some(4)), (0.00001, Some(4))]),
+            note("0.00001 to 0.00005", " Outer rounds: faces 5, 10 of the body before the shell.")
+        );
+        // a limit of more digits is not said rounded down
+        assert_eq!(under(0.0000104, &[(0.000005, None)]), note_under("0.0000104", "0.000005", ""));
+        let many: Vec<_> = (0..14).map(|face| (0.00002, Some(face))).collect();
+        assert_eq!(
+            said(&many),
+            note("0.00002", " Outer rounds: faces 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 and 2 more of the body before the shell.")
+        );
+    }
+
+    /// A shell of 6 to both sides is 3 each way: a wall one half left 5.5 thick is 8.5 with the other
+    /// half, not 6, and its face had to move by 3.
+    ///
+    /// Test change (port, behaviour decision 98, APP-1): main's words named the face by its
+    /// index from 0. Messages name it by its number counted from 1, so face 4 reads "face 5";
+    /// the note's data keeps the index.
+    #[test]
+    fn a_thick_wall_of_a_shell_to_both_sides_counts_both_halves() {
+        let half = ThickWall { face: Some(4), at: Vec3::new(0.0, 1.0, -3.0), thickness: 5.5, asked: 3.0, moved: 3.0 };
+        let said = half.grown_by(3.0).to_string();
+        assert!(said.starts_with("the wall under face 5 is 8.50 mm thick at (0, 1, -3), not 6 mm: that face cannot be moved in by 3 mm"), "{said}");
+    }
 
     /// The notes for faces the joined offset cannot take as they are (#32959: kept apart, never
     /// refused) say why in the user's words, naming the face or edge, and point at nothing the

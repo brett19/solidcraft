@@ -274,17 +274,10 @@ mod tests {
     /// long in boxes low and high; a longer text or a smaller box has smaller letters.
     #[test]
     fn a_text_fills_its_box_at_its_filling_height() {
-        for (long, pitch, room) in [
-            (100.0, 1.67, Vec2::new(47.65, 5.0)),
-            (3.0, 1.2, Vec2::new(10.0, 80.0)),
-            (4096.0, 1.67, Vec2::new(27.0, 4.0)),
-        ] {
+        for (long, pitch, room) in [(100.0, 1.67, Vec2::new(47.65, 5.0)), (3.0, 1.2, Vec2::new(10.0, 80.0)), (4096.0, 1.67, Vec2::new(27.0, 4.0))] {
             let high = filling_height(long, pitch, room);
             let rows = long * high / room.x;
-            assert!(
-                high > 0.0 && (rows * pitch * high - room.y - pitch * high).abs() < 1e-9 * room.y,
-                "{long} on {room:?}: {high}"
-            );
+            assert!(high > 0.0 && (rows * pitch * high - room.y - pitch * high).abs() < 1e-9 * room.y, "{long} on {room:?}: {high}");
             assert!(filling_height(2.0 * long, pitch, room) < high);
             assert!(filling_height(long, pitch, room * 0.5) < high);
         }

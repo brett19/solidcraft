@@ -17,9 +17,7 @@ crates/ui-egui/src/viewport_status.rs:direction the status bar's direction reado
 crates/cadmpeg/src/validation.rs:check an import's validation warning (ImportReport text), no place in the report yet: follow-up
 crates/doc/src/midsurface.rs:edge_in_round_wall a Midsurface report note (text in the report), no place in the report yet: follow-up
 crates/doc/src/midsurface.rs:free_pair a Midsurface report note (text in the report), no place in the report yet: follow-up
-crates/doc/src/midsurface.rs:pair_of a Midsurface report note (text in the report), no place in the report yet: follow-up
 crates/doc/src/midsurface.rs:edge_block a Midsurface report note (text in the report), no place in the report yet: follow-up
-crates/doc/src/midsurface.rs:drafted_pair a Midsurface report note (text in the report), no place in the report yet: follow-up
 crates/doc/src/sheet_surface_convert.rs:read_surfaces Convert to Sheet's errors and notes say points through `at`: not converted yet, follow-up
 crates/doc/src/sheet_surface_convert.rs:settle Convert to Sheet's errors and notes say points through `at`: not converted yet, follow-up
 crates/engine/src/cmd/open_saved_model.rs:words why a saved body is not reused (the open's warning names where the comparison found it), not a failure
@@ -27,6 +25,7 @@ crates/engine/src/cmd/sheet.rs:settle_side a command's parameter error (EngineEr
 crates/io/src/lib.rs:mesh_topology_note an export's note on the mesh written (reply text), not a feature failure
 crates/kernel/src/iges_in.rs:closed an IGES import warning (ImportReport text), no place in the report yet: follow-up
 crates/kernel/src/scx/ops/blend/imp.rs:refusal_on the words for a blend's end; the same statement places the error at that end with `.at`
+crates/kernel/src/scx/ops/blend/refusal.rs:no_room a rim cone's words; its `at` is in scx's `loci()` and placed from there (scx::ops::blend::site)
 crates/kernel/src/scx/ops/blend/refusal.rs:sorted BreaksThrough's words; its `at` is placed from the variant's field (scx::ops::blend::site)
 crates/kernel/src/scx/warned.rs:at a point in a warning's words, kept as a Site in the same call; `say` gives the sites with the words (validation::notice_once)
 crates/doc/src/eval.rs:with_moved_picks_hint a blend refusal's hint naming each moved pick and the edge it went to, to pick again by (main #34526), not the failure's place
@@ -34,3 +33,8 @@ crates/doc/src/eval.rs:left_sharp_note a blend's note with a point on each edge 
 crates/kernel/src/delete_face.rs:face_in_words the way a flat face looks, a direction; the face's own point goes with the words (`place`)
 crates/doc/src/eval_more.rs:picked_twice a flange's or hem's words for an edge picked twice; `build_picked` places the warning and the error at the second pick
 crates/kernel-api/src/modelling.rs:note FurtherSide's words; its `at` is the trim's data. No feature says them on scx yet: who does places it
+crates/doc/src/midsurface.rs:drafted_pair_with_strips a Midsurface report note (text in the report), no place in the report yet: follow-up (drafted_pair's, main b30d8bc706)
+crates/doc/src/midsurface.rs:pair_of_with_strips a Midsurface report note (text in the report), no place in the report yet: follow-up (pair_of's, main b30d8bc706)
+crates/io/src/native_cad/design.rs:check_against a native CAD import's note on a rebuilt solid that lies elsewhere than the file's (reply text, main b30d8bc706), not a feature failure
+crates/kernel-api/src/place.rs:fmt a place's own words for a log (main b30d8bc706); the place is the value itself
+crates/ui-egui/src/timeline_pick.rs:draw the caption of a picked point beside its two pictures (main b30d8bc706), not a failure

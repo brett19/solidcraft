@@ -8,7 +8,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
-use solidcraft_doc::{Expr, OffsetEdges, Operation, ThinSide, Touching};
+use solidcraft_doc::{Expr, OffsetEdges, Operation, ThinEnds, ThinSide, Touching};
 use solidcraft_values::{Vec2, Vec3};
 
 use super::check::{keyed, whole};
@@ -143,6 +143,37 @@ impl JsonSchema for ScaleFactors {
             "description": "Factors along X, Y and Z: three numbers or expressions.",
             "type": "array",
             "items": f,
+            "minItems": 3,
+            "maxItems": 3
+        })
+    }
+}
+
+/// Scale's `size`: three lengths, along X, Y and Z, each a [`LengthExpr`], or null for an axis that
+/// keeps its size.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScaleSize(pub [Option<LengthExpr>; 3]);
+
+impl<'de> Deserialize<'de> for ScaleSize {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let Value::Array(given) = Value::deserialize(d)? else {
+            return Err(D::Error::custom("must be three lengths, null for an axis that keeps its size"));
+        };
+        let lengths = given.into_iter().map(|v| Option::<LengthExpr>::deserialize(v).map_err(D::Error::custom)).collect::<Result<Vec<_>, _>>()?;
+        <[Option<LengthExpr>; 3]>::try_from(lengths).map(ScaleSize).map_err(|_| D::Error::custom(whole("`size` must have three values")))
+    }
+}
+
+impl JsonSchema for ScaleSize {
+    fn schema_name() -> Cow<'static, str> {
+        "ScaleSize".into()
+    }
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let length = generator.subschema_for::<LengthExpr>();
+        json_schema!({
+            "description": "Sizes along X, Y and Z: three lengths, null for an axis that keeps its size.",
+            "type": "array",
+            "items": {"anyOf": [length, {"type": "null"}]},
             "minItems": 3,
             "maxItems": 3
         })
@@ -995,6 +1026,15 @@ keyword_param!(
     "Which way the wall grows: in_plane (the default; plane is an alias), normal to the sketch, or custom along the given growth vector or reference. Matching ignores case."
 );
 keyword_param!(
+    /// `solid.rib`'s and `solid.web`'s `thickness_side`.
+    RibThicknessSideParam,
+    "thickness side",
+    &["center", "centre", "centered", "centred", "symmetric", "side1", "side_1", "one_side", "side2", "side_2", "other_side"],
+    "center, side1 or side2",
+    "Which side of the sketch curve (with direction: normal) or sketch plane (with direction: in_plane) the wall places its thickness on: center (the default; centre, centered, centred, symmetric), side1 (side_1, one_side: whole thickness on side 1), or side2 (side_2, other_side: whole thickness on side 2). Matching ignores case."
+);
+
+keyword_param!(
     /// Operation for a rib or web.
     RibOperationParam,
     "operation",
@@ -1112,7 +1152,7 @@ keyword_param!(
     "overflow",
     &["keep_edges", "roll_past"],
     "keep_edges or roll_past",
-    "What a chamfer bigger than a face beside its edge does at that face's far edge: roll_past (the default) cuts on past the edge at the same angle, also into the floor beside a low step; keep_edges runs the chamfer from its distance on the wider face to that far edge, so the edge and the face beyond it stay where they are and the chamfer is flatter or steeper than an equal one. Applies to one straight edge chamfered by equal distances; other chamfers cut past. The edge is kept only at the foot of a step: where the narrow face ends at an outside edge, such as the bottom of a plate, where both faces beside the edge are narrower than the chamfer, or where something stands on the step or is cut into it across the line the chamfer starts on, it cuts past with a warning. Matching ignores case."
+    "What a chamfer bigger than a face beside its edge does at that face's far edge: roll_past (the default) cuts on past the edge at the same angle, and beside a low step it stops at the floor, which stays whole; keep_edges runs the chamfer from its distance on the wider face to that far edge, so the edge and the face beyond it stay where they are and the chamfer is flatter or steeper than an equal one. Applies to one straight edge chamfered by equal distances; other chamfers cut past. The edge is kept only at the foot of a step: where the narrow face ends at an outside edge, such as the bottom of a plate, where both faces beside the edge are narrower than the chamfer, or where something stands on the step or is cut into it across the line the chamfer starts on, it cuts past with a warning. Matching ignores case."
 );
 keyword_param!(
     /// `solid.fillet`'s `overflow`.
@@ -1131,12 +1171,20 @@ keyword_param!(
     "How a round ends where the curved face under its end stops at the wall, such as a block's edge over the log the block stands on: tangent (the default for a new fillet) ends it on that face's tangent plane, straight on from the face; follow ends it on the face carried on under the round, and is refused where the face can't be (fillets were built so before the option, and a fillet in a design saved without it rebuilds so). A face that is there under the whole round ends it either way. Matching ignores case."
 );
 keyword_param!(
+    /// `solid.transform_face`'s `at_plate`.
+    AtPlateParam,
+    "at_plate",
+    &["cut_in", "stop"],
+    "cut_in or stop",
+    "What the flat top of a block standing on a plate does where the turn takes it below the plate's face: cut_in (the default for a new step) goes on into the plate; stop ends at the plate's face, and the plate stays whole. A move without a turn is not affected. A step in a design saved without it rebuilds as it was. Matching ignores case."
+);
+keyword_param!(
     /// How `solid.fillet` and `solid.chamfer` end at the ends of their edges (`ends`, `end_styles`).
     BlendEndParam,
     "ends",
-    &["as_before", "square", "run_on"],
-    "as_before, square or run_on",
-    "How the round or bevel ends at the end of a picked edge past which the part goes on: as_before (the default for now) stops there or runs on by what is beside the edge, as in designs saved before the option; square stops at the end of the edge; run_on goes straight on along the edge until the stock it is in ends, and is refused with the reason where it can't. An end the part does not go on past is the same with each. Matching ignores case."
+    &["stop_at_wall", "as_before", "square", "run_on"],
+    "stop_at_wall, as_before, square or run_on",
+    "How the round or bevel ends at the end of a picked edge past which the part goes on: stop_at_wall (the default for a new feature) stops where a wall ends the edge, also where an opening widens behind it, and is as as_before where the part goes on smoothly; as_before stops there or runs on by what is beside the edge, as in designs saved before the option; square stops at the end of the edge; run_on goes on past it, straight along the edge until the stock it is in ends or over an opening that widens to the wall behind it, and is refused with the reason where it can't. An end the part does not go on past is the same with each. Matching ignores case."
 );
 keyword_param!(
     /// `solid.fillet`'s `turn`.
@@ -1482,6 +1530,34 @@ impl JsonSchema for ThinSideParam {
         enum_schema(
             &["center", "inside", "outside", "two_sides", "centre", "centered", "centred", "symmetric", "side1", "side_1", "side2", "side_2", "both"],
             "Which side of the curves the wall lies on: center (the default), inside, outside or two_sides. The others are aliases. Matching ignores case and surrounding spaces, and reads ' ' and '-' as '_'.",
+        )
+    }
+}
+
+/// Which ends of a thin wall are closed, as `ThinEnds::parse` reads it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThinEndsParam(pub ThinEnds);
+
+impl<'de> Deserialize<'de> for ThinEndsParam {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = string_matching(
+            d,
+            |s| ThinEnds::parse(s).is_some(),
+            "none, start, end or both",
+            |_| whole("`close_ends` must be none, start, end or both".to_string()),
+        )?;
+        ThinEnds::parse(&s).map(ThinEndsParam).ok_or_else(|| D::Error::custom("must be one of none, start, end or both"))
+    }
+}
+
+impl JsonSchema for ThinEndsParam {
+    fn schema_name() -> Cow<'static, str> {
+        "ThinEnds".into()
+    }
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        enum_schema(
+            &["none", "start", "end", "both"],
+            "Which ends of a thin wall are closed: none (the default), start (the end at the sketch, with two sides the second side's end, with symmetric the low end), end (the other end) or both. Matching ignores case and surrounding spaces.",
         )
     }
 }
@@ -1838,7 +1914,7 @@ impl JsonSchema for SketchRef {
 
 /// A sweep's `orientation`, as `features::sweep_orientation` reads it, with its messages.
 /// `null` is the default, as the handler reads it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SweepOrientationParam(pub solidcraft_doc::SweepOrientation);
 
 impl<'de> Deserialize<'de> for SweepOrientationParam {
@@ -1853,19 +1929,32 @@ impl JsonSchema for SweepOrientationParam {
     }
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         let direction = generator.subschema_for::<Direction3>();
+        let point = generator.subschema_for::<Point3>();
+        let angle = generator.subschema_for::<AngleExpr>();
+        let on = json!({
+            "type": "object",
+            "properties": {
+                "faces": {"type": "array", "items": point, "minItems": 1, "maxItems": 1000},
+                "body": {"type": "string", "minLength": 1},
+                "angle": {"anyOf": [angle, {"type": "null"}]}
+            },
+            "required": ["faces", "body"]
+        });
         json_schema!({
-            "description": "How the profile turns as it follows the path: perpendicular (the default), square to the path and turning with it; parallel, as drawn, moving without turning (the path must keep crossing the profile's plane); or a direction, [x, y, z], {\"x\", \"y\", \"z\"} or {\"direction\": [x, y, z]}, not zero: square to the path, its turn about the path fixed so that the direction's projection onto the profile stays where it was at the start. Matching ignores case.",
+            "description": "How the profile turns as it follows the path: perpendicular (the default), square to the path and turning with it; parallel, as drawn, moving without turning (the path must keep crossing the profile's plane); a direction, [x, y, z], {\"x\", \"y\", \"z\"} or {\"direction\": [x, y, z]}, not zero: square to the path, its turn about the path fixed so that the direction's projection onto the profile stays where it was at the start; or the faces the path lies on, {\"faces\": [points on them], \"body\": name, \"angle\"}: square to the path, the profile keeping the angle to the faces' normal it has at the start, turned by `angle` there (default 0, right hand about the path). The path must lie on the faces within 0.01 mm. Matching ignores case.",
             "anyOf": [
                 {"type": "string", "enum": ["perpendicular", "parallel"]},
                 direction,
-                {"type": "object", "properties": {"direction": direction}, "required": ["direction"]}
+                {"type": "object", "properties": {"direction": direction}, "required": ["direction"]},
+                on,
+                {"type": "object", "properties": {"faces": on}, "required": ["faces"]}
             ]
         })
     }
 }
 
 /// A sweep's `twist`: an expression as [`AngleExpr`] reads one, with the handler's message for
-/// anything else. Whether it evaluates, and to within four turns, is the handler's to check.
+/// anything else. Whether it evaluates, and to within 50 turns, is the handler's to check.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SweepTwist(pub Expr);
 
@@ -1937,6 +2026,35 @@ pub(super) fn guide_rails_problem(v: &Value, count_for: Option<&str>, default_sk
     None
 }
 
+/// [`guide_rails_problem`] for rails whose pieces may be edges of a body too (#15267), as
+/// `edge_rail::included` reads them.
+pub(super) fn edge_rails_problem(v: &Value, count_for: Option<&str>, default_sketch: bool) -> Option<String> {
+    let Value::Array(given) = v else { return guide_rails_problem(v, count_for, default_sketch) };
+    let read: Result<Vec<Value>, String> = given.iter().map(|rail| crate::cmd::edges_as_curves(rail).map(Cow::into_owned)).collect();
+    match read {
+        Ok(read) => guide_rails_problem(&Value::Array(read), count_for, default_sketch),
+        Err(why) => Some(whole(why)),
+    }
+}
+
+/// The schema of a rail's or a centerline's piece that is an edge of a body.
+pub(super) fn rail_edge_schema() -> Value {
+    json!({"type": "object", "required": ["edge"], "additionalProperties": false, "properties": {
+        "edge": {"description": "A point [x, y, z] on an edge of a body.", "type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+        "body": {"description": "The edge's body, needed where edges of two bodies lie on each other.", "type": ["string", "null"]}
+    }})
+}
+
+/// The schema of one rail's `curves` where a piece may be an edge of a body: [`rail_curves_schema`]
+/// and [`rail_edge_schema`].
+pub(super) fn rail_pieces_schema() -> Value {
+    let mut curves = rail_curves_schema();
+    if let Some(pieces) = curves.pointer_mut("/anyOf/1/items/anyOf").and_then(Value::as_array_mut) {
+        pieces.push(rail_edge_schema());
+    }
+    curves
+}
+
 /// The schema of one rail's `curves`: curve ids of the rail's sketch, or `{sketch, curve}` for a
 /// piece of the rail drawn in another sketch (#15267); one id may be given as text.
 pub(super) fn rail_curves_schema() -> Value {
@@ -1960,7 +2078,7 @@ pub struct SweepRails(pub Value);
 impl<'de> Deserialize<'de> for SweepRails {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let v = Value::deserialize(d)?;
-        match guide_rails_problem(&v, Some("sweep"), true) {
+        match edge_rails_problem(&v, Some("sweep"), true) {
             Some(why) => Err(D::Error::custom(why)),
             None => Ok(SweepRails(v)),
         }
@@ -1973,9 +2091,9 @@ impl JsonSchema for SweepRails {
     }
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         let sketch = generator.subschema_for::<SketchRef>();
-        let curves = rail_curves_schema();
+        let curves = rail_pieces_schema();
         json_schema!({
-            "description": "One or two guide rails, each {\"sketch\"?: the sketch its curves are in (default: the path's sketch), \"curves\": its curve ids in order, 1 to 1000 (one id may be given as text)}. A piece of the rail drawn in another sketch is given as {\"sketch\": <sketch>, \"curve\": <id>}; the pieces must meet end to end.",
+            "description": "One or two guide rails, each {\"sketch\"?: the sketch its curves are in (default: the path's sketch), \"curves\": its curve ids in order, 1 to 1000 (one id may be given as text)}. A piece of the rail drawn in another sketch is given as {\"sketch\": <sketch>, \"curve\": <id>}; the pieces must meet end to end. A piece on a body is {\"edge\": [x, y, z], \"body\"?: <name>}: the edge comes into a new 3D sketch as a linked curve, so the rail follows it; a rail of edges alone needs no sketch.",
             "type": "array",
             "minItems": 1,
             "maxItems": 2,
@@ -2610,6 +2728,9 @@ pub struct ConstructionCommon {
 /// [`ConstructionCommon`] for a construction plane, whose name may not name an origin plane.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, JsonSchema)]
 pub struct PlaneCommon {
+    /// Optional local origin, axis alignment, offsets and rotations on the support.
+    #[serde(default)]
+    pub attachment: Option<super::construct::AttachmentParams>,
     #[serde(default)]
     pub name: Option<PlaneName>,
     /// The bodies taking part, which every feature records; each an existing body or `*`. A
@@ -2678,7 +2799,7 @@ pub struct FeatureCommon {
 /// theirs, including a missing key.
 pub fn feature_common<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<T, D::Error> {
     let v = Value::deserialize(d)?;
-    serde_path_to_error::deserialize(&v).map_err(|e| D::Error::custom(super::check::located(&e)))
+    super::path_de::deserialize_value(&v).map_err(|e| D::Error::custom(super::check::located(&e)))
 }
 
 /// Deserializes any flattened part of a contract as [`feature_common`] does `FeatureCommon`:

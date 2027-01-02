@@ -290,6 +290,138 @@ const FORMATS: Formats<'static> = Formats { hand: &JSON_STEPS, folded: FOLDED, p
 /// grant support to another reader, so it counts only while this build has the change.
 const DESIGN_ALIASES: [Alias; 1] = [Alias { format: 29, name: "physical-material-cards", known_as: "material-engineering-cards" }];
 
+/// What SolidCraft 0.80.0 fixed format 110 with. This build has 110 pending: 13 of these changes and
+/// others of its own, which that release doesn't have. Taken out when `v110/` comes in from main and
+/// this build's own changes are pending for 111; the next release's number then needs its entry.
+const DESIGN_RELEASED: &[(u32, &[&str])] = &[(
+    110,
+    &[
+        "best-fit-plane",
+        "bodies-in-their-kernels-form",
+        "bodies-named-by-pick",
+        "boundary-fill-cell-sides",
+        "clash-review-gap-beside-split",
+        "convert-panel-clearance",
+        "finger-joint-body-features",
+        "frame-joint-plate-corners",
+        "frame-joint-plate-fixings",
+        "frame-joint-plate-rules",
+        "frame-joint-plate-steel-sets",
+        "frame-joint-plate-timber",
+        "frame-joint-plate-welds",
+        "kept-body-pieces",
+        "loft-tangent-end-strength",
+        "mirror-plane-continuity",
+        "note-requirement",
+        "placed-after-capture",
+        "plane-distance-along-path",
+        "point-cloud-relative-source",
+        "rib-thickness-at",
+        "rib-thickness-side",
+        "route-branches",
+        "scan-mesh-source",
+        "sketch-curvature-fillet",
+        "sketch-text-width",
+        "spatial-line-distance",
+        "split-name-stays-between-planes",
+        "split-pick-keeps-its-piece",
+        "surface-extend-again-by-its-side",
+        "tangent-plane-sides",
+        "unstitch-piece-order",
+        "weld-back-run-order",
+        "weld-bead-hidden",
+        "weld-body-parts",
+        "weld-click-joint-length",
+        "weld-click-kept",
+        "weld-contact-cut-off",
+        "weld-corner-sides",
+        "weld-depths-along",
+        "weld-expression-units",
+        "weld-finishing",
+        "weld-folder-hidden",
+        "weld-fusion-zone",
+        "weld-interface",
+        "weld-layer-edges",
+        "weld-layer-within",
+        "weld-limits",
+        "weld-on-part",
+        "weld-on-parts",
+        "weld-other-side-blended-toes",
+        "weld-other-side-halves",
+        "weld-other-side-lengths",
+        "weld-plug-depth",
+        "weld-plugs-on-tilted-floors",
+        "weld-procedure-origin",
+        "weld-procedures",
+        "weld-projection-shape",
+        "weld-review",
+        "weld-root-height",
+        "weld-root-insert",
+        "weld-rows-along",
+        "weld-rows-run-on-past-notches",
+        "weld-seam-pitch",
+        "weld-sketch-point-placed",
+        "weld-sketch-points",
+        "weld-spots-apart",
+        "weld-surfacing-touching-rows",
+        "weld-symbol-added-fillet",
+        "weld-symbol-arrows",
+        "weld-symbol-by-hand",
+        "weld-symbol-by-hand-staggered",
+        "weld-symbol-gb",
+        "weld-symbol-gost",
+        "weld-symbol-jis",
+        "weld-symbol-jogged",
+        "weld-symbol-plug-hole",
+        "weld-symbol-staggered",
+        "weld-symbol-tail-lines",
+        "weld-tests",
+        "weld-three-sides",
+    ],
+)];
+
+/// The files of 0.79.0 (109) and 0.80.0 (110) that round 60 of the test builds saved again. It read up to 108
+/// and kept their number, but built and saved them by its own changes: they open as it showed them
+/// (behaviour decision 290).
+const DESIGN_RESAVED: solidcraft_format::Resaved<'static> = solidcraft_format::Resaved {
+    formats: &[109, 110],
+    changes: &[
+        "blend-ends",
+        "boundary-surface-side",
+        "chamfer-first-sides",
+        "chamfer-one-plane",
+        "delete-face-closed-in",
+        "draft-from-pull",
+        "edit-and-rebuild-loft-net",
+        "edit-face-corners",
+        "edit-face-parameter-box",
+        "exact-piece-numbers",
+        "fillet-corner-styles",
+        "fillet-curved-end",
+        "fillet-keeps-alone",
+        "frozen-record-writer",
+        "import-construction-left-out",
+        "import-main-shapes-only",
+        "joint-wall-order",
+        "loft-angle-along-end",
+        "loft-angle-by-normals",
+        "loft-skin-rules",
+        "midsurface-saved-pair-order",
+        "offset-side-by-face-front",
+        "pole-edge-numbers",
+        "ruled-surface-side",
+        "saved-round-outline",
+        "scx-body-record",
+        "split-face-attachment",
+        "thicken-closed-sheet-outside",
+        "tied-profile-order",
+        "tied-profiles-largest-first",
+        "torus-side-face-name",
+        "transform-face-at-plate",
+    ],
+    says: |design| design.get("kernel").is_some_and(crate::former_names::names_scx),
+};
+
 /// Designs (`solidcraft/N`): the upgrade steps written out up to format 22, then the change files
 /// in `src/format/`.
 pub const DESIGN: Family<'static> = Family {
@@ -299,6 +431,8 @@ pub const DESIGN: Family<'static> = Family {
     legacy_prefix: Some(LEGACY_FORMAT_PREFIX),
     untagged: Some(1),
     aliases: &DESIGN_ALIASES,
+    released: DESIGN_RELEASED,
+    resaved: Some(DESIGN_RESAVED),
     formats: FORMATS,
     read: |text| value_to_upgrade(text, crate::json_budget::MAX_VALUE_MEMORY_BYTES),
 };
@@ -312,6 +446,8 @@ pub const DRAWING: Family<'static> = Family {
     legacy_prefix: None,
     untagged: None,
     aliases: &[],
+    released: &[],
+    resaved: None,
     formats: Formats { hand: &[], folded: DRAWING_FOLDED, pending: DRAWING_PENDING },
     read: |text| value_to_upgrade(text, crate::json_budget::MAX_VALUE_MEMORY_BYTES),
 };
@@ -648,6 +784,12 @@ fn parse_raw_drawings(raw: &serde_json::value::RawValue) -> RawDrawings<'_> {
 /// written back out as text and validated by the same streaming validator as a current one
 /// (`decode`), so every design rule exists once.
 pub fn read(s: &str) -> Result<Document> {
+    read_within(s, crate::json_budget::MAX_SHARED_VALUE_BYTES)
+}
+
+/// [`read`], where everything opaque the design keeps may take `shared` bytes of memory together
+/// ([`crate::json_budget::share_budget`]).
+fn read_within(s: &str, shared: usize) -> Result<Document> {
     let header = crate::json_budget::peek_header(&DESIGN, s, true, true)?;
     if header.too_large {
         return Err(match DESIGN.newer(header.version, header.applied.as_deref()) {
@@ -657,8 +799,19 @@ pub fn read(s: &str) -> Result<Document> {
     }
     // Whether its Midsurfaces' saved pairs say which way their sheets face (decision 121).
     let unsaid = !DESIGN.written_with(header.version, header.applied.as_deref(), "midsurface-saved-pair-order");
+    // Whether its ribs' drafts may have been measured from a pull across their sides (decision 262).
+    let ribs_from_pull = DESIGN.predates_change(header.version, header.applied.as_deref(), "draft-from-pull");
+    // Whether its imports may be of a build on scx from before those had a mark of their own (decision 275).
+    let imports_unmarked = DESIGN.predates_change(header.version, header.applied.as_deref(), "import-main-shapes-only");
     let noted = |mut d: Document| {
         d.midsurface_facing_unsaid = unsaid;
+        d.first_sides_unsaid = crate::first_sides::left_unsaid(&d);
+        if imports_unmarked {
+            mark_units_read_on_scx(&mut d, s);
+        }
+        if ribs_from_pull {
+            note_ribs_drafted_across(&mut d, s);
+        }
         d
     };
     let parsed_drawings = header.drawings.map(parse_raw_drawings);
@@ -676,6 +829,8 @@ pub fn read(s: &str) -> Result<Document> {
         && header.version >= 10
         && !header.has_unit_word_params
     {
+        // The drawings and the design come out of one budget: they are one file.
+        let _shared = crate::json_budget::share_budget(shared);
         let drawings = match &parsed_drawings {
             None => Vec::new(),
             Some(RawDrawings::NotAList) => return Err(DocError::Invalid("damaged design: `drawings` is not a list".into())),
@@ -704,7 +859,7 @@ pub fn read(s: &str) -> Result<Document> {
         let own = marked(s);
         // What a step evaluated (rewriting numbered references) goes on to the design's first
         // evaluation, so opening it builds each feature once.
-        let (evaluated, upgraded, mut drawings, pick_again) = crate::UpgradeEvaluation::upgrading_drawings(drawings, || {
+        let (evaluated, upgraded, mut drawings, to_say) = crate::UpgradeEvaluation::upgrading_drawings(drawings, || {
             crate::former_names::saved_in(header.version, header.applied.as_deref());
             let text = upgrade_features(s, &steps, header.applied.as_deref())?;
             let looked = if waiting { crate::former_names::look_again(&text)? } else { None };
@@ -723,7 +878,7 @@ pub fn read(s: &str) -> Result<Document> {
             .tell(&mut d);
         let mut d = finish_decode(d, drawings, Vec::new(), &[], &[])?;
         d.upgrade_evaluation = evaluated;
-        d.load_warnings.extend(pick_again);
+        to_say.say(&mut d);
         return Ok(noted(d));
     }
     let mut v = value_to_upgrade(s, crate::json_budget::MAX_VALUE_MEMORY_BYTES)?;
@@ -735,6 +890,63 @@ pub fn read(s: &str) -> Result<Document> {
     let mut d = decode(v, version, applied.as_deref(), raw_drawings)?;
     mark_as_saved(&mut d, version, applied.as_deref());
     Ok(noted(d))
+}
+
+/// Mark the imports of `d`, read from `text`, as reading each unit at its real size where a build on
+/// scx saved them last: it read them so before SolidCraft did (#33773). Its later builds mark their
+/// own imports `main_shapes_only`, and leave those of SolidCraft's designs without a mark.
+fn mark_units_read_on_scx(d: &mut Document, text: &str) {
+    let import = |f: &crate::Feature| matches!(f.kind, crate::FeatureKind::Import { .. });
+    if d.features.iter().any(import) && crate::former_names::saved_on_scx(text) {
+        d.features.iter_mut().filter(|f| import(f)).for_each(|f| f.complex_unit_factors = true);
+    }
+}
+
+/// Tell of each rib or web of `d`, read from `text`, whose draft the builds on scx before behaviour decision 262
+/// measured from a pull across its sides: it adds to the lean the sides have from that pull now, another shape. A rib
+/// has no mark that keeps the old one, and a file without its saved bodies has nothing to compare. Along the pull both
+/// are the same, and nothing is said where the sketch is on an origin plane and tells so.
+fn note_ribs_drafted_across(d: &mut Document, text: &str) {
+    use crate::kernel::directions_parallel;
+    use solidcraft_geom::Vec3Geom as _;
+    use solidcraft_values::Vec3;
+    // A lean of a millionth of a radian moves a side a metre long by a thousandth of a millimetre.
+    let same = crate::kernel::dimension_snap::PARALLEL;
+    let normal_of = |sketch: u64| match &d.feature(sketch)?.kind {
+        crate::FeatureKind::Sketch { plane: crate::PlaneRef::Origin { name }, .. } => match name.as_str() {
+            "XY" => Some(Vec3::Z),
+            "XZ" => Some(Vec3::Y),
+            "YZ" => Some(Vec3::X),
+            _ => None,
+        },
+        _ => None,
+    };
+    let across = |f: &crate::Feature| {
+        let crate::FeatureKind::Rib { sketch, draft: Some(angle), pull: Some(pull), normal, growth, .. } = &f.kind else { return false };
+        if angle.trim().trim_end_matches("deg").trim().parse::<f64>().is_ok_and(|a| a == 0.0) {
+            return false;
+        }
+        match growth {
+            Some(crate::RibGrowth::Vector { dir }) => !directions_parallel(pull.0, dir.0, same),
+            Some(crate::RibGrowth::Reference { .. }) => true,
+            None if *normal => normal_of(sketch.0).is_none_or(|n| !directions_parallel(pull.0, n, same)),
+            None => normal_of(sketch.0).is_none_or(|n| !crate::kernel::axis_geom::is_square_to(pull.0, n, same * pull.0.len())),
+        }
+    };
+    let told: Vec<String> = d
+        .features
+        .iter()
+        .filter(|f| across(f))
+        .map(|f| {
+            format!(
+                "{}: its draft adds to the lean its sides have from the pull direction, where the test build that saved this design measured it from the pull direction. Its shape may have changed: check it",
+                f.name
+            )
+        })
+        .collect();
+    if !told.is_empty() && crate::former_names::saved_on_scx(text) {
+        d.load_warnings.extend(told);
+    }
 }
 
 /// Whether a design's or a drawing's text may hold a name an earlier opening left waiting, which
@@ -868,7 +1080,39 @@ pub fn may_hold_pieces(text: &str) -> bool {
     text.as_bytes().windows(2).any(piece)
         && serde_json::from_str::<Says>(text).is_ok_and(|says| {
             let version = says.format.as_deref().and_then(version_of);
-            version.is_some_and(|v| DESIGN.needs_upgrade(v, says.format_pending.as_deref()))
+            version.is_some_and(|v| {
+                DESIGN.needs_upgrade(v, DESIGN.listed(v, says.format_pending, || crate::former_names::saved_on_scx(text)).as_deref())
+            })
+        })
+}
+
+/// Whether a design's text has a Delete Face saved before such a step could say that it takes the faces its
+/// pick closes in: its saved model may tell (`pending/delete-face-closed-in.rs`).
+pub fn may_hold_closed_in(text: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Says {
+        format: Option<String>,
+        format_pending: Option<Vec<String>>,
+        #[serde(default)]
+        features: Vec<Step>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Step {
+        #[serde(default, rename = "type")]
+        kind: Option<String>,
+        #[serde(default)]
+        grow: bool,
+    }
+    text.contains("delete_face")
+        && serde_json::from_str::<Says>(text).is_ok_and(|says| {
+            let version = says.format.as_deref().and_then(version_of);
+            version.is_some_and(|v| {
+                !DESIGN.written_with(
+                    v,
+                    DESIGN.listed(v, says.format_pending, || crate::former_names::saved_on_scx(text)).as_deref(),
+                    "delete-face-closed-in",
+                )
+            }) && says.features.iter().any(|f| f.grow && f.kind.as_deref() == Some("delete_face"))
         })
 }
 
@@ -879,10 +1123,9 @@ pub fn says_newer(text: &str) -> bool {
         format: Option<String>,
         format_pending: Option<Vec<String>>,
     }
-    serde_json::from_str::<Says>(text)
-        .ok()
-        .and_then(|says| Some((DESIGN.version_of(&says.format?)?, says.format_pending)))
-        .is_some_and(|(version, applied)| DESIGN.newer(version, applied.as_deref()).is_some())
+    serde_json::from_str::<Says>(text).ok().and_then(|says| Some((DESIGN.version_of(&says.format?)?, says.format_pending))).is_some_and(
+        |(version, applied)| DESIGN.newer(version, DESIGN.listed(version, applied, || crate::former_names::saved_on_scx(text)).as_deref()).is_some(),
+    )
 }
 
 /// The design validator for a design held as a `Value`, which an older design is until it is
@@ -1232,6 +1475,9 @@ const PIECES_NAMED: &str = "join-piece-names-settled";
 const ROUNDS_NAMED: &str = "round-face-names-settled";
 /// The change since which a join made in a design stores which piece keeps the body's name.
 const PIECES_STORED: &str = "join-largest-piece-keeps-name";
+/// The change since which Unstitch orders its pieces by each piece itself rather than kernel face
+/// order: see [`Document::unstitch_names_unsettled`].
+const UNSTITCH_NAMED: &str = "unstitch-piece-order";
 
 /// Mark in `d`, just read from a design of format `version` with the changes `applied`, what an older
 /// build made otherwise than this one does. No step can: the marks are of the document, not its text.
@@ -1239,9 +1485,15 @@ const PIECES_STORED: &str = "join-largest-piece-keeps-name";
 fn mark_as_saved(d: &mut Document, version: u32, applied: Option<&[String]>) {
     d.rounds_named_before |= DESIGN.predates_change(version, applied, ROUNDS_NAMED);
     mark_piece_names(d, version, applied);
+    mark_unstitch_names(d, version, applied);
+    tell_rebuilt_welds(d, version, applied);
     d.tangents_estimated = DESIGN.predates_change(version, applied, TANGENTS_EXACT);
     keep_mesh_parts_apart(d, version, applied);
+    keep_mesh_centres(d, version, applied);
     mark_sampled_sections(d, version, applied);
+    keep_numbered_pieces(d, version, applied);
+    renumber_profiles(d, version, applied);
+    keep_stitched_geometry_names(d, version);
     if DESIGN.predates_change(version, applied, CAPS_NAMED_BY_END) {
         crate::old_cap_names::mark(d);
     }
@@ -1250,23 +1502,49 @@ fn mark_as_saved(d: &mut Document, version: u32, applied: Option<&[String]>) {
 /// The change that has the copies of a pattern of a Combine keep the names they were saved with.
 const PATTERN_COPIES_NAMED: &str = "pattern-combine-names";
 
+/// The change since which a side merged from several sketch lines is named by them: see
+/// [`crate::Feature::guessed_side_names`].
+const SIDES_NAMED_BY_LINES: &str = "merged-side-names-by-their-lines";
+
+/// The change that rewrites a pick of a sketch's profile by its place, for a design saved while the
+/// profiles were listed in another order. Until then the design builds another region. Of designs
+/// up to format 88, [`renumber_profiles`] does it.
+const PICKS_FOLLOWED: &str = "tied-profiles-largest-first";
+
+/// The changes that say of a loft by which rules it was made: until then the design builds it in
+/// another shape.
+const LOFT_RULES_TOLD: [&str; 2] = ["loft-angle-by-normals", "loft-skin-rules"];
+
 /// The document of a design's text a step is about to evaluate, as the design will be once read:
 /// a design of format `version` with the changes `applied`, marked as reading marks it, with the
-/// one later step that names bodies done ([`PATTERN_COPIES_NAMED`]). Version 0, where none was
-/// told, marks nothing.
+/// later steps that change what is built done: the one that names bodies ([`PATTERN_COPIES_NAMED`]),
+/// those that tell a loft's rules ([`LOFT_RULES_TOLD`]) and the one that follows a pick of a profile by its place ([`PICKS_FOLLOWED`]). Version 0, where
+/// none was told, marks nothing.
 pub(crate) fn typed_for_upgrade(text: &str, version: u32, applied: Option<&[String]>) -> Result<Document> {
     if version == 0 {
         return typed(text);
     }
-    let mut named = None;
-    if DESIGN.predates_change(version, applied, PATTERN_COPIES_NAMED) {
+    let mut text = std::borrow::Cow::Borrowed(text);
+    for change in std::iter::once(PATTERN_COPIES_NAMED).chain(LOFT_RULES_TOLD).chain(std::iter::once(PICKS_FOLLOWED)) {
+        if !DESIGN.predates_change(version, applied, change) {
+            continue;
+        }
         let parts = FOLDED.iter().flat_map(|(_, parts)| *parts).chain(PENDING);
-        for (step, _) in parts.filter(|part| part.name == PATTERN_COPIES_NAMED).filter_map(|part| part.text_step) {
-            named = step(text, applied)?;
+        for (step, _) in parts.filter(|part| part.name == change).filter_map(|part| part.text_step) {
+            if let Some(done) = step(&text, applied)? {
+                text = done.into();
+            }
         }
     }
-    let mut d = typed(named.as_deref().unwrap_or(text))?;
+    let mut d = typed(&text)?;
     mark_as_saved(&mut d, version, applied);
+    // That change's own step comes after the steps that evaluate the design. Without its mark they would
+    // find none of the names saved for such a side, and leave each to be picked again (APP-199).
+    if DESIGN.predates_change(version, applied, SIDES_NAMED_BY_LINES) {
+        for f in &mut d.features {
+            f.guessed_side_names |= matches!(&f.kind, crate::FeatureKind::Sketch { sketch, .. } if !sketch.curves.is_empty());
+        }
+    }
     Ok(d)
 }
 
@@ -1280,9 +1558,51 @@ fn mark_piece_names(d: &mut Document, version: u32, applied: Option<&[String]>) 
     }
 }
 
+/// Record in `d`, when read from a format before [`UNSTITCH_NAMED`], the IDs of all Unstitch
+/// features without explicit face picks, so opening settles each active one once against the
+/// saved model and keeps suppressed or post-marker ones pending until brought back (#42831).
+fn mark_unstitch_names(d: &mut Document, version: u32, applied: Option<&[String]>) {
+    if DESIGN.predates_change(version, applied, UNSTITCH_NAMED) {
+        for f in &d.features {
+            if matches!(&f.kind, crate::FeatureKind::Unstitch { faces, .. } if faces.is_empty()) && !d.unstitch_names_unsettled.contains(&f.id) {
+                d.unstitch_names_unsettled.push(f.id);
+            }
+        }
+    }
+}
+
+/// The change since which a fillet's bead stops at a hole that leaves no room for its leg.
+const BEADS_STOP_AT_HOLES: &str = "weld-beads-stop-at-holes";
+
+/// Say of `d`, just read from a design from before then, that its welds can differ in size: their beads are
+/// built again as it opens. Only where it shows one: a suppressed weld has no bead, and one converted to
+/// bodies keeps those as they were saved.
+fn tell_rebuilt_welds(d: &mut Document, version: u32, applied: Option<&[String]>) {
+    if !DESIGN.predates_change(version, applied, BEADS_STOP_AT_HOLES) {
+        return;
+    }
+    let shown = |feature: u64| d.features.iter().any(|f| f.id == feature && !f.suppressed);
+    let converted = |weld: u64| d.weld_bodies.iter().any(|b| b.weld == weld && shown(b.feature));
+    if d.welds.iter().any(|w| !w.suppressed && !converted(w.id)) {
+        d.load_warnings.push("Welds were built again in this version and can differ in size. Check their sizes.".into());
+    }
+}
+
 /// The change since which a line or circle tangent to a free-form curve touches the exact curve: see
 /// [`Document::tangents_estimated`].
 pub(crate) const TANGENTS_EXACT: &str = "tangent-to-exact-freeform-curve";
+
+/// The first change of format 99 made after joint origins took a face's exact centre (#34711, which
+/// saved nothing and has no change of its own): 0.70.0 has both, 0.69.0 neither.
+const FACE_CENTRES_EXACT: &str = "import-closed-surface-models";
+
+/// Leave the joint origins of `d`, read from a file of format `version`, at the face centres the
+/// build that saved it had: see [`crate::joints::Assembly::keep_mesh_centres`].
+pub(crate) fn keep_mesh_centres(d: &mut Document, version: u32, applied: Option<&[String]>) {
+    if DESIGN.predates_change(version, applied, FACE_CENTRES_EXACT) {
+        d.assembly.keep_mesh_centres();
+    }
+}
 
 /// The last format change of 0.72.0, the release that began to unite parts of a mesh that run
 /// through each other in Convert Mesh (#37394). That changed no format of its own: a design without
@@ -1302,6 +1622,32 @@ fn keep_mesh_parts_apart(d: &mut Document, version: u32, applied: Option<&[Strin
     }
 }
 
+/// The change since which a body past [`crate::naming::MAX_DEPTH`] features is named from its history.
+const NAMED_PAST_LIMIT: &str = "names-past-400-features";
+
+/// Mark the features of `d`, just read from a design from before then, that can be past the limit
+/// (each feature adds one to the depth at most): the pieces they split a body into keep the names
+/// they were saved with ([`crate::Feature::numbered_piece_order`]).
+fn keep_numbered_pieces(d: &mut Document, version: u32, applied: Option<&[String]>) {
+    if DESIGN.predates_change(version, applied, NAMED_PAST_LIMIT) {
+        let past = d.features.iter_mut().skip(crate::naming::MAX_DEPTH - 1);
+        past.filter(|f| !matches!(f.kind, crate::FeatureKind::Sketch { .. })).for_each(|f| f.numbered_piece_order = true);
+    }
+}
+
+/// Mark every Stitch of `d`, just read from a design saved before #40540 (format 105 or older),
+/// so its stitched body keeps naming its faces from geometry ([`crate::Feature::geometry_face_names`],
+/// #44858). Designs saved by 0.77.0 (107) and later already hold history names and stay unmarked.
+fn keep_stitched_geometry_names(d: &mut Document, version: u32) {
+    if version <= 105 {
+        for f in &mut d.features {
+            if matches!(f.kind, crate::FeatureKind::Stitch { form_seam: None, .. }) {
+                f.geometry_face_names = true;
+            }
+        }
+    }
+}
+
 /// The change since which a section link says how it is read.
 const SECTIONS_READ_AS_MADE: &str = "sections-read-as-made";
 
@@ -1311,6 +1657,73 @@ fn mark_sampled_sections(d: &mut Document, version: u32, applied: Option<&[Strin
     if DESIGN.predates_change(version, applied, SECTIONS_READ_AS_MADE) {
         crate::project::mark_sampled_sections(d, version);
     }
+}
+
+/// The first change of 0.62.0 made after the areas of profiles were summed about a point of their
+/// loop (#29898), which saved nothing and has no change of its own.
+const PROFILES_LISTED_AS_NOW: &str = "extrude-to-sketch-point";
+
+/// Give each profile that a feature of `d` picks by its number the number it has today, for a design
+/// just read from before then: profiles of equal size could stand in another order in the list
+/// ([`solidcraft_sketch::profile_numbers_up_to_0_61`]), and the feature took the other one (#16276).
+fn renumber_profiles(d: &mut Document, version: u32, applied: Option<&[String]>) {
+    if !DESIGN.predates_change(version, applied, PROFILES_LISTED_AS_NOW) {
+        return;
+    }
+    fn by_number(pick: &crate::ProfileSel) -> bool {
+        match pick {
+            crate::ProfileSel::Indices { indices } => !indices.is_empty(),
+            crate::ProfileSel::Mixed { picks } => picks.iter().any(by_number),
+            _ => false,
+        }
+    }
+    fn renumber(pick: &mut crate::ProfileSel, now: &[usize]) {
+        match pick {
+            crate::ProfileSel::Indices { indices } => indices.iter_mut().for_each(|n| *n = now.get(*n).copied().unwrap_or(*n)),
+            crate::ProfileSel::Mixed { picks } => picks.iter_mut().for_each(|pick| renumber(pick, now)),
+            _ => {}
+        }
+    }
+    // `profile_sels_mut` leaves out thin extrudes, whose wall can follow the picked profiles' outline.
+    fn picks(kind: &mut crate::FeatureKind) -> Vec<(u64, &mut crate::ProfileSel)> {
+        match kind {
+            crate::FeatureKind::Extrude { sketch, profiles, thin: Some(_), .. } => vec![(sketch.0, profiles)],
+            kind => kind.profile_sels_mut(),
+        }
+    }
+    let mut picked = std::collections::BTreeSet::new();
+    for f in &mut d.features {
+        picked.extend(picks(&mut f.kind).into_iter().filter(|(_, pick)| by_number(pick)).map(|(sketch, _)| sketch));
+    }
+    let numbers: std::collections::BTreeMap<u64, Vec<usize>> = d
+        .features
+        .iter()
+        .filter(|f| picked.contains(&f.id))
+        .filter_map(|f| match &f.kind {
+            crate::FeatureKind::Sketch { sketch, .. } => Some((f.id, solidcraft_sketch::profile_numbers_up_to_0_61(sketch))),
+            _ => None,
+        })
+        .collect();
+    for (sketch, pick) in d.features.iter_mut().flat_map(|f| picks(&mut f.kind)) {
+        if let Some(now) = numbers.get(&sketch) {
+            renumber(pick, now);
+        }
+    }
+    let runs = d
+        .features
+        .iter()
+        .filter(|f| picked.contains(&f.id))
+        .filter_map(|f| match &f.kind {
+            crate::FeatureKind::Sketch { sketch, .. } => Some((f.id, crate::old_profile_places::unsure_runs(sketch, version))),
+            _ => None,
+        })
+        .collect();
+    let mut unsure = Vec::new();
+    for f in &mut d.features {
+        let id = f.id;
+        unsure.extend(crate::old_profile_places::unsure_picks(picks(&mut f.kind).into_iter().map(|(sketch, pick)| (id, sketch, &*pick)), &runs));
+    }
+    d.unsure_picks = unsure;
 }
 
 /// The change since which a two-sided extrude's caps are named by the end they close: see
@@ -1422,7 +1835,7 @@ pub(crate) fn decode(
     let legacy_wires = legacy_wire_spaces(&v, version);
     // What a step evaluated (rewriting numbered references) goes on to the design's first
     // evaluation, so opening it builds each feature once.
-    let (evaluated, told, mut drawings, pick_again) = crate::UpgradeEvaluation::upgrading_drawings(drawings, || upgrade(&mut v, version, applied))?;
+    let (evaluated, told, mut drawings, to_say) = crate::UpgradeEvaluation::upgrading_drawings(drawings, || upgrade(&mut v, version, applied))?;
     let in_container = drawings.split_off(own.min(drawings.len()));
     crate::render_resources::leave_container_drawings(in_container.into_iter().map(std::sync::Arc::new).collect());
     let unit_words = solidcraft_format::take_names(&mut v, UNIT_WORD_PARAMS, "design")?.unwrap_or_default();
@@ -1432,7 +1845,7 @@ pub(crate) fn decode(
     told.tell(&mut d);
     let mut d = finish_decode(d, drawings, legacy_wires, &unit_words, &recovered)?;
     d.upgrade_evaluation = evaluated;
-    d.load_warnings.extend(pick_again);
+    to_say.say(&mut d);
     Ok(d)
 }
 
@@ -2244,6 +2657,26 @@ mod tests {
         assert!(!report.not_understood.iter().any(|note| note.contains("Attached")), "{:?}", report.not_understood);
     }
 
+    /// A step that evaluates an older design reads the names its merged sides had then, as the opened
+    /// design does (APP-199); one of a design with that change saved in it reads the names of today.
+    #[test]
+    fn a_step_that_evaluates_a_design_names_merged_sides_as_it_was_saved() {
+        let sketch = |curves: serde_json::Value| {
+            serde_json::json!({"id": 1, "name": "S", "type": "sketch", "plane": {"type": "origin", "name": "XY"},
+                "sketch": {"constraints": [], "counters": {"l": 1}, "curves": curves,
+                    "points": [{"id": "origin", "pos": [0.0, 0.0], "fixed": true}, {"id": "l1.end", "pos": [5.0, 0.0], "fixed": false}]}})
+        };
+        let line = serde_json::json!([{"id": "l1", "type": "line", "a": 0, "b": 1, "construction": false}]);
+        let guessed = |curves: &serde_json::Value, applied: Option<&[String]>| {
+            let mut design = serde_json::to_value(Document::new("A")).unwrap();
+            design["features"] = serde_json::json!([sketch(curves.clone())]);
+            typed_for_upgrade(&design.to_string(), if applied.is_some() { FORMAT } else { 98 }, applied).unwrap().features[0].guessed_side_names
+        };
+        assert!(guessed(&line, None));
+        assert!(!guessed(&serde_json::json!([]), None), "a sketch of points makes no side");
+        assert!(!guessed(&line, Some(&pending_names())), "saved with today's names");
+    }
+
     /// A pending change that records that its step ran, in `trace`.
     fn traced(name: &'static str) -> Part {
         fn step_a(v: &mut Value) -> Result<()> {
@@ -2990,6 +3423,7 @@ mod tests {
             end_extension: None,
             k_factor: None,
             bend_allowance: None,
+            open_picks: Vec::new(),
         };
         let saved = |document: &Document| -> Value { serde_json::from_str(&document.to_json()).unwrap() };
         // A flange that follows the rule saves neither key, and a design of format 23 opens as it was.
@@ -3226,7 +3660,9 @@ mod tests {
                         to2_ref: None,
                         extend_to_face: false,
                         to_snapped_face: false,
+                        to_guessed_end: false,
                         to_next: false,
+                        profile_offset: None,
                     },
                     operation: Operation::NewBody,
                     targets: vec![],
@@ -3266,6 +3702,8 @@ mod tests {
         // And its To and From picks keep moving clear of the face's edges (`extrude-exact-object-pick`).
         old_kind["extent"]["pick_clamped"] = Value::Bool(true);
         old_kind["extent"]["from_curved_level"] = Value::Bool(true);
+        // And its end on a face goes on without a name of its own (`to-object-end-name`).
+        old_kind["extent"]["to_guessed_end"] = Value::Bool(true);
         for field in ["extent", "sketch", "operation", "profiles"] {
             assert_eq!(saved["features"][1][field], old_kind[field]);
         }
@@ -3621,6 +4059,7 @@ mod tests {
             constraint: None,
             center_faces: false,
             dynamics: Vec::new(),
+            reverse: false,
         });
         d.configs.columns = vec![Column::SuppressJoint(joint_id)];
         d.configs.rows = vec![
@@ -3717,10 +4156,13 @@ mod tests {
         for f in features.as_array_mut().into_iter().flatten() {
             f["kernel_piece_order"] = Value::Bool(true);
             f["least_face_piece_order"] = Value::Bool(true);
+            f["guessed_side_names"] = Value::Bool(true);
         }
         let params = legacy["params"].clone();
         let upgraded = read(&legacy.to_string()).unwrap();
-        d.features.iter_mut().for_each(|f| (f.shell_piece_order, f.kernel_piece_order, f.least_face_piece_order) = (true, true, true));
+        d.features
+            .iter_mut()
+            .for_each(|f| (f.shell_piece_order, f.kernel_piece_order, f.least_face_piece_order, f.guessed_side_names) = (true, true, true, true));
         assert_eq!(upgraded, d);
         let upgraded_json: Value = serde_json::from_str(&upgraded.to_json()).unwrap();
         assert_eq!(upgraded_json["features"], features);
@@ -4496,7 +4938,7 @@ mod tests {
         let component =
             |id: u64, parent: u64| crate::Component { id, name: if id == 1 { "Big".into() } else { "P".into() }, parent, ..Default::default() };
         let mut short = Document::new("two short of the cap");
-        short.components = vec![component(1, 0), component(2, 0), component(3, 0), component(4, 0)];
+        short.components = vec![component(1, 0), component(2, 0), component(3, 0), component(4, 0)].into();
         short.occurrences = (1..=99_998).map(|i| occurrence(10 + i, 1, 0, format!("Big:{i}"))).collect();
         short.next_id = 200_000;
         let mut full = short.clone();
@@ -4541,6 +4983,48 @@ mod tests {
         let expected: Vec<_> = (2..=1000u64).map(|k| (108_999 + k, k, 0, format!("P:{}", 8999 + k))).collect();
         assert_eq!(placed, expected);
         assert_eq!(d.next_id, 110_000);
+    }
+
+    /// Joint origins at a face's centre came from the face's mesh up to 0.69.0 (format 98) and are
+    /// exact from 0.70.0 (format 99): only those an older design holds are kept at the mesh's
+    /// centre, wherever the design has them, and a save keeps the mark (#39653).
+    #[test]
+    fn face_centre_origins_saved_before_format_99_keep_their_mesh_centre() {
+        use crate::joints::{Coupling, Snap};
+        use serde_json::json;
+
+        let centre = json!({"type": "face_center", "pick": [0, 0, 5], "face": "F1:top"});
+        let on = |snap: &Value| json!({"occurrence": 0, "snap": snap});
+        let wall = |name: &str| json!({"pick": [0, 0, 0], "face": name});
+        let between = json!({"type": "between_faces", "a": wall("F1:+x"), "b": wall("F1:-x"), "snap": centre});
+        let rim = json!({"type": "circle_center", "pick": [0, 0, 5], "face": "F1:side"});
+        let saved = |format: u32| {
+            edited(&Document::new("Joined"), |v| {
+                v["format"] = json!(format_string(format));
+                v.as_object_mut().unwrap().remove("format_pending");
+                v["assembly"] = json!({
+                    "joints": [{"id": 100, "name": "Seat", "kind": "rigid", "a": on(&centre), "b": on(&between)}],
+                    "origins": [{"name": "Middle", "origin": on(&centre)}, {"name": "Rim", "origin": on(&rim)}],
+                    "links": [{"a": 100, "b": 100, "ratio": 1.0, "coupling": {
+                        "type": "cam", "profile": {"type": "sketch", "sketch": 1}, "tip": on(&centre)}}]
+                });
+            })
+        };
+        let marked = |snap: &Snap| match snap {
+            Snap::FaceCenter { mesh_centre, .. } => *mesh_centre,
+            Snap::BetweenFaces { snap: Some(inner), .. } => matches!(**inner, Snap::FaceCenter { mesh_centre: true, .. }),
+            other => panic!("{other:?}"),
+        };
+        for (format, kept) in [(98, true), (99, false), (100, false)] {
+            let d = read(&saved(format)).unwrap_or_else(|e| panic!("format {format}: {e}"));
+            let asm = &d.assembly;
+            let Some(Coupling::Cam(cam)) = &asm.links[0].coupling else { panic!("the cam") };
+            let snaps = [&asm.joints[0].a.snap, &asm.joints[0].b.snap, &asm.origins[0].origin.snap, &cam.tip.as_ref().unwrap().snap];
+            assert_eq!(snaps.map(marked), [kept; 4], "format {format}");
+            assert!(matches!(asm.origins[1].origin.snap, Snap::CircleCenter { .. }));
+            assert_eq!(d.to_json().contains("mesh_centre"), kept, "format {format}: nothing is saved without the mark");
+            assert_eq!(read(&d.to_json()).unwrap().assembly, d.assembly, "format {format}: saved and opened again");
+        }
     }
 
     #[test]
@@ -4682,6 +5166,23 @@ mod tests {
         assert_eq!(serde_json::to_value(&k).unwrap(), new);
         let parallel: SweepOrientation = serde_json::from_value(serde_json::json!("parallel")).unwrap();
         assert_eq!(parallel, SweepOrientation::Parallel);
+        // Square to faces (#40204), with and without an angle.
+        for angle in [Some("30 deg"), None] {
+            let mut faces = serde_json::json!({"body": "Drum", "faces": [[10.0, 0.0, 5.0]]});
+            if let Some(a) = angle {
+                faces["angle"] = a.into();
+            }
+            for mut v in [
+                old.clone(),
+                serde_json::json!({"type": "sweep", "sketch": 1, "profiles": {"type": "all"}, "path_sketch": 2, "path": ["l1"], "operation": "new_body"}),
+            ] {
+                v["orientation"] = serde_json::json!({"faces": faces});
+                let k: FeatureKind = serde_json::from_value(v.clone()).unwrap();
+                let f = k.sweep_faces().unwrap();
+                assert_eq!((f.body.0.as_str(), f.angle.as_ref().map(|a| a.as_str())), ("Drum", angle));
+                assert_eq!(serde_json::to_value(&k).unwrap()["orientation"], v["orientation"]);
+            }
+        }
     }
 
     /// #37253: the open finds the pieces' names in the saved bodies of a design from before joins
@@ -4711,6 +5212,52 @@ mod tests {
         assert!(d.pieces_named_before, "saved unsettled");
         d.pieces_named_before = false;
         assert!(!d.to_json().contains("pieces_named_before"));
+    }
+
+    /// A design with welds saved before beads stopped at holes says once that they were built again:
+    /// saved by a release, or by a build without the change. Not one this build saved, and not where no
+    /// weld shows a bead: none in the design, a suppressed one, one converted to bodies.
+    #[test]
+    fn a_design_with_welds_from_before_beads_stopped_at_holes_says_they_were_built_again() {
+        let weld = |id: u64, suppressed: bool| serde_json::json!({"id": id, "number": id, "settings": crate::weld::WeldSettings::default(), "symbol": null, "suppressed": suppressed});
+        let block = |suppressed: bool| {
+            let mut d = Document::default();
+            let kind =
+                serde_json::json!({"type": "box", "corner": ["0", "0", "0"], "length": "1", "width": "1", "height": "1", "operation": "new_body"});
+            d.add_feature(serde_json::from_value(kind).unwrap(), None).unwrap();
+            let mut v: Value = serde_json::from_str(&d.to_json()).unwrap();
+            v["features"][0]["suppressed"] = suppressed.into();
+            v
+        };
+        let told = |welds: Value, converted: Option<bool>, format: Option<(u32, &[&str])>| {
+            let mut v = block(converted == Some(false));
+            v["welds"] = welds;
+            if converted.is_some() {
+                v["weld_bodies"] = serde_json::json!([{"weld": 1, "feature": v["features"][0]["id"]}]);
+            }
+            if let Some((format, pending)) = format {
+                v["format"] = format_string(format).into();
+                v.as_object_mut().unwrap().remove("format_pending");
+                if !pending.is_empty() {
+                    v["format_pending"] = pending.into();
+                }
+            }
+            let d = read(&v.to_string()).unwrap();
+            let told = |d: &Document| d.load_warnings.iter().filter(|w| w.contains("Welds were built again")).count();
+            assert_eq!(told(&read(&d.to_json()).unwrap()), 0, "saved again");
+            told(&d)
+        };
+        // (0.77.0's format, and the next one before the change was in it)
+        let before = || Some((107, &[][..]));
+        let shown = || serde_json::json!([weld(1, false)]);
+        assert_eq!(told(shown(), None, before()), 1, "saved by the last release");
+        assert_eq!(told(shown(), None, Some((108, &["closed-corner-picks"][..]))), 1, "saved by a build before the change");
+        assert_eq!(told(shown(), None, None), 0, "saved by this build");
+        assert_eq!(told(serde_json::json!([]), None, before()), 0, "no weld");
+        assert_eq!(told(serde_json::json!([weld(1, true)]), None, before()), 0, "a suppressed weld");
+        assert_eq!(told(shown(), Some(true), before()), 0, "a converted weld");
+        assert_eq!(told(shown(), Some(false), before()), 1, "a converted weld whose body is suppressed");
+        assert_eq!(told(serde_json::json!([weld(1, false), weld(2, false)]), Some(true), before()), 1, "one of two converted");
     }
 
     /// #36528: the open gives the steps on faces of rounds their names of today in a design from
@@ -4848,12 +5395,20 @@ mod tests {
         // `a_large_design_with_a_patterned_combine_saved_by_0_69_0_opens`).
         let on_text: Vec<&str> =
             FOLDED.iter().flat_map(|(_, parts)| *parts).chain(PENDING).filter(|p| p.text_step.is_some()).map(|p| p.name).collect();
-        // Test change: the port has five of its own. `edit-and-rebuild-loft-net` reads the steps before a net edit, so it can't go
+        // Test change: the port has eleven of its own. `edit-and-rebuild-loft-net` reads the steps before a net edit, so it can't go
         // feature by feature; it opens such a design in `former_names::tests::a_large_design_has_its_net_edits_on_a_loft_told`.
         // `chamfer-one-plane` opens one in
-        // `former_names::tests::a_large_design_has_its_chamfers_marked_by_who_saved_it`. The two that follow former numbers open such a
-        // design in `former_names::tests::a_large_design_has_its_former_numbers_followed`; the fifth
-        // leaves every design past format 88, so any the last release saved, before it builds any of it.
+        // `former_names::tests::a_large_design_has_its_chamfers_marked_by_who_saved_it`, and `draft-from-pull` in
+        // `former_names::tests::a_large_design_has_its_drafts_marked_by_who_saved_it`. The two that follow former numbers open such a
+        // design in `former_names::tests::a_large_design_has_its_former_numbers_followed`; the sixth
+        // leaves every design past format 88, so any the last release saved, before it builds any of it. The seventh, for designs
+        // test builds on scx saved, opens one in `former_names::tests::a_large_design_has_its_picks_by_place_followed`.
+        // The eighth, `delete-face-closed-in`, opens one in
+        // `former_names::tests::a_large_design_has_its_delete_faces_marked_by_the_model_saved_with_it`.
+        // The ninth, `offset-side-by-face-front`, opens one in
+        // `former_names::tests::a_large_design_has_its_offset_curves_sides_marked_by_who_saved_it`.
+        // The last two, `loft-angle-by-normals` and `loft-skin-rules`, open one in
+        // `former_names::tests::a_large_design_has_its_lofts_told_their_rules`.
         // They are pending here, so they come after all of main's: since 0.74.0 `pattern-combine-names` is in format 103.
         assert_eq!(
             on_text,
@@ -4861,10 +5416,15 @@ mod tests {
                 "patch-3d-loop-arc-names",
                 "pattern-combine-names",
                 "chamfer-one-plane",
+                "delete-face-closed-in",
+                "draft-from-pull",
                 "edit-and-rebuild-loft-net",
                 "exact-piece-numbers",
+                "loft-angle-by-normals",
+                "loft-skin-rules",
+                "offset-side-by-face-front",
                 "pole-edge-numbers",
-                "tied-profile-order"
+                "tied-profiles-largest-first"
             ],
             "rewrite features one by one instead, or open a large design in a test and name it here"
         );
@@ -5038,6 +5598,21 @@ mod tests {
         }]);
         let err_param = read(&bad_param.to_string()).unwrap_err().to_string();
         assert!(err_param.contains("out-of-order parameter keys"), "{err_param}");
+    }
+
+    /// A design file whose components each keep less than one `metadata` may take is refused when
+    /// together they take more than a design may (#43879).
+    #[test]
+    fn metadata_of_many_components_is_refused_past_one_budget() {
+        let metadata = format!(r#"{{"a.b":[{}]}}"#, vec![r#"{"a":1}"#; 100].join(","));
+        let design = |count: usize| {
+            let components: Vec<String> = (1..=count).map(|id| format!(r#"{{"id":{id},"name":"c{id}","metadata":{metadata}}}"#)).collect();
+            format!(r#"{{"format":"solidcraft/100","params":[],"features":[],"name":"m","components":[{}]}}"#, components.join(","))
+        };
+        assert_eq!(read_within(&design(10), 1 << 20).unwrap().components.len(), 10);
+        assert_eq!(read(&design(50)).unwrap().components.len(), 50);
+        let refused = read_within(&design(50), 1 << 20).unwrap_err().to_string();
+        assert!(refused.contains("memory budget"), "{refused}");
     }
 
     /// Component `metadata` and `links.<id>.inherited_metadata` follow the same rules as top-level

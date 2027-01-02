@@ -121,6 +121,18 @@ fn a_y_groove_gives_each_parts_chain_from_the_toe() {
     assert_eq!(after, before);
 }
 
+/// W203: a plain plate is told to hold a point without a cut; a point out of it, and any point of a
+/// plate with a step in it (not convex: the kernel's cut is asked), are not told so.
+#[test]
+fn a_plain_plate_holds_a_point_told_without_a_cut_w203convex() {
+    let plain = plate(&[(0.0, -8.0), (40.0, -8.0), (40.0, 0.0), (0.0, 0.0)]);
+    let stepped = plate(&[(0.0, -8.0), (40.0, -8.0), (40.0, -4.0), (20.0, -4.0), (20.0, 0.0), (0.0, 0.0)]);
+    let inside = [[1.0, -0.1, 1.0], [39.0, -7.9, 119.0]];
+    assert!(in_convex(&plain, &inside, zone()).unwrap());
+    assert!(!in_convex(&plain, &[inside[0], [41.0, -1.0, 1.0]], zone()).unwrap());
+    assert!(!in_convex(&stepped, &inside[..1], zone()).unwrap());
+}
+
 #[test]
 fn the_order_of_the_picks_changes_nothing() {
     let (parts, faces) = y_groove();
@@ -632,6 +644,32 @@ fn a_groove_weld_past_a_part_s_end_stops_there_with_a_note() {
         let Err(GrooveRefusal::SectionChanges { stretches }) = &got else { panic!("face {wall} alone: {:?}", got.map(|w| w.notes())) };
         assert!(matches!(stretches.as_slice(), [s] if (s.to - s.from - 60.0).abs() < 1e-6), "{stretches:?}");
     }
+}
+
+/// A part whose kernel does not give where its vertices lie has no known end: only the other part's
+/// reach is read.
+///
+/// Test change: a body on scx gives every vertex it has, so the part is one of a kernel that gives nothing.
+#[test]
+fn a_part_with_an_unread_vertex_has_no_known_end() {
+    use solidcraft_kernel::api::{BackendId, HeldBody};
+    #[derive(Debug)]
+    struct Unread;
+    impl HeldBody for Unread {
+        fn backend(&self) -> BackendId {
+            BackendId("unread")
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+    let (parts, faces) = y_groove_of(100.0);
+    let (l, r) = (pick(&parts[0], &faces[0]), pick(&parts[1], &faces[1]));
+    let joint = cut([&l, &r], [JointPart::Left, JointPart::Right], false, 1e-3).unwrap();
+    assert_eq!(joint.reach([&l, &r]).len(), 2);
+    let unread = Body::held(std::sync::Arc::new(Unread));
+    let r = GroovePick { part: &unread, ..r };
+    assert_eq!(joint.reach([&l, &r]).len(), 1);
 }
 
 /// An I groove whose left plate's wall steps back 1 at z = 60 (a gap of 1, then 2) on 8 mm

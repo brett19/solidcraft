@@ -27,7 +27,7 @@ thread_local! {
 /// stable number for the kind of failure (`kind`, 0 for a failure the operations decided
 /// themselves), the kernel routine that failed (`operation`, a module path; for kind 0, the name
 /// of the operations' error) and the kernel's class of the error (`class`: `refusal`, `defect`,
-/// `port_failure` or `unclassed`), copied from the kernel's code, never derived here.
+/// `unsupported` or `unclassed`), copied from the kernel's code, never derived here.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ErrorCode {
     pub call: String,
@@ -88,7 +88,7 @@ pub(crate) const fn scx_class(kind: scx_num::error::ErrorKind) -> solidcraft_ker
     use solidcraft_kernel_api::runtime::ErrorClass;
     match kind {
         ErrorKind::Refused => ErrorClass::Refusal,
-        ErrorKind::Unsupported => ErrorClass::PortFailure,
+        ErrorKind::Unsupported => ErrorClass::Unsupported,
         ErrorKind::Defect => ErrorClass::Defect,
         ErrorKind::Exhausted | ErrorKind::Cancelled => ErrorClass::Unclassed,
     }
@@ -174,6 +174,12 @@ pub(crate) fn remember(error: crate::KernelError, code: Option<ErrorCode>) -> cr
     error
 }
 
+/// A result refused because it is not a closed solid, told by its code's name.
+#[must_use]
+pub fn not_a_closed_solid(code: &ErrorCode) -> bool {
+    matches!(code.operation.as_str(), "NotClosed" | "NotSolid" | "not_closed" | "not_solid")
+}
+
 /// `error` kept with `code` ([`code_for`] gives it for `error`), a code read before the error was
 /// reworded and before other kernel calls failed after it: the code of the failure `error` tells
 /// of, in the application's words. With no code, no error keeps one by association (its text may
@@ -214,7 +220,7 @@ mod tests {
         for (class, name) in [
             (ErrorClass::Refusal, "refusal"),
             (ErrorClass::Defect, "defect"),
-            (ErrorClass::PortFailure, "port_failure"),
+            (ErrorClass::Unsupported, "unsupported"),
             (ErrorClass::Unclassed, "unclassed"),
         ] {
             let code = ErrorCode::from(FailureCode { call: "blend", kind: 6, operation: "blend::op", class, row: None });

@@ -23,8 +23,9 @@ use solidcraft_kernel as kernel;
 use super::{
     CachedEval, Change, ComponentDigests, Document, EvalCache, EvalKey, EvalValidationGuard, Feature, FeatureKind, FeatureResult, FrameBodies,
     IMPORT_HEALS, IMPORT_LAST, ImportDigests, ModelState, Primed, ReplayHistory, SourceStates, Value, absorb_sheet_cuts, append_warning, check_kept,
-    copy_instances, depth_digest, eval_feature, fingerprint, naming_feature, note_cut_cavity, note_cut_removed, note_join_apart, now, overlap,
-    own_copies, own_inputs, param_names, track_altered_sheets, with_named_face_points,
+    checked_contexts, copy_instances, depth_digest, edges_wide_note, eval_feature, faults_found, fingerprint, naming_feature, note_cut_cavity,
+    note_cut_removed, note_join_apart, now, overlap, own_copies, own_inputs, param_names, same_context_but_checks, track_altered_sheets,
+    undecided_note, with_named_face_points,
 };
 
 #[cfg(test)]
@@ -115,7 +116,14 @@ pub(super) fn available_cores() -> usize {
 
 /// Exact [`EvalKey::reads`] cache key for a non-empty [`FeatureKind::Import`] feature whose model
 /// before it gives `depth` ([`depth_digest`]: not 0 past the naming depth limit).
-fn import_reads_key(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, shared_ctx: u64, digests: &ImportDigests, depth: u64) -> u64 {
+pub(super) fn import_reads_key(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    f: &Feature,
+    shared_ctx: u64,
+    digests: &ImportDigests,
+    depth: u64,
+) -> u64 {
     let local = fingerprint(doc, 0, f, vals, false, digests) ^ depth;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     "import-reads".hash(&mut h);
@@ -174,6 +182,7 @@ pub(super) fn prefetch_imports(
     ctx: u64,
     previous_context: u64,
     shared_ctx: u64,
+    validation: kernel::Validation,
     no_cache: bool,
     limit: usize,
     cancelled: bool,
@@ -185,7 +194,7 @@ pub(super) fn prefetch_imports(
     if cores <= 1 {
         return PreparedImports::default();
     }
-    let same_ctx = previous_context == ctx;
+    let same_ctx = same_context_but_checks(previous_context, ctx, validation);
     // Whether the model before an import is past the naming depth limit is in the key it is
     // replayed by ([`depth_digest`]): read here from the model before it in the last evaluation,
     // where the timeline will most likely find it again. Past the limit (a model whose bodies were
@@ -199,7 +208,7 @@ pub(super) fn prefetch_imports(
         last.get(&id).and_then(|j| j.checked_sub(1)).and_then(|j| prev_results.get(j)).map_or(0, |r| depth_digest(&r.state))
     };
     let mut jobs: Vec<ImportJob> = Vec::new();
-    let mut by_digest: HashMap<(u8, u64, usize), Vec<usize>> = HashMap::new();
+    let mut by_digest: HashMap<(Option<kernel::StepReadAs>, u64, usize), Vec<usize>> = HashMap::new();
     let cache_guard = cache.lock().ok();
     for (i, f) in doc.features.iter().enumerate().take(limit) {
         if f.suppressed || subset_imports.contains(&f.id) {
@@ -227,23 +236,26 @@ pub(super) fn prefetch_imports(
             continue;
         }
         // An import's change is held for its feature outside the other changes
-        // ([`EvalCache::imports`]); the main loop finds it there, so look where it looks.
-        let reads_key = import_reads_key(doc, vals, f, shared_ctx, import_digests, depth_before(f.id));
-        if cache_guard.as_ref().is_some_and(|m| m.peek_change(reads_key).is_some()) {
+        // ([`EvalCache::imports`]); the main loop finds it there, so look where it looks: a live
+        // preview also takes the change of a mode that checks ([`checked_contexts`]), unless it is
+        // kept with an error: the timeline refuses that one and reads the file.
+        let depth = depth_before(f.id);
+        let held = |shared: u64, checked: bool| {
+            let reads_key = import_reads_key(doc, vals, f, shared, import_digests, depth);
+            cache_guard.as_ref().and_then(|m| m.peek_change(reads_key)).is_some_and(|c| !checked || c.error.is_none())
+        };
+        if held(shared_ctx, false) || checked_contexts(validation).any(|mode| held(shared_ctx ^ mode, true)) {
             continue;
         }
         let (bucket_key, payload) = match records {
             Some(r) => {
                 let d = import_digests.records_digest(f.id, r).unwrap_or(0);
-                ((1u8, d, r.bodies.len()), ImportPayload::Records { records: r.clone(), digest: d })
+                ((None, d, r.bodies.len()), ImportPayload::Records { records: r.clone(), digest: d })
             }
             None => {
                 let d = import_digests.get(f.id, step).unwrap_or(0);
                 let read_as = f.step_read_as();
-                let tag = 2 * u8::from(read_as.closed_surface_models)
-                    + 4 * u8::from(read_as.main_shapes_only)
-                    + 8 * u8::from(read_as.construction_left_out);
-                ((tag, d, step.len()), ImportPayload::Step { step: step.clone(), digest: d, read_as, saved: components })
+                ((Some(read_as), d, step.len()), ImportPayload::Step { step: step.clone(), digest: d, read_as, saved: components })
             }
         };
         let existing = by_digest.get(&bucket_key).and_then(|indices| indices.iter().copied().find(|&idx| jobs[idx].payload.same(&payload)));
@@ -393,7 +405,11 @@ pub(super) fn prefetch_components(
     // takes a relative change (`Feature::reads`): only the features before the first one can.
     let limit = doc.features.iter().take(limit).position(|f| !f.suppressed && f.kind.is_sheet()).unwrap_or(limit);
     // Find the earliest potentially cold feature index.
-    let same_ctx = previous_context == ctx;
+    // A live preview evaluates a copy of the design's model without the checks, so its context is
+    // never the one the results were made in, though the timeline takes them as they are: a
+    // preview must not take the whole design for cold. (Every chain was evaluated again beside
+    // each preview, and one with an import in it read the import's file again, #42602.)
+    let same_ctx = same_context_but_checks(previous_context, ctx, validation);
     let first_cold = if !same_ctx || prev_results.is_empty() {
         0
     } else {
@@ -561,12 +577,23 @@ fn eval_component_chain(
         // If `cache` already holds a reusable change for this step, advance our isolated state
         // without recomputing or perturbing `EvalCache::hits` so later cold steps in the same
         // component can still run in parallel.
-        let cached_change = if read.import {
-            // An import's change is held for its feature ([`EvalCache::imports`]).
-            cache.lock().ok().and_then(|m| m.peek_change(*reads_key).cloned())
-        } else {
-            key.relative.and_then(|k| cache.lock().ok().and_then(|m| m.changes.map.get(&k).map(|s| s.value.clone())))
+        let held = |key: &EvalKey| {
+            let (reads_key, read) = key.reads.as_ref()?;
+            let m = cache.lock().ok()?;
+            if read.import {
+                // An import's change is held for its feature ([`EvalCache::imports`]).
+                m.peek_change(*reads_key).cloned()
+            } else {
+                m.changes.map.get(&key.relative?).map(|s| s.value.clone())
+            }
         };
+        let cached_change = held(&key).or_else(|| {
+            // A live preview takes an import's from a mode that checks too, as the timeline does.
+            checked_contexts(validation).filter(|_| read.import).find_map(|mode| {
+                let checked = EvalKey::new(doc, vals, f, 0, ctx ^ mode, shared_ctx ^ mode, &state, import_digests, constructions, component_digests);
+                held(&checked).filter(|c| c.error.is_none())
+            })
+        });
         if let Some(c) = cached_change {
             let replayed = if read.import { state.with_change(&c.state, f.id) } else { state.with_relative(&c.state, f.id) };
             let Some(mut next) = replayed else { break };
@@ -574,6 +601,11 @@ fn eval_component_chain(
             stamp_local(doc, vals, &state, &mut next, f, stamp_key, envelopes, feature_component);
             state = Arc::new(next);
             continue;
+        }
+        // The timeline drops a repair it knows by its digest alone before it reads the file again,
+        // which changes this import's key and every one after it: nothing made here would be taken.
+        if read.import && import_digests.has_digest_only_heal(f.id) {
+            break;
         }
         let Ok(None) = with_named_face_points(doc, vals, &state, f) else {
             break;
@@ -619,8 +651,17 @@ fn eval_component_chain(
                     r
                 });
                 r.map_err(|e| kernel::KernelError::Failed(e.in_feature(&f.name).to_string()))?;
+                if let Some(n) = edges_wide_note(&state, &next, f) {
+                    append_warning(&mut warning, n.words());
+                }
                 if deferred {
-                    check_kept(&state, &next)?;
+                    if let Some(n) = undecided_note(check_kept(&state, &next)?) {
+                        append_warning(&mut warning, n.words());
+                    }
+                } else if validation != kernel::Validation::Off {
+                    for n in faults_found(&state, &next, f)? {
+                        append_warning(&mut warning, n.words());
+                    }
                 }
                 Ok(())
             });
@@ -686,6 +727,7 @@ fn eval_component_chain(
             lost_projections: None,
             typed_notes: None,
             refused_faces: None,
+            tries_cut: false,
             ms,
             state: change,
             unchecked: None,
@@ -784,6 +826,7 @@ mod tests {
                 sheet: false,
                 copy_of: None,
                 mesh: None,
+                own_form: None,
             }],
             vec![kernel::StepNode {
                 name: name.into(),

@@ -15,6 +15,12 @@ fn the_cache_key_covers_every_crate_the_model_is_computed_from() {
         let prefix = format!("{name} = {{ path = \"crates/");
         workspace.lines().find_map(|l| l.strip_prefix(prefix.as_str())?.split('"').next().map(str::to_string))
     };
+    // `cad-values = { path = "solidcore/crates/cad-values" }`: the folder of one outside `crates/` and `vendor/`, which is keyed whole.
+    let elsewhere = |name: &str| {
+        let prefix = format!("{name} = {{ path = \"");
+        let dir = workspace.lines().find_map(|l| l.strip_prefix(prefix.as_str())?.split('"').next())?;
+        (!["crates/", "vendor/", "../"].iter().any(|at| dir.starts_with(at))).then(|| dir.to_string())
+    };
     let keyed: Vec<&str> = env!("SOLIDCRAFT_EVALUATION_CRATES").split(',').collect();
     // The display crates are deliberately not keyed (see `EVALUATION_CRATES`): the cache holds
     // the kernel-encoded bodies and the placement shares, and the display plans are derived on
@@ -34,6 +40,13 @@ fn the_cache_key_covers_every_crate_the_model_is_computed_from() {
         );
         let mut built_with = false;
         for line in read(root.join("crates").join(&krate).join("Cargo.toml")).lines() {
+            // A crate of this repository outside `crates/` (scx lies beside it, and its epoch stands for it).
+            if built_with && let Some(dir) = line.split([' ', '.']).next().and_then(elsewhere) {
+                assert!(
+                    crate::evaluation_source_script::EVALUATION_OUTSIDE.contains(&dir.as_str()),
+                    "{dir} computes models: add it to EVALUATION_OUTSIDE in apps/solidcraft-cli/evaluation_source.rs"
+                );
+            }
             if line.starts_with('[') {
                 built_with = line.ends_with("dependencies]") && !line.contains("dev-dependencies");
             } else if built_with && let Some(dir) = line.split(" = ").next().filter(|n| n.starts_with("solidcraft-")).and_then(folder) {
@@ -73,6 +86,9 @@ fn evaluation_source_hashes_disk_tree_without_git() {
     }
     for f in build_script::EVALUATION_FILES {
         put(f, "// evaluation file\n");
+    }
+    for dir in build_script::EVALUATION_OUTSIDE {
+        put(&format!("{dir}/src/lib.rs"), "pub struct Point;\n");
     }
     put("vendor/winit/src/lib.rs", "pub fn window() {}\n");
     put("vendor/egui-wgpu/src/lib.rs", "pub fn ui_only() {}\n");
@@ -115,6 +131,7 @@ fn evaluation_source_hashes_disk_tree_without_git() {
         ("crates/doc/src/lib.rs", "pub const CRATE: &str = \"doc_v2\";\n".to_string(), "pub const CRATE: &str = \"doc\";\n".to_string()),
         ("crates/kernel/src/lib.rs", "pub const CRATE: &str = \"kernel2\";\n".into(), "pub const CRATE: &str = \"kernel\";\n".into()),
         (".cargo/config.toml", "[build]\nrustflags = [\"-C\", \"target-cpu=native\"]\n".into(), "// evaluation file\n".into()),
+        ("solidcore/crates/cad-values/src/lib.rs", "pub struct Point2;\n".into(), "pub struct Point;\n".into()),
         ("vendor/winit/src/lib.rs", "pub fn window_v2() {}\n".into(), "pub fn window() {}\n".into()),
         ("Cargo.lock", lock_v("0.41.0", "0.10.10"), lock_v("0.41.0", "0.10.9")),
         ("Cargo.toml", manifest_v("0.41.0", 2), manifest_v("0.41.0", 3)),
@@ -177,10 +194,14 @@ mod evaluation_scope {
         for krate in build_script::EVALUATION_CRATES {
             write(&root, &format!("crates/{krate}/src/lib.rs"), "pub fn x() {}\n");
         }
+        for dir in build_script::EVALUATION_OUTSIDE {
+            write(&root, &format!("{dir}/src/lib.rs"), "pub struct Point;\n");
+        }
         write(&root, "apps/solidcraft-cli/evaluation_source.rs", "pub fn stamp() {}\n");
         write(&root, "crates/viewport/src/lib.rs", "pub fn camera() {}\n");
         write(&root, "crates/render/src/lib.rs", "pub fn look() {}\n");
         write(&root, "crates/io/src/design/native_cache.rs", "pub fn y() {}\n");
+        write(&root, "crates/io/src/design/repeats.rs", "pub fn z() {}\n");
         write(&root, ".cargo/config.toml", "[build]\n");
         write(&root, "crates/kernel/tests/a.rs", "fn t() {}\n");
         write(&root, "vendor/README.md", "notes\n");
@@ -355,5 +376,149 @@ mod evaluation_scope {
         commit(&root, "kernel");
         assert_ne!(build_script::evaluation_source(&root).as_deref(), Some(clean.as_str()), "the kernel computes the bodies");
         let _ = fs::remove_dir_all(&root);
+    }
+}
+
+/// Which scx a build is made with (`scx_key` in `apps/solidcraft-cli/evaluation_source.rs`): what fixes
+/// the code of every scx crate, and nothing of the machine it is built on.
+#[cfg(not(target_arch = "wasm32"))]
+mod scx_key {
+    use crate::evaluation_source_script::scx_key;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
+    const SUM: [&str; 2] = ["aa11", "bb22"];
+
+    fn write(root: &Path, path: &str, text: &str) {
+        let p = root.join(path);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, text).unwrap();
+    }
+
+    /// `Cargo.lock` with these packages: name, version and the lines that say where it is from.
+    fn lock(packages: &[(&str, &str, String)]) -> String {
+        packages.iter().fold("version = 4\n".into(), |out, (n, v, from)| format!("{out}\n[[package]]\nname = \"{n}\"\nversion = \"{v}\"\n{from}"))
+    }
+
+    fn published(sum: &str) -> String {
+        format!("source = \"{REGISTRY}\"\nchecksum = \"{sum}\"\n")
+    }
+
+    /// A folder of this test's own, taken away when it ends.
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A workspace folder on two published scx crates.
+    fn workspace(name: &str) -> (Scratch, PathBuf) {
+        let dir = Scratch(std::env::temp_dir().join(format!("solidcraft-scx-key-{name}-{}", std::process::id())));
+        let _ = fs::remove_dir_all(&dir.0);
+        let root = dir.0.join("solidcraft");
+        write(&root, "Cargo.toml", "[workspace.dependencies]\nscx-num = \"=0.1.0\"\n\n[patch.crates-io]\n");
+        write(&root, "Cargo.lock", &lock(&[("scx-brep", "0.1.0", published(SUM[0])), ("scx-num", "0.1.0", published(SUM[1]))]));
+        (dir, root)
+    }
+
+    fn key(root: &Path) -> String {
+        scx_key(root, false).unwrap()
+    }
+
+    #[test]
+    fn it_changes_with_the_version_and_the_checksum_and_with_nothing_else() {
+        let (_dir, root) = workspace("one");
+        let base = key(&root);
+        let (version, digits) = base.split_once(' ').unwrap();
+        assert!(version == "0.1.0" && digits.len() == 32 && digits.bytes().all(|b| b.is_ascii_hexdigit()), "{base}");
+        // Another folder, another order, a Windows checkout and other dependencies: the same scx.
+        let (_other, elsewhere) = workspace("another-place");
+        assert_eq!(key(&elsewhere), base);
+        let serde = ("serde", "1.0.0", published("cc33"));
+        let mixed = lock(&[("scx-num", "0.1.0", published(SUM[1])), serde, ("scx-brep", "0.1.0", published(SUM[0]))]);
+        write(&root, "Cargo.lock", &mixed.replace('\n', "\r\n"));
+        assert_eq!(key(&root), base);
+        let mut seen = vec![base];
+        for changed in [
+            [("scx-brep", "0.1.0", published(SUM[0])), ("scx-num", "0.1.0", published("dd44"))],
+            [("scx-brep", "0.1.0", published(SUM[0])), ("scx-num", "0.1.1", published(SUM[1]))],
+            [("scx-brep", "0.1.0", published(SUM[0])), ("scx-nurbs", "0.1.0", published(SUM[1]))],
+            [("scx-brep", "0.1.0", published(SUM[0])), ("scx-num", "0.1.0", "source = \"git+https://example.org/scx?rev=1#0a0a\"\n".into())],
+            [("scx-brep", "0.1.0", published(SUM[0])), ("scx-num", "0.1.0", "source = \"git+https://example.org/scx?rev=1#0b0b\"\n".into())],
+        ] {
+            write(&root, "Cargo.lock", &lock(&changed));
+            let now = key(&root);
+            assert!(!seen.contains(&now), "{changed:?}: {now}");
+            seen.push(now);
+        }
+        assert!(seen.last().unwrap().starts_with("0.1.0+git "), "{seen:?}");
+    }
+
+    /// A crate patched in from a checkout is known by its code: the same wherever the checkout is, and
+    /// another one for an edit to it or to the workspace manifest its own takes its settings from.
+    #[test]
+    fn a_patched_crate_is_known_by_what_is_in_its_folder() {
+        let (dir, root) = workspace("patched");
+        let published_key = key(&root);
+        let on = |checkout: &str| {
+            let source = dir.0.join(checkout);
+            write(&source, "Cargo.toml", "[workspace.package]\nversion = \"0.1.0\"\n");
+            for krate in ["scx-num", "scx-brep"] {
+                write(&source, &format!("crates/{krate}/Cargo.toml"), &format!("[package]\nname = \"{krate}\"\n"));
+                write(&source, &format!("crates/{krate}/src/lib.rs"), "pub fn f() -> f64 { 1.0 }\n");
+            }
+            let entry = |n: &str| format!("{n} = {{ path = \"../{checkout}/crates/{n}\" }}\n");
+            write(&root, "Cargo.toml", &format!("[patch.crates-io]\n{}{}\n[profile.dev]\n", entry("scx-brep"), entry("scx-num")));
+            write(&root, "Cargo.lock", &lock(&[("scx-brep", "0.1.0", String::new()), ("scx-num", "0.1.0", String::new())]));
+            key(&root)
+        };
+        let base = on("scx");
+        assert!(base.starts_with("0.1.0+patched ") && base != published_key, "{base}");
+        assert_eq!(on("elsewhere"), base, "the folder's own place is not in it");
+        assert_eq!(on("scx"), base);
+        let source = dir.0.join("scx");
+        write(&source, "crates/scx-num/src/lib.rs", "/// One.\npub fn f() -> f64 { 1.0 }\n");
+        write(&source, "crates/scx-num/tests/t.rs", "#[test]\nfn t() {}\n");
+        assert_eq!(key(&root), base, "a comment and a test compute nothing");
+        write(&source, "crates/scx-num/src/lib.rs", "pub fn f() -> f64 { 2.0 }\n");
+        let edited = key(&root);
+        assert_ne!(edited, base);
+        write(&source, "crates/scx-num/src/new.rs", "pub fn g() {}\n");
+        let added = key(&root);
+        assert!(added != edited && added != base);
+        write(&source, "Cargo.toml", "[workspace.package]\nversion = \"0.1.0\"\nedition = \"2027\"\n");
+        assert_ne!(key(&root), added);
+    }
+
+    /// Whatever cannot be read says why, and gives no key at all.
+    #[test]
+    fn what_cannot_be_read_gives_no_key() {
+        let (_dir, root) = workspace("unread");
+        let refused = |why: &str| {
+            let e = scx_key(&root, false).unwrap_err();
+            assert!(e.contains(why), "{e}");
+        };
+        write(&root, "Cargo.lock", &lock(&[("scx-num", "0.1.0", format!("source = \"{REGISTRY}\"\n"))]));
+        refused("scx-num has no checksum");
+        write(&root, "Cargo.lock", &lock(&[("scx-num", "0.1.0", "source = \"git+https://example.org/scx\"\n".into())]));
+        refused("scx-num has no commit");
+        write(&root, "Cargo.lock", &lock(&[("scx-num", "0.1.0", String::new())]));
+        refused("[patch.crates-io]");
+        write(&root, "Cargo.toml", "[patch.crates-io]\nscx-num = { path = \"../not-there\" }\n");
+        refused("not-there cannot be read");
+        write(&root, "Cargo.lock", &lock(&[("serde", "1.0.0", published(SUM[0]))]));
+        refused("names no scx crate");
+        fs::remove_file(root.join("Cargo.lock")).unwrap();
+        refused("Cargo.lock");
+    }
+
+    /// This program's own key: known, and what this workspace's `Cargo.lock` gives.
+    #[test]
+    fn this_program_knows_its_scx() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert_ne!(crate::SCX_KEY, "unknown");
+        assert_eq!(key(&root), crate::SCX_KEY);
     }
 }

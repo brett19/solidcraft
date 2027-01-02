@@ -2,12 +2,12 @@
 //! such as an edge, a round face's axis, a sketch line or a construction axis (#10998).
 use std::sync::Arc;
 
-use solidcraft_math::mass;
-use solidcraft_values::Vec3;
 use serde_json::{Map, Value, json};
 use solidcraft_doc::construct::{self, ConstructGeom, DatumItem, DatumRef, GeoRef};
 use solidcraft_doc::{DocError, FeatureKind, Mat, ModelState, apply_point, apply_vector, mat_inverse, mat_mul};
 use solidcraft_geom::inertia::{self, Tensor3};
+use solidcraft_math::mass;
+use solidcraft_values::Vec3;
 
 use crate::cmd::construct::{GeoForm, GeoFormError, construction_feature, geo_form, is_model_axis, is_sketch_curve_ref, stored_axis_key};
 use crate::params::{bad, vec3};

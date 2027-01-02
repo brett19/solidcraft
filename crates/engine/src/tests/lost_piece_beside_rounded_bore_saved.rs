@@ -7,14 +7,17 @@ fn volumes(s: &mut Session) -> Vec<(String, f64)> {
     m["bodies"].as_array().unwrap().iter().map(|b| (b["name"].as_str().unwrap().to_string(), b["volume_mm3"].as_f64().unwrap())).collect()
 }
 
-/// Whether `op` of `A` and `B` gives one body of `want` mm3, or is refused with the design left as
-/// it was: never another volume without a message.
-fn right_or_refused(s: &mut Session, op: &str, want: f64) {
+/// Whether `op` of `A` and `B` gives `want` mm3 in at most `most` bodies, or is refused with the
+/// design left as it was: never another volume without a message.
+fn right_or_refused(s: &mut Session, op: &str, want: f64, most: usize) {
     let before = volumes(s);
     let done = s.execute("solid.combine", &json!({"target": "A", "tools": ["B"], "operation": op}));
     let after = volumes(s);
     match done {
-        Ok(_) => assert!(after.len() == 1 && (after[0].1 - want).abs() < 1e-5, "{op}: {after:?}, not {want}"),
+        Ok(_) => {
+            let sum: f64 = after.iter().map(|(_, v)| v).sum();
+            assert!((1..=most).contains(&after.len()) && (sum - want).abs() < 1e-5, "{op}: {after:?}, not {want}");
+        }
         Err(e) => {
             assert_eq!(after, before, "{op}: the design is as it was: {e}");
             assert!(e.to_string().contains("a separate piece of one body was put on the wrong side"), "{op}: says what is wrong: {e}");
@@ -53,10 +56,12 @@ fn an_intersection_beside_a_rounded_bore_never_loses_a_piece() {
 
 /// The same with a bore of radius 12 rounded by 1.541 and a box side 1.5e-7 past its wall. The
 /// intersection kept 39.402 of 216.818147621 and the cut left 18848.539 for 18671.123700403 (both
-/// worked out by integrating the exact sections), each without a message.
+/// worked out by integrating the exact sections), each without a message. All that holds the
+/// intersection's two pieces together is a web over the bore's nearest point, 1.5e-7 thick: far
+/// under the tolerance, where one body and two are both right and only their sum tells.
 #[test]
 fn a_cut_and_an_intersection_past_a_rounded_bore_never_lose_a_piece() {
-    for (op, want) in [("cut", 18671.123700403), ("intersect", 216.818147621)] {
+    for (op, want, most) in [("cut", 18671.123700403, 1), ("intersect", 216.818147621, 2)] {
         let mut s = Session::default();
         run(&mut s, "solid.cylinder", json!({"base": [0, 0, 0], "axis": "Z", "radius": 19.06675507115564, "height": 27.5, "body_name": "A"}));
         run(&mut s, "solid.cylinder", json!({"base": [0, 0, -5], "axis": "Z", "radius": 12, "height": 37.5, "operation": "cut", "targets": ["A"]}));
@@ -67,7 +72,7 @@ fn a_cut_and_an_intersection_past_a_rounded_bore_never_lose_a_piece() {
         run(&mut s, "sketch.line", json!({"points": [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]}));
         run(&mut s, "sketch.finish", json!({}));
         run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 11.78622262607983, "operation": "new", "body_name": "B"}));
-        right_or_refused(&mut s, op, want);
+        right_or_refused(&mut s, op, want, most);
     }
 }
 
@@ -91,8 +96,8 @@ fn a_cut_whose_edges_run_over_each_other_is_not_refused() {
 /// CLI with the one piece it kept. Opened, that is shown and kept, and the rebuild adds the piece
 /// that was lost and says so.
 ///
-/// Test change (r45, behaviour decision 97): scx builds both pieces, so the step does not fail. The saved
-/// piece is kept with the words that it could not be verified, and Undo shows the rebuild, whole.
+/// The saved piece can't be verified here, so it is kept with those words, and Undo shows the rebuild,
+/// whole. The lost piece is shown beside it all the same, as `main` does (decision 247).
 #[test]
 fn an_intersection_0_71_0_saved_with_a_lost_piece_is_shown_as_saved_and_reported() {
     let saved = 207.55407385067633;
@@ -104,6 +109,9 @@ fn an_intersection_0_71_0_saved_with_a_lost_piece_is_shown_as_saved_and_reported
     let said = s.settle_recheck(true).join(" ");
     let kept = volumes(&mut s);
     assert!(kept.iter().any(|(_, v)| (v - saved).abs() < 1e-6), "the saved body is kept: {kept:?}, {said}");
+    let sum: f64 = kept.iter().map(|(_, v)| v).sum();
+    assert!(kept.len() == 2 && (sum - 354.256211008).abs() < 1e-5, "the lost piece is there: {kept:?}, {said}");
+    assert!(said.contains("A (1) (146.702 mm³) was not in the design when it was saved"), "{said} | {kept:?}");
     assert!(said.contains("Kept A Saved Model") && said.contains("could not be verified") && said.contains("Undo shows the rebuild"), "{said}");
     run(&mut s, "edit.undo", json!({}));
     let rebuilt = volumes(&mut s);
@@ -289,4 +297,28 @@ fn boxes_that_all_but_touch_a_rounded_bore_never_lose_a_piece() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `gap-of-a-plate-cut-free-0.74.0.sc`: a plate of 100 by 50, 1 mm thick, joined to a slab 1 mm thick
+/// under all of it. The plate has two groups of four holes of radius 5 that touch round a gap of
+/// 100 - 25 pi mm² each. The slab under the left half is then cut away, which leaves the left gap a
+/// piece of its own. 0.74.0 lost both gaps, so the body comes out differently and is kept as saved.
+/// The left gap shares no material with it: it is shown and said, though another step made the body.
+#[test]
+fn a_gap_0_74_0_lost_and_a_later_cut_frees_is_shown_beside_the_kept_plate() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/gap-of-a-plate-cut-free-0.74.0.sc");
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    let gap = 100.0 - 25.0 * std::f64::consts::PI;
+    let saved = 7500.0 - 200.0 * std::f64::consts::PI - 2.0 * gap;
+    run(&mut s, "doc.open", json!({ "path": path }));
+    let shown = volumes(&mut s);
+    assert!(shown.len() == 1 && (shown[0].1 - saved).abs() < 1e-6, "shown as 0.74.0 saved it: {shown:?}, not {saved}");
+    let said = s.settle_recheck(true).join(" ");
+    let mut kept: Vec<f64> = volumes(&mut s).into_iter().map(|(_, v)| v).collect();
+    kept.sort_by(f64::total_cmp);
+    assert!(kept.len() == 2 && (kept[0] - gap).abs() < 1e-6 && (kept[1] - saved).abs() < 1e-6, "{kept:?}: {said}");
+    assert!(said.contains("A came out differently") && said.contains("A (1) (21.460 mm³) was not in the design when it was saved"), "{said}");
+    run(&mut s, "edit.undo", json!({}));
+    let rebuilt: f64 = volumes(&mut s).iter().map(|(_, v)| v).sum();
+    assert!((rebuilt - (saved + 2.0 * gap)).abs() < 1e-6, "both gaps: {rebuilt}");
 }

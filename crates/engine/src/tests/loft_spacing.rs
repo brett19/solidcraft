@@ -209,11 +209,35 @@ fn a_loft_angle_0_69_0_refused_between_circles_builds_when_opened() {
     run(&mut s, "doc.open", json!({"path": path}));
     assert!((volume(&mut s) - 8000.0).abs() < 1e-6, "shown as saved: {}", volume(&mut s));
     let said = s.settle_recheck(true).join(" ");
-    assert!(said.contains("came out differently"), "{said}");
+    crate::tests::rebuilt_then_undone(&mut s, &said, "Block");
     assert!((volume(&mut s) - 8000.0).abs() < 1e-6, "kept as saved: {}", volume(&mut s));
-    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "edit.redo", json!({}));
     assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
     assert!((volume(&mut s) - (8000.0 + 2249.316941337)).abs() < 1e-3, "rebuilt: {}", volume(&mut s));
+}
+
+/// #38677: `loft-through-its-axis-0.72.0.sc`, saved by SolidCraft 0.72.0: circles of radius 8, 3 and 4
+/// about the z axis at 0, 10 and 12, lofted with a g3 end. The wall that meets that end runs its radius
+/// through 0 between the last two circles, so it passes through its own axis; 0.72.0 built it without a
+/// word, with 9861.150196 mm3 (its own number: no solid has this shape).
+///
+/// A new loft of these circles is refused. A saved one keeps its old end speeds, so the design opens
+/// as saved, nothing is said, and it rebuilds to the same body.
+#[test]
+fn a_loft_through_its_own_axis_saved_by_0_72_0_opens_as_saved() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/loft-through-its-axis-0.72.0.sc");
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    let saved = 9861.150196360668;
+    run(&mut s, "doc.open", json!({"path": path}));
+    let shown = volume(&mut s);
+    assert!(rel(shown, saved) < 1e-9, "shown as saved: {shown}");
+    let said = s.settle_recheck(true).join(" ");
+    assert!(!said.contains("came out differently"), "{said}");
+    assert!(s.kept_as_saved().is_empty(), "no saved body is kept in its place");
+    let mut again = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+    assert!(again.model.results.iter().all(|r| r.error.is_none()), "{:?}", again.model.results);
+    let rebuilt = volume(&mut again);
+    assert!(rel(rebuilt, saved) < 1e-9, "rebuilt: {rebuilt}");
 }
 
 /// Both fixtures were written by the release CLI of the version in their name: the two
@@ -272,9 +296,6 @@ fn a_railed_loft_saved_by_0_71_0_says_it_came_out_differently() {
 /// A point at the distance `r` from the axis sweeps a triangle of area `r²/2`, so the volume is
 /// the section's first moment about the axis: `48 (40 − 3)` for the block and
 /// `8π (40 + 16/(3π))` for the half disc.
-///
-/// Test change (decision 97): the saved loft's walls cross, so the message says too that its shape could not
-/// be verified, and "Undo shows the rebuild." where main says "Undo shows the rebuilt one".
 #[test]
 fn a_quarter_turn_loft_saved_by_0_75_0_is_said_and_made_again() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/loft-quarter-turn-half-disc-0.75.0.sc");
@@ -283,10 +304,106 @@ fn a_quarter_turn_loft_saved_by_0_75_0_is_said_and_made_again() {
     let saved = volume(&mut opened);
     assert!((saved - 931.8711).abs() < 1e-3, "as 0.75.0 saved it: {saved}");
     let said = opened.settle_recheck(true).join(" ");
-    assert!(said.contains("Elbow came out differently") && said.contains("Undo shows the rebuild."), "{said}");
+    assert!(said.contains("Elbow came out differently") && said.contains("Undo shows the rebuilt one"), "{said}");
     assert!((volume(&mut opened) - saved).abs() < 1e-6, "kept as 0.75.0 saved it");
     run(&mut opened, "edit.undo", json!({}));
     let expected = 48.0 * 37.0 + 8.0 * PI * 40.0 + 128.0 / 3.0;
     let rebuilt = volume(&mut opened);
     assert!((rebuilt - expected).abs() < 1e-4, "{rebuilt} against {expected}");
+}
+
+/// Lofts with end angles of 15 and 30 degrees (the first 0 in `circles` and `square`), each written by
+/// the release CLI of the version in its name: a square of 20 with its sides bowed in by arcs of radius
+/// 26 and a circle of radius 5 at 20 above it (`bowed-square`), with a third section, a circle of radius
+/// 8 at 35 (`three`), a circle of radius 10 or a plain square in the first one's place.
+fn angled_loft_saved_by(version: &str, name: &str) -> Session {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("src/tests/fixtures/loft-angle-{name}-{version}.sc"));
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    run(&mut s, "doc.open", json!({"path": path}));
+    s
+}
+
+/// How the loft of `s` is marked: held all along its ends, and by solidcore's rule since 0.72.0.
+fn angle_marks(s: &Session) -> [bool; 2] {
+    let solidcraft_doc::FeatureKind::Loft { angle_along_end, angle_by_normals, .. } = s.doc.find_feature("Loft").unwrap().kind else {
+        panic!("a loft")
+    };
+    [angle_along_end, angle_by_normals]
+}
+
+/// A loft with an end angle that solidcore saved is rebuilt in the shape it was saved with, by the
+/// rule of its release: 0.72.0 and later turn the control points off an arc by the normal's control
+/// vector, 0.70.0 by the unit normal, which is up to 6.9 % of the volume apart. Saved again here it
+/// keeps its rule.
+///
+/// "three" of 0.72.1 fails until scx spaces a loft with an end angle by its curves (scx #4009): it holds the
+/// angles by the same rule, but places the middle section by the control points, at 0.577618784 and not at
+/// 0.577617825. By hand that is 5513.317887 and 5513.323552 mm³, as scx and solidcore build it.
+#[test]
+fn a_loft_solidcore_saved_with_an_end_angle_rebuilds_as_it_was() {
+    for (version, name, by_normals) in [
+        ("0.72.1", "bowed-square", true),
+        ("0.72.1", "circles", true),
+        ("0.72.1", "square", true),
+        ("0.72.1", "three", true),
+        ("0.70.0", "three", false),
+    ] {
+        let what = format!("{name}, {version}");
+        let mut opened = angled_loft_saved_by(version, name);
+        let saved = volume(&mut opened);
+        assert_eq!(angle_marks(&opened), [false, by_normals], "{what}");
+        let said = opened.settle_recheck(true).join(" ");
+        assert!(!said.contains("came out differently"), "{what}: {said}");
+        assert!(opened.kept_as_saved().is_empty(), "{what}: no saved body is kept in its place");
+        let mut again = Session::new(solidcraft_doc::Document::from_json(&opened.doc.to_json()).unwrap());
+        assert_eq!(angle_marks(&again), [false, by_normals], "{what}");
+        let rebuilt = volume(&mut again);
+        assert!(rel(rebuilt, saved) < 1e-9, "{what}: rebuilt {rebuilt}, saved {saved}");
+    }
+}
+
+/// An edit keeps solidcore's rule, until it asks for the angle to be held all along the end.
+#[test]
+fn an_edit_keeps_the_angle_rule_of_a_loft_solidcore_saved() {
+    let mut s = angled_loft_saved_by("0.72.1", "bowed-square");
+    let saved = volume(&mut s);
+    let sections = json!([{"sketch": "A"}, {"sketch": "B"}]);
+    let redefine = |s: &mut Session, angle: f64, along: Value| {
+        let params = json!({"sections": sections, "leave": [{"angle": angle}, {"angle": 30}], "operation": "new", "body_name": "P", "name": "Loft",
+            "angle_along_end": along});
+        run(s, "timeline.redefine", json!({"feature": "Loft", "command": "solid.loft", "params": params}));
+    };
+    for angle in [16.0, 15.0] {
+        redefine(&mut s, angle, Value::Null);
+        assert_eq!(angle_marks(&s), [false, true], "{angle}");
+    }
+    assert!(rel(volume(&mut s), saved) < 1e-9, "{} for {saved}", volume(&mut s));
+    redefine(&mut s, 15.0, json!(true));
+    assert_eq!(angle_marks(&s), [true, false]);
+}
+
+/// `loft-rails-pass-each-other-0.75.0.sc` was saved by SolidCraft 0.75.0 (`solidcraft-cli run --save`):
+/// two squares of 20, 40 apart, one guide rail up a corner and the other from the next corner to
+/// beyond the first. Two thirds of the way up both guide the same point of the section, whose scale
+/// has no value there; the release stepped past that height and made a solid of 306,521.936 mm³, where
+/// the plain loft has 16,000. It opens as saved, the loft says why it is refused, and the
+/// solid stays until Undo shows the rebuild.
+#[test]
+fn a_loft_whose_rails_pass_each_other_saved_by_0_75_0_reopens_to_its_refusal() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/loft-rails-pass-each-other-0.75.0.sc");
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    let error = |s: &Session| {
+        let id = s.doc.find_feature("Loft1").unwrap().id;
+        s.model.results.iter().find(|r| r.id == id).and_then(|r| r.error.clone())
+    };
+    let refused = |e: Option<String>| e.is_some_and(|e| e.contains("pass each other between sections 1 and 2"));
+    run(&mut s, "doc.open", json!({"path": path}));
+    assert_eq!(error(&s), None, "0.75.0 built it");
+    let saved = volume(&mut s);
+    assert!((saved - 306_521.936).abs() < 1e-2, "shown as 0.75.0 saved it: {saved}");
+    s.settle_recheck(true);
+    assert!(refused(error(&s)), "{:?}", error(&s));
+    assert!((volume(&mut s) - saved).abs() < 1e-6, "kept as saved");
+    run(&mut s, "edit.undo", json!({}));
+    assert!(refused(error(&s)), "{:?}", error(&s));
 }

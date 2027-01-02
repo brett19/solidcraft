@@ -4,12 +4,12 @@
 
 use std::f64::consts::TAU;
 
-use solidcraft_math::det::DetMath;
-use solidcraft_values::{Loop2, Plane, Region2, Vec2};
 use solidcraft_geom::prelude::*;
-use solidcraft_kernel_api::Rigor;
 use solidcraft_kernel::rigor::{with_rigor, within_retry};
 use solidcraft_kernel::{Body, BoolOp, boolean, extrude, loft, measure, shell};
+use solidcraft_kernel_api::Rigor;
+use solidcraft_math::det::DetMath;
+use solidcraft_values::{Loop2, Plane, Region2, Vec2};
 
 /// Points round a section.
 const ROUND: usize = 4000;

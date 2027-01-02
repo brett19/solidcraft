@@ -5,9 +5,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use solidcraft_math::det::DetMath;
 use serde_json::{Value, json};
 use solidcraft_doc::FeatureKind;
+use solidcraft_math::det::DetMath;
 
 use crate::Session;
 
@@ -550,20 +550,9 @@ fn made_between(s: &mut Session, body: &str, sections: &[(f64, [f64; 2])], area:
 }
 
 /// The old spacing is taken only for a solid that has its sections. Through these circles and
-/// ellipses (radii and heights in mm) neither gives one. The new one's has no volume, which its
-/// measure says, and it stays: walls straight between the sections hold 29917 mm3, while what
-/// 0.69.0 made measured 5615 mm3 and had the middle of no inner section inside it.
-///
-/// Test change (r45): decision 131. The new spacing's loft is refused by name instead of kept with no
-/// volume, because its wall passes through itself. Drawn along x and along y as natural cubic
-/// splines through the sections' half axes, spaced by their distances (the mean of the two), the
-/// wall climbs over the fourth section's rim, comes back down below its plane and has to cross
-/// its own way up to reach the last section: at radius 19.70, height 25.89 along x and at radius
-/// 16.26, height 26.15 along y.
-///
-/// Main (#38194, #38783) now makes the wall again here, between the sizes its sections give
-/// ([`made_between`]); scx still refuses it by name (PF10470), which the assertion below keeps until
-/// it makes such a wall.
+/// ellipses (radii and heights in mm) neither gives one: the new one's has no volume, and what
+/// 0.69.0 made measured 5615 mm3 and had the middle of no inner section inside it. The wall is
+/// made again instead (#38194).
 #[test]
 fn a_solid_that_misses_its_sections_is_not_taken_instead() {
     let mut s = crate::session();
@@ -573,7 +562,9 @@ fn a_solid_that_misses_its_sections_is_not_taken_instead() {
         (24.689454516540565, 49.91066677196755, None),
         (26.618747174817408, 9.75027445186738, None),
     ]);
+    let mut sizes = vec![];
     for (i, (z, major, minor)) in rounds.enumerate() {
+        sizes.push((z, [major, minor.unwrap_or(major)]));
         let name = format!("Round{i}");
         run(&mut s, "sketch.create", json!({"name": name, "plane": {"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}));
         match minor {
@@ -583,17 +574,16 @@ fn a_solid_that_misses_its_sections_is_not_taken_instead() {
         run(&mut s, "sketch.finish", json!({}));
         picked.push(json!({"sketch": name}));
     }
-    let made = s.execute("solid.loft", &json!({"sections": picked, "body_name": "Pinched"}));
-    assert!(made.as_ref().is_err_and(|e| e.to_string().contains("wall would come back through")), "{made:?}");
-    assert!(s.world_state().unwrap().body("Pinched").is_none(), "nothing is made");
+    run(&mut s, "solid.loft", json!({"sections": picked, "body_name": "Pinched"}));
+    made_between(&mut s, "Pinched", &sizes, |[a, b]| std::f64::consts::PI * a * b);
 }
 
 /// Nor is a solid taken whose walls pass through each other: between these three arcs closed by
 /// their chords (heights in mm) 0.69.0 made one of 660.78 mm3 whose halves, cut at its middle
 /// height, did not add up to it. The new spacing refuses it because its walls cross.
 ///
-/// Test change (r45): decision 131. The loft is still refused and no other solid is taken, in
-/// decision 131's words for a segment whose arc and chord run into each other.
+/// Test change (decision 304): main refuses it. scx 0.10.0 makes the wall again between the sections' sizes,
+/// here too, and it is sound: cut at any height its two parts add up to it, which the old solid's did not.
 #[test]
 fn a_solid_that_passes_through_itself_is_not_taken_instead() {
     let mut s = crate::session();
@@ -611,9 +601,18 @@ fn a_solid_that_passes_through_itself_is_not_taken_instead() {
         run(&mut s, "sketch.finish", json!({}));
         picked.push(json!({"sketch": name}));
     }
-    let made = s.execute("solid.loft", &json!({"sections": picked, "body_name": "Crossed"}));
-    assert!(made.as_ref().is_err_and(|e| e.to_string().contains("the loft would thin to nothing between its sections")), "{made:?}");
-    assert!(s.world_state().unwrap().body("Crossed").is_none(), "nothing is made");
+    run(&mut s, "solid.loft", json!({"sections": picked, "body_name": "Crossed"}));
+    let check = solidcraft_kernel::validity(&s.world_state().unwrap().body("Crossed").unwrap().body);
+    assert!(check.ok(), "{check:?}");
+    let whole = size(&mut s, "Crossed");
+    for height in [2.0, 7.125, 10.63, 13.0] {
+        run(&mut s, "solid.split_body", json!({"body": "Crossed", "plane": {"origin": [0, 0, height], "normal": [0, 0, 1]}}));
+        let measured = run(&mut s, "inspect.measure", json!({}));
+        let parts: Vec<f64> = measured["bodies"].as_array().unwrap().iter().map(|b| b["volume_mm3"].as_f64().unwrap()).collect();
+        assert!(parts.len() == 2 && parts.iter().all(|v| *v > 0.0), "{height}: {parts:?}");
+        assert!((parts.iter().sum::<f64>() - whole).abs() < 1e-6, "{height}: {parts:?} of {whole}");
+        run(&mut s, "edit.undo", json!({}));
+    }
 }
 
 /// Nor where the wall that passes through the others is nearly flat: through these five circles on
@@ -692,6 +691,86 @@ fn a_loft_the_new_spacing_can_make_keeps_it() {
     assert!((volume - 16204.823683348312).abs() < 1e-6 * volume, "{volume}");
 }
 
+/// Three circles about one axis, 20, 12 and 20 mm in radius at heights 0, 16 and 160: a new loft is
+/// nowhere thinner than its narrowest circle, so it holds more than a cylinder of that radius,
+/// pi 12^2 160 = 72382 mm3, and less than one of the widest, 201062 mm3. The builds on scx before the
+/// rules (`skin_rules`) pinched it to a neck about half a millimetre wide (40924 mm3, scx's
+/// `docs/17-loft-decisions.md`); saved by one, it keeps that shape, through an edit too, and
+/// the same loft made again is a new one.
+#[test]
+fn a_new_loft_keeps_its_width_and_one_saved_on_scx_its_shape() {
+    let tube = |radius: f64| std::f64::consts::PI * radius * radius * 160.0;
+    let mut s = crate::session();
+    let mut picked = vec![];
+    for (i, (z, radius)) in [(0, 20), (16, 12), (160, 20)].into_iter().enumerate() {
+        let name = format!("Round{i}");
+        run(&mut s, "sketch.create", json!({"name": name, "plane": {"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}));
+        run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": radius}));
+        run(&mut s, "sketch.finish", json!({}));
+        picked.push(json!({"sketch": name}));
+    }
+    run(&mut s, "solid.loft", json!({"sections": picked, "body_name": "Tube", "name": "Tube loft"}));
+    let new = size(&mut s, "Tube");
+    assert!(new > tube(12.0) && new < tube(20.0), "{new}");
+
+    let mut file: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    let loft = file["features"].as_array_mut().unwrap().iter_mut().find(|f| f["type"] == "loft").unwrap();
+    assert_eq!(
+        loft.as_object_mut().unwrap().remove("skin_rules"),
+        Some(json!({"curve_spacing": true, "cubic_ends": true, "whole_curves": true, "own_walls": true}))
+    );
+    file["kernel"]["route"] = json!({"*": "scx"});
+    let pending = file["format_pending"].as_array_mut().unwrap();
+    pending.retain(|n| n != "loft-skin-rules");
+    let mut old = Session::new(solidcraft_doc::Document::from_json(&file.to_string()).unwrap());
+    let pinched = size(&mut old, "Tube");
+    assert!(pinched < tube(12.0), "{pinched}");
+    run(&mut old, "timeline.redefine", json!({"feature": "Tube loft", "command": "solid.loft", "params": {"sections": picked, "body_name": "Tube"}}));
+    let edited = size(&mut old, "Tube");
+    assert!((edited - pinched).abs() < 1e-9 * pinched, "an edit keeps the rules: {edited}, {pinched}");
+}
+
+/// Three squares of 40, 30 and 36 mm at heights 0, 20 and 40, the front side of the first drawn in two
+/// lines. A new loft is that of the whole squares: with half sides 20, 15 and 18 the middle one stands
+/// at `u`, its share of the way the corners go (sqrt(2 5^2 + 20^2) and sqrt(2 3^2 + 20^2)), width and
+/// height run as parabolas through the three, and the volume is the integral of 4 h^2 dz, 42954.449367
+/// mm3. A loft saved by a build on scx before `whole_curves`, and one saved on solidcore, counts the
+/// cut as it did when it was made (0.79.0 and round 59: 42955.657752 mm3).
+#[test]
+fn a_new_loft_takes_a_side_in_parts_as_whole_and_a_saved_one_as_it_was() {
+    let mut s = crate::session();
+    let mut picked = vec![];
+    for (i, (z, h)) in [(0, 20), (20, 15), (40, 18)].into_iter().enumerate() {
+        let name = format!("Square{i}");
+        run(&mut s, "sketch.create", json!({"name": name, "plane": {"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}));
+        let mut points = vec![json!([-h, -h])];
+        if i == 0 {
+            points.push(json!([0, -h]));
+        }
+        points.extend([json!([h, -h]), json!([h, h]), json!([-h, h])]);
+        run(&mut s, "sketch.line", json!({"points": points, "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        picked.push(json!({"sketch": name}));
+    }
+    run(&mut s, "solid.loft", json!({"sections": picked, "body_name": "Tube", "name": "Tube loft"}));
+    let (whole, cut) = (42954.449366937, 42955.657752490);
+    let new = size(&mut s, "Tube");
+    assert!((new - whole).abs() < 1e-5, "{new}");
+    for (kernel, rules) in [("scx", json!({})), ("solidcore", json!({"curve_spacing": true, "cubic_ends": true}))] {
+        let mut file: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+        let loft = file["features"].as_array_mut().unwrap().iter_mut().find(|f| f["type"] == "loft").unwrap();
+        loft.as_object_mut().unwrap().remove("skin_rules");
+        file["kernel"]["route"] = json!({"*": kernel});
+        file["format_pending"].as_array_mut().unwrap().retain(|n| n != "loft-skin-rules");
+        let mut old = Session::new(solidcraft_doc::Document::from_json(&file.to_string()).unwrap());
+        let saved: Value = serde_json::from_str(&old.doc.to_json()).unwrap();
+        let loft = saved["features"].as_array().unwrap().iter().find(|f| f["type"] == "loft").unwrap();
+        assert_eq!(loft.get("skin_rules").cloned().unwrap_or(json!({})), rules, "{kernel}");
+        let again = size(&mut old, "Tube");
+        assert!((again - cut).abs() < 1e-5, "{kernel}: {again}");
+    }
+}
+
 /// Makes every loft of a saved design one of before `measured_spacing`.
 fn old_spacing(design: &mut Value) {
     match design {
@@ -701,5 +780,81 @@ fn old_spacing(design: &mut Value) {
         }
         Value::Array(items) => items.iter_mut().for_each(old_spacing),
         _ => {}
+    }
+}
+
+/// #38677: three circles about one leaning axis (radius 7.751, 2.734 and 3.18, the last two 1.273
+/// apart) with a g3 end. The end sets the speed 13.755 over the last tenth of the way, and the one
+/// quartic wall that meets it runs its radius through 0 at t = 0.012 to -73 mm and back through 0
+/// at t = 0.82: the wall passes through its own axis twice, and no solid has it. The loft says so,
+/// where it was built and the cylinder cut along its axis was refused later. Between two circles of
+/// radius 7 and 2, 12 apart on the same axis, the wall is r = 2 + 5 (1 - t)⁴ and the solid holds
+/// 1060 π/9 mm³; a hole of radius 1 along the axis takes 12 π from it.
+#[test]
+fn a_loft_whose_wall_passes_through_its_axis_says_so_and_a_sound_one_is_drilled() {
+    use std::f64::consts::PI;
+    let mut s = crate::session();
+    let axis = [0.113_093_474_968_040_45, 0.960_536_520_351_449_2, -0.254_124_888_570_134_8];
+    let at = |z: f64| axis.map(|a| a * z);
+    let circle = |s: &mut Session, name: &str, origin: [f64; 3], x: [f64; 3], y: [f64; 3], r: f64| {
+        run(s, "sketch.create", json!({"plane": {"origin": origin, "x_dir": x, "y_dir": y}, "name": name}));
+        run(s, "sketch.circle.center", json!({"center": [0, 0], "radius": r}));
+        run(s, "sketch.finish", json!({}));
+    };
+    let (x, y) = (
+        [-0.978_194_963_494_023_9, 0.152_479_667_158_808_3, 0.141_012_639_497_545_06],
+        [0.174_196_668_494_488_64, 0.232_636_076_682_592_9, 0.956_836_441_880_822_3],
+    );
+    circle(&mut s, "S0", [0.0; 3], x, y, 7.751);
+    circle(
+        &mut s,
+        "S1",
+        [1.283_203_804_377_374_1, 10.898_631_574_515_683, -2.883_402_635_672_177_4],
+        [-0.027_420_105_984_509_252, -0.252_651_128_658_190_7, -0.967_168_829_613_289_9],
+        [-0.993_205_922_106_514_6, 0.116_348_615_199_634_27, -0.002_235_180_904_523_820_2],
+        2.734,
+    );
+    circle(
+        &mut s,
+        "S2",
+        [1.427_183_107_359_186_5, 12.121_490_618_575_114, -3.206_929_031_310_816_3],
+        [-0.711_493_654_679_054, 0.256_818_334_528_031_93, 0.654_080_363_871_054_7],
+        [0.693_532_007_387_616_3, 0.106_836_024_455_134_56, 0.712_460_117_204_833_7],
+        3.18,
+    );
+    let through = json!({"sections": [{"sketch": "S0"}, {"sketch": "S1"}, {"sketch": "S2"}], "continuity": ["g0", "g3"], "body_name": "L"});
+    let refused = s.execute("solid.loft", &through).expect_err("the wall passes through its axis").to_string();
+    assert!(refused.contains("through one point"), "{refused}");
+
+    circle(&mut s, "Wide", at(0.0), x, y, 7.0);
+    circle(&mut s, "Narrow", at(12.0), x, y, 2.0);
+    run(&mut s, "solid.loft", json!({"sections": [{"sketch": "Wide"}, {"sketch": "Narrow"}], "continuity": ["g0", "g3"], "body_name": "Sound"}));
+    let whole = 1060.0 * PI / 9.0;
+    let got = size(&mut s, "Sound");
+    assert!((got - whole).abs() < 1e-6 * whole, "{got} for {whole}");
+    run(&mut s, "solid.cylinder", json!({"base": at(-1.0), "axis": axis, "radius": 1.0, "height": 14.0, "operation": "cut"}));
+    let (got, left) = (size(&mut s, "Sound"), whole - 12.0 * PI);
+    assert!((got - left).abs() < 1e-6 * left, "{got} for {left}");
+}
+
+/// Two squares of side 20, the second turned 0.6 about the line through (0, 0, 2) along y: the
+/// planes meet at x = -2.9, inside both, so on the walls at y = -10 and y = 10 the sections' edges
+/// cross. With and without smooth ends the loft is refused and says that its walls fold (#38677).
+#[test]
+fn a_loft_whose_walls_fold_says_so_with_smooth_ends_too() {
+    let mut s = crate::session();
+    let (sin, cos) = (0.6_f64.det_sin(), 0.6_f64.det_cos());
+    for (name, origin, x) in [("Flat", [0.0; 3], [1.0, 0.0, 0.0]), ("Leaning", [0.0, 0.0, 2.0], [cos, 0.0, sin])] {
+        run(&mut s, "sketch.create", json!({"plane": {"origin": origin, "x_dir": x, "y_dir": [0, 1, 0]}, "name": name}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [-10, -10], "p1": [10, 10]}));
+        run(&mut s, "sketch.finish", json!({}));
+    }
+    let mut refused = |ends: Value| {
+        let loft = json!({"sections": [{"sketch": "Flat"}, {"sketch": "Leaning"}], "continuity": ends, "body_name": "L"});
+        s.execute("solid.loft", &loft).expect_err("the walls fold").to_string()
+    };
+    for ends in [["g0", "g0"], ["g1", "g0"], ["g0", "g1"], ["g1", "g1"], ["g2", "g2"]] {
+        let said = refused(json!(ends));
+        assert!(said.contains("the loft's walls fold") && !said.contains("loft: loft"), "{ends:?}: {said}");
     }
 }

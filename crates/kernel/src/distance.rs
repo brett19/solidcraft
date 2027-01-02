@@ -25,6 +25,9 @@ use crate::body::{Body, PointClass};
 use crate::{KernelError, Result, guard};
 pub use solidcraft_kernel_api::{BodyGap, Penetration};
 
+mod paths;
+pub use paths::{path_closest, path_point_closest, paths_closest};
+
 /// Work for one scx query.
 const WORK: u64 = 1 << 28;
 
@@ -822,12 +825,12 @@ pub fn point_closest(p: Vec3, b: &Body, to: Members) -> Result<Option<BodyDistan
 ///
 /// # Errors
 ///
-/// [`KernelError::Failed`] for a B-rep body the kernel can't take, and `unported` for any other.
+/// [`KernelError::Failed`] for a B-rep body the kernel can't take, and not supported yet for any other.
 pub fn point_farthest(_p: Vec3, b: &Body) -> Result<Option<BodyDistance>> {
     if exact_body(b)?.is_none() {
         return Ok(None);
     }
-    Err(crate::scx::gaps::unported(crate::scx::gaps::Gap::Helper, "the point of a body farthest from a point (PF10448)").into())
+    Err(crate::scx::told::not_yet("the point of a body farthest from a point").into())
 }
 
 /// The closest points of a bounded line segment and the selected faces or edges of a body.

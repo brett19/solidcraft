@@ -43,4 +43,5 @@ crates/ui-egui/src/viewport.rs::cosmetic_threads_use_depth_tested_lines_and_keep
 crates/ui-egui/src/viewport.rs::the_lit_face_does_not_change_while_the_view_is_panned
 crates/ui-egui/src/viewport.rs::the_lit_face_does_not_change_while_the_view_is_rotated
 crates/ui-egui/src/viewport.rs::top_view
+crates/ui-egui/src/viewport_layout_tests.rs::navigator_position_places_in_each_corner_without_overlap
 crates/ui-egui/src/weld_panel_tests.rs::weld_fillet_all_around_is_offered_and_keeps_its_side_with_no_ends

@@ -3,8 +3,6 @@
 //! Each function answers the `HeldKernel`/`HeldBody` method of its name. Ids are SolidCraft's
 //! indices: a face's (edge's, vertex's) position in the body's live ids ([`ScxBody::ids`]).
 
-use crate::scx::gaps::{Gap, unported};
-use solidcraft_math::det::DetMath as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -67,6 +65,13 @@ fn outward(face: Face<'_>) -> Option<f64> {
     }
 }
 
+/// Whether a shell uses `face` along its natural normal: where that points out of the material,
+/// the same in the shell on either side, and for a face with material on both sides or neither (a
+/// sheet's), whose own side it is.
+fn used_forward(face: Face<'_>) -> bool {
+    outward(face).is_none_or(|sign| sign > 0.0)
+}
+
 fn face_of<'a>(b: &'a ScxBody, f: FaceId) -> Result<Face<'a>, BackendError> {
     b.body.face(f).ok_or_else(|| invalid("a face scx's body does not have"))
 }
@@ -74,7 +79,7 @@ fn face_of<'a>(b: &'a ScxBody, f: FaceId) -> Result<Face<'a>, BackendError> {
 /// The outward unit normal of face `f` at its point nearest `p`.
 fn normal_near(body: &Brep, f: FaceId, p: Point3) -> Result<Option<[f64; 3]>, BackendError> {
     let face = body.face(f).ok_or_else(|| invalid("a face scx's body does not have"))?;
-    let sign = outward(face).ok_or_else(|| unported(Gap::Queries, "a face with no outward side"))?;
+    let sign = outward(face).ok_or_else(|| BackendError::Failed("the face has no outward side".into()))?;
     let s = scx_bodyq::face_surface(body, f).map_err(|e| failed("face surface", e))?;
     let (mut budget, stop) = work();
     let near = s.closest_point(p, None, &mut budget, &stop).map_err(|e| failed("closest point", e))?;
@@ -82,7 +87,7 @@ fn normal_near(body: &Brep, f: FaceId, p: Point3) -> Result<Option<[f64; 3]>, Ba
     let n = n * sign;
     let len = n.length();
     if !(len.is_finite() && len > 0.0) {
-        return Err(unported(Gap::Queries, "no normal there"));
+        return Err(BackendError::Failed("the face has no normal there".into()));
     }
     Ok(Some(arr(n / len)))
 }
@@ -281,9 +286,9 @@ pub(crate) fn face_surface(b: &ScxBody, face: u64) -> Option<Result<HeldSurface,
             }
             XSurface::Cylinder(c) => HeldSurface::Cylinder { origin: pt(c.frame().origin()), axis: arr(*c.frame().z()), radius: c.radius().mm() },
             XSurface::Cone(c) => {
-                // S(u, v) = O + (r + k v) D(u) + v Z: the apex at v = -r / k, the cone opening
-                // along Z where k > 0.
-                let k = c.half_angle().det_tan();
+                // The radius at the height h along the frame's Z is r + k h: the apex at h = -r / k,
+                // the cone opening along Z where k > 0.
+                let k = c.slope_along_z();
                 if !(k.is_finite() && k != 0.0) {
                     return Ok(HeldSurface::Other);
                 }
@@ -415,8 +420,8 @@ pub(crate) fn vertex_tolerance(b: &ScxBody, vertex: u64) -> Option<Result<f64, B
 }
 
 /// The body's topology in its indices ([`ScxBody::ids`]): regions in id order (the outside
-/// first), each shell's faces with whether the shell uses each forward (its normal pointing out
-/// of the shell's region), each face's loops as edge uses (a loop that is only a pole as its
+/// first, which is no void), each shell's faces with whether the natural normal points out of the
+/// material ([`used_forward`]), each face's loops as edge uses (a loop that is only a pole as its
 /// vertex), each edge's end vertices.
 pub(crate) fn topology(b: &ScxBody) -> Result<HeldTopology, BackendError> {
     let ids = b.ids();
@@ -427,7 +432,9 @@ pub(crate) fn topology(b: &ScxBody) -> Result<HeldTopology, BackendError> {
     for r in b.body.regions() {
         let mut shells = Vec::new();
         for sh in r.shells() {
-            let faces = sh.faces().map(|(f, side)| Ok((fi(f.id())?, side == FaceSide::Back))).collect::<Result<Vec<_>, BackendError>>()?;
+            // A face with both sides in this shell (an open sheet's) comes twice, front first: listed once.
+            let once = sh.faces().filter(|(f, side)| *side == FaceSide::Front || f.shell(FaceSide::Front).id() != sh.id());
+            let faces = once.map(|(f, _)| Ok((fi(f.id())?, used_forward(f)))).collect::<Result<Vec<_>, BackendError>>()?;
             let wires = sh.wires().map(|e| ei(e.id())).collect::<Result<Vec<_>, BackendError>>()?;
             let lone = sh.lone_vertices().map(|v| vi(v.id())).collect::<Result<Vec<_>, BackendError>>()?;
             if !faces.is_empty() {
@@ -437,7 +444,7 @@ pub(crate) fn topology(b: &ScxBody) -> Result<HeldTopology, BackendError> {
             }
             shells.extend(lone.into_iter().map(|vertex| HeldShell::Vertex { vertex }));
         }
-        regions.push(HeldRegion { shells, void: !r.is_solid() });
+        regions.push(HeldRegion { shells, void: !r.is_solid() && !r.is_outside() });
     }
     let mut faces = Vec::with_capacity(ids.faces.len());
     for &f in &ids.faces {
@@ -508,7 +515,7 @@ pub(crate) fn moved(b: &ScxBody, matrix: [[f64; 4]; 4]) -> Option<Result<Arc<dyn
         keep_folds(b, &mut moved, &a);
         // Numbered as before, or the move's history would not be the identity.
         if moved.ids().faces != b.ids().faces || moved.ids().edges != b.ids().edges || moved.ids().vertices != b.ids().vertices {
-            return Err(unported(Gap::Queries, "the moved body's ids are not the body's"));
+            return Err(BackendError::Failed("the moved body's faces are numbered another way".into()));
         }
         Ok(moved)
     })();
@@ -523,7 +530,8 @@ pub(crate) fn mass(b: &ScxBody) -> Option<Result<HeldMass, BackendError>> {
         let mut scratch = scx_brep::op::Scratch::new();
         let m = scx_mass::mass(&b.body, &spec, &mut scratch, &mut budget, &stop).map_err(|e| failed("mass", e))?;
         let solid = m.volume.abs() > 0.0;
-        let centroid = if solid { m.centroid() } else { m.area_centroid() }.ok_or_else(|| unported(Gap::Queries, "a body with no volume or area"))?;
+        let centroid =
+            if solid { m.centroid() } else { m.area_centroid() }.ok_or_else(|| BackendError::Failed("the body has no volume or area".into()))?;
         Ok(HeldMass { volume: m.volume, area: m.area, centroid: pt(centroid) })
     })())
 }
@@ -549,7 +557,7 @@ pub(crate) fn check_located(
         Ok(found) => found,
         Err(scx_check::CheckError::Cancelled) => return Some(Err(BackendError::Cancelled("scx check".into()))),
         // Out of budget: undecided, which passes with a warning.
-        Err(e) => return Some(Ok((Validity::Warned(format!("scx check undecided: {e:?}")), None))),
+        Err(e) => return Some(Ok((Validity::Warned(format!("scx check {}: {e:?}", crate::validation::UNDECIDED)), None))),
     };
     Some(Ok(validity(b, &found)))
 }
@@ -567,8 +575,31 @@ pub(crate) fn check_edit(b: &ScxBody, base: &ScxBody) -> Result<(Validity, Optio
     let found = match with_cx(|cx| scx_check::check_edit(&b.body, &base.body, cx, scx_check::Scope::Feature)) {
         Ok(found) => found,
         Err(scx_check::CheckError::Cancelled) => return Err(BackendError::Cancelled("scx check".into())),
-        Err(e) => return Ok((Validity::Warned(format!("scx check undecided: {e:?}")), None)),
+        Err(e) => return Ok((Validity::Warned(format!("scx check {}: {e:?}", crate::validation::UNDECIDED)), None)),
     };
+    Ok(validity(b, &found))
+}
+
+/// [`check_edit`] of `b` from `base` ([`check`] with none) without the findings that are corners
+/// `input` has too ([`crate::scx::bends::is_the_inputs`]). Inside `with_full_check` it is a full check of
+/// its own, as [`check_edit`]'s is, so that nothing the full check found is lost.
+pub(crate) fn check_without(
+    b: &ScxBody,
+    base: Option<&ScxBody>,
+    input: &crate::scx::bends::InputCorners,
+) -> Result<(Validity, Option<crate::failure::location::Site>), BackendError> {
+    let full = crate::validation::full_check();
+    let found = with_cx(|cx| match base {
+        _ if full => scx_check::check(&b.body, cx, scx_check::Scope::Full),
+        Some(base) => scx_check::check_edit(&b.body, &base.body, cx, scx_check::Scope::Feature),
+        None => scx_check::check(&b.body, cx, scx_check::Scope::Feature),
+    });
+    let mut found = match found {
+        Ok(found) => found,
+        Err(scx_check::CheckError::Cancelled) => return Err(BackendError::Cancelled("scx check".into())),
+        Err(e) => return Ok((Validity::Warned(format!("scx check {}: {e:?}", crate::validation::UNDECIDED)), None)),
+    };
+    found.list.retain(|f| !crate::scx::bends::is_the_inputs(b, f, input));
     Ok(validity(b, &found))
 }
 
@@ -597,9 +628,10 @@ fn validity(b: &ScxBody, found: &scx_check::Findings) -> (Validity, Option<crate
     let lines = |list: &[String]| list.iter().map(|d| format!("{}: {d}", kind(d))).collect::<Vec<_>>().join("\n");
     let definite: Vec<String> = found.list.iter().map(finding_line).collect();
     let undecided: Vec<String> = found.undecided.iter().map(|u| format!("{u:?}")).collect();
-    let failing: Vec<String> = definite.iter().filter(|d| kind(d) != "VertexNotManifold").cloned().collect();
-    if let Some((f, _)) = found.list.iter().zip(&definite).find(|(_, d)| kind(d) != "VertexNotManifold") {
-        return (Validity::Invalid(lines(&failing)), Some(crate::scx::findings::site(b, f)));
+    let fails = |f: &&scx_check::Finding| !matches!(f, scx_check::Finding::VertexNotManifold { .. });
+    if let Some(first) = found.list.iter().find(fails) {
+        let failing: Vec<String> = found.list.iter().filter(fails).map(finding_line).collect();
+        return (Validity::Invalid(lines(&failing)), Some(crate::scx::findings::site(b, first)));
     }
     if definite.is_empty() && undecided.is_empty() {
         return (Validity::Valid, None);
@@ -609,7 +641,7 @@ fn validity(b: &ScxBody, found: &scx_check::Findings) -> (Validity, Option<crate
         warn.push(format!("passes with a vertex that is not manifold:\n{}", lines(&definite)));
     }
     if !undecided.is_empty() {
-        warn.push(format!("{} undecided:\n{}", undecided.len(), lines(&undecided)));
+        warn.push(format!("{} {}:\n{}", undecided.len(), crate::validation::UNDECIDED, lines(&undecided)));
     }
     (Validity::Warned(format!("scx check {}", warn.join("\n"))), None)
 }
@@ -712,15 +744,15 @@ pub(crate) fn prove(b: &ScxBody, faces: Option<&[u64]>) -> Option<Result<Vec<(u6
 }
 
 /// The model cache's form of an scx body: scx's own record (`scx_record`) under a header that
-/// names `scx_epoch::KEY` (the record format and the results epoch). To a cache any other key is a
-/// miss, and the design replays; a saved design's own body is read whichever build wrote it
-/// ([`store::read_saved`]). scx's ids, and so SolidCraft's indices, come back as they were.
+/// names [`crate::results_key`] (which scx the build has and the reader of bodies
+/// saved before scx). To a cache any other key is a miss, and the design replays; a saved design's
+/// own body is read whichever build wrote it ([`store::read_saved`]). scx's ids, and so SolidCraft's indices, come back as they were.
 mod store {
     use super::*;
 
-    /// What this kernel writes, and reads back only from itself: the crate, and scx's cache key.
+    /// What this kernel writes, and reads back only from itself: the crate, and its results' key.
     pub(super) fn version() -> String {
-        format!("scx {} {}", env!("CARGO_PKG_VERSION"), scx_epoch::KEY)
+        format!("scx {} {}", env!("CARGO_PKG_VERSION"), crate::results_key())
     }
     const MAGIC: &[u8; 8] = b"SCXHELD3";
 
@@ -728,13 +760,32 @@ mod store {
         let scx = scx_record::encode(&b.body).map_err(|e| failed("store: scx_record", e))?;
         let mut out = MAGIC.to_vec();
         out.extend_from_slice(&scx);
+        if crate::scx_key() == "unknown" {
+            written().insert(digest(&out));
+        }
         Ok(StoredBody { version: version(), bytes: out })
+    }
+
+    /// The bodies this run stored, by their bytes, in a program that does not know its scx. The files
+    /// say only `unknown`, which another such program writes too, so this is how the run knows its own
+    /// again (a save reads back each body it wrote). Kept in memory alone.
+    fn written() -> std::sync::MutexGuard<'static, std::collections::HashSet<[u8; 32]>> {
+        static WRITTEN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<[u8; 32]>>> = std::sync::LazyLock::new(Default::default);
+        WRITTEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn digest(bytes: &[u8]) -> [u8; 32] {
+        use sha2::Digest as _;
+        sha2::Sha256::digest(bytes).into()
     }
 
     /// What this build wrote, and nothing else: a cache's body stands for this build's own result.
     pub(super) fn read(stored: &StoredBody) -> Result<ScxBody, BackendError> {
         if stored.version != version() {
             return Err(invalid(format!("a body stored by {}, not {}", stored.version, version())));
+        }
+        if crate::scx_key() == "unknown" && !written().contains(&digest(&stored.bytes)) {
+            return Err(invalid("a body stored by a build that does not know its scx"));
         }
         decode(stored)
     }
@@ -754,6 +805,124 @@ mod store {
         let doc = scx_brep::Document::default();
         let body = scx_record::decode(scx, &doc, scx_record::Limits::DEFAULT).map_err(|e| failed("restore: scx_record", e))?;
         Ok(ScxBody::hold(body))
+    }
+}
+
+#[cfg(test)]
+mod unknown_scx_tests {
+    use super::*;
+
+    /// Two programs that don't know their scx write the same word, so a cache's body is taken by it only
+    /// where this very run stored it. A design's own body is read either way.
+    #[test]
+    fn a_body_another_run_stored_on_an_unknown_scx_is_no_caches() {
+        assert_eq!(crate::scx_key(), "unknown");
+        assert!(store::version().contains(" unknown reader "), "{}", store::version());
+        let body = |x: f64| crate::box_solid(solidcraft_values::Vec3::ZERO, solidcraft_values::Vec3::new(x, 10., 10.)).unwrap();
+        let own = store::write(body(7.25).scx_held().unwrap()).unwrap();
+        assert!(store::read(&own).is_ok());
+        // As another run left it: the same header, on a body this run never stored.
+        let mut bytes = own.bytes[..8].to_vec();
+        bytes.extend(scx_record::encode(&body(7.75).scx_held().unwrap().body).unwrap());
+        let other = StoredBody { version: own.version, bytes };
+        assert!(store::read(&other).is_err());
+        assert!(store::read_saved(&other).is_ok());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod held_topology_tests {
+    use solidcraft_kernel_api::{ClassifiedPoint, HeldRegion, HeldShell, HeldTopology};
+    use solidcraft_values::Vec3;
+
+    use crate::{Body, BoolOp};
+
+    fn cube(half: f64) -> Body {
+        crate::box_solid(Vec3::new(-half, -half, -half), Vec3::new(half, half, half)).unwrap()
+    }
+
+    fn held(b: &Body) -> HeldTopology {
+        b.held_body().unwrap().topology().unwrap().unwrap()
+    }
+
+    /// The faces of a region that is bounded by shells of faces alone, over all its shells.
+    fn faces(region: &HeldRegion) -> Vec<(u64, bool)> {
+        let of = |s: &HeldShell| match s {
+            HeldShell::Faces { faces, wires } if wires.is_empty() => faces.clone(),
+            other => panic!("a shell of faces: {other:?}"),
+        };
+        region.shells.iter().flat_map(of).collect()
+    }
+
+    /// The middle of plane face `f` of `b` and its surface's natural normal.
+    fn middle(b: &Body, t: &HeldTopology, f: usize) -> ([f64; 3], [f64; 3]) {
+        let scx = b.scx().unwrap();
+        let face = scx.face(b.face_id(f).unwrap()).unwrap();
+        let scx_surface::Surface::Plane(p) = face.surface() else { panic!("face {f} is flat") };
+        let n = p.frame().z().as_vec();
+        let mut corners: Vec<u32> =
+            b.topology().face_edge_loops(f).unwrap().iter().flatten().flat_map(|(e, _)| b.topology().edge_vertices(*e as usize).unwrap()).collect();
+        corners.sort_unstable();
+        corners.dedup();
+        assert_eq!((corners.len(), t.faces[f].loops.len()), (4, 1), "face {f} is a rectangle");
+        let sum = corners.iter().map(|&v| b.vertex_point(v as usize).unwrap()).fold(Vec3::ZERO, |a, p| a + p);
+        ([sum.x / 4.0, sum.y / 4.0, sum.z / 4.0], [n.x, n.y, n.z])
+    }
+
+    /// A 40 mm cube with a closed 20 mm void: the infinite region, the material and the void, which
+    /// alone is one. Each face is named once by the region on either side of it, with the same side:
+    /// forward where a step along its surface's natural normal leaves the material. The app's own
+    /// count of the same body: one lump, one void, two shells.
+    #[test]
+    fn only_a_closed_void_is_one_and_a_face_has_one_side() {
+        let solid = cube(20.0);
+        let hollow = crate::boolean(&solid, &cube(10.0), BoolOp::Cut).unwrap().unwrap();
+        for (b, voids, listed) in [(&solid, vec![false, false], vec![6, 6]), (&hollow, vec![false, false, true], vec![6, 12, 6])] {
+            let t = held(b);
+            assert!(!t.regions[0].void, "the infinite region is no void");
+            let mut regions: Vec<(bool, usize)> = t.regions.iter().map(|r| (r.void, faces(r).len())).collect();
+            regions[1..].sort_unstable();
+            assert_eq!(regions, voids.iter().copied().zip(listed).collect::<Vec<_>>());
+            assert_eq!(b.material_region_count(), 1);
+            assert_eq!(b.topology().void_faces().len(), voids.iter().filter(|v| **v).count());
+            assert_eq!(b.topology().face_shell_count(), voids.len() - 1);
+            for f in 0..b.face_count() {
+                let (at, n) = middle(b, &t, f);
+                let step = [0, 1, 2].map(|k| at[k] + 0.5 * n[k]);
+                let out = match b.held_body().unwrap().classify(step).unwrap().unwrap() {
+                    ClassifiedPoint::Outside => true,
+                    ClassifiedPoint::Inside => false,
+                    on => panic!("face {f}: {on:?}"),
+                };
+                let used: Vec<bool> = t.regions.iter().flat_map(faces).filter(|(i, _)| *i == f as u64).map(|(_, forward)| forward).collect();
+                assert_eq!(used, [out, out], "face {f} from either side");
+            }
+        }
+        let t = held(&hollow);
+        assert!(t.regions.iter().flat_map(faces).any(|(_, forward)| !forward), "one of its faces has its natural normal into the material");
+    }
+
+    /// Sheets have material nowhere. An open one is named by the infinite region alone, each face
+    /// once; a closed one by the regions on both sides, the inner one a void. Its own side is its
+    /// natural normal's.
+    #[test]
+    fn a_sheets_faces_are_named_once_a_side_along_their_own_normal() {
+        let solid = cube(10.0);
+        let at = [Vec3::X, Vec3::Y, Vec3::Z].map(|a| [a * 10.0, a * -10.0]).concat();
+        let sides: Vec<Body> = at.iter().map(|p| crate::copy_faces(&solid, &[*p]).unwrap()).collect();
+        let stitched = |n: usize| crate::stitch_as_surface(&sides[..n].iter().collect::<Vec<_>>(), 0.0, false, false).unwrap();
+        for (n, voids) in [(1, vec![false]), (5, vec![false]), (6, vec![false, true])] {
+            let b = stitched(n);
+            assert!(b.is_surface() && b.material_region_count() == 0);
+            let t = held(&b);
+            assert_eq!(t.regions.iter().map(|r| r.void).collect::<Vec<_>>(), voids, "{n} faces");
+            for r in &t.regions {
+                let mut listed = faces(r);
+                listed.sort_unstable();
+                assert_eq!(listed, (0..n as u64).map(|f| (f, true)).collect::<Vec<_>>(), "{n} faces");
+            }
+        }
     }
 }
 

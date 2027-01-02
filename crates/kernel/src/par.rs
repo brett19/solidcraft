@@ -52,11 +52,12 @@ pub fn map_with_local_pools<T: Sync, R: Send>(items: &[T], max_threads: usize, f
             let watch = crate::watch::current();
             let held_heal = crate::tolerance_heal::held_current();
             let rigor = crate::rigor::rigor();
+            let kernels = crate::held_kernel::ThreadKernels::here();
             pool.install(|| {
                 crate::rigor::with_rigor(rigor, || {
                     crate::tolerance_heal::within_held(held_heal, || {
                         crate::watch::scoped(watch, || {
-                            crate::stop::scoped(stop, || crate::validation::within(scope, || guard("mesh worker", || f(item))))
+                            crate::stop::scoped(stop, || crate::validation::within(scope, || guard("mesh worker", || kernels.within(|| f(item)))))
                         })
                     })
                 })
@@ -94,12 +95,16 @@ pub fn map_on_threads<T: Sync, R: Send>(items: &[T], max_threads: usize, f: impl
     let meet = crate::scx::ops::blend::chamfers_meet_held();
     // And how a Fillet's rounds end on a curved face that stops at the wall (decision 182).
     let end = crate::scx::ops::blend::round_end_held();
+    // And the faces a two-sided chamfer gives its first distance (decision 288).
+    let sides = crate::chamfer_first::held();
     // And the rules its ends are built by, with what each was built by (decision 206).
     let rules = crate::scx::ops::blend::ends::held();
     // And whether a blend may open a closed cavity (#34666).
     let voids = crate::scx::ops::blend::voids_kept();
     // And whether the work is a second try of work whose result the check refused (#35484).
     let second = crate::rigor::is_second_try();
+    // And the kernel the work runs on ([`crate::held_kernel::WorkKernel::run`]).
+    let kernels = crate::held_kernel::ThreadKernels::here();
     let caller = std::thread::current().id();
     let kept_elsewhere = std::sync::atomic::AtomicU64::new(0);
     let one = |item: &T| {
@@ -107,6 +112,7 @@ pub fn map_on_threads<T: Sync, R: Send>(items: &[T], max_threads: usize, f: impl
         let _corner = crate::chamfer_corner_scope(corner);
         let _meet = crate::chamfers_meet_scope(meet);
         let _end = crate::round_end_scope(end);
+        let _sides = crate::chamfer_first::within(sides.clone());
         let (r, kept) = crate::scx::ops::blend::within_overflow(overflow, || {
             crate::rigor::with_rigor(rigor, || {
                 crate::tolerance_heal::within_held(held_heal, || {
@@ -116,7 +122,7 @@ pub fn map_on_threads<T: Sync, R: Send>(items: &[T], max_threads: usize, f: impl
                                 crate::rigor::second_try(second, || {
                                     guard("parallel item", || {
                                         Ok(crate::scx::ops::blend::ends::within(rules.clone(), || {
-                                            crate::scx::ops::blend::within_voids(voids, || f(item))
+                                            crate::scx::ops::blend::within_voids(voids, || kernels.clone().within(|| f(item)))
                                         }))
                                     })
                                     .ok()
@@ -199,6 +205,42 @@ mod tests {
             assert!(*x != 500, "a panicking item is that item's loss");
         });
         assert!(seen.iter().all(|s| s.load(std::sync::atomic::Ordering::Relaxed) == 1));
+    }
+
+    /// Work on one kernel hands it to the threads each helper starts, so two pieces of work side by
+    /// side stay on their own kernels.
+    #[test]
+    fn worker_threads_ask_the_kernels_the_caller_asks() {
+        use crate::held_kernel::{WorkKernel, active_backend};
+        use solidcraft_kernel_api::{BackendId, HeldKernel};
+        #[derive(Debug)]
+        struct Named(&'static str);
+        impl HeldKernel for Named {
+            fn backend(&self) -> BackendId {
+                BackendId(self.0)
+            }
+        }
+        let asked = || {
+            // Long enough that the caller does not run every item itself.
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            active_backend().0
+        };
+        let items = [0u8; 32];
+        let through_each_helper = || {
+            let mut seen: Vec<&str> = map_on_threads(&items, 4, |_| asked()).into_iter().map(|r| r.expect("no item panics")).collect();
+            seen.extend(map_with_local_pools(&items, 4, |_| Ok(asked())).into_iter().map(|r| r.expect("no item fails")));
+            seen
+        };
+        std::thread::scope(|threads| {
+            for name in ["alt", "probe"] {
+                threads.spawn(move || {
+                    WorkKernel::only(std::sync::Arc::new(Named(name))).run(|| {
+                        assert!(through_each_helper().iter().all(|k| *k == name), "{name}");
+                    });
+                });
+            }
+        });
+        assert!(through_each_helper().iter().all(|k| *k == crate::scx::NAME), "and nothing of it stays");
     }
 
     #[test]

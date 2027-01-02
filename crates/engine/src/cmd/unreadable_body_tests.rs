@@ -48,6 +48,11 @@ fn unreadable_design(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
+/// The one record of the design at `path` put to a version no build writes, its cache left out.
+pub(super) fn put_records_to_a_later_version(path: &Path) {
+    rewrite_record(path, |value| value["bodies"][0]["scx"] = json!(unread(&value["bodies"][0])));
+}
+
 /// The record text of `body` with the version 65000, which no build writes.
 fn unread(body: &Value) -> String {
     let (magic, rest) = body["scx"].as_str().unwrap().split_once(' ').unwrap();
@@ -200,7 +205,7 @@ fn a_frozen_record_says_which_scx_wrote_it() {
         let value: Value = serde_json::from_slice(kept.values().next().unwrap()).unwrap();
         value["bodies"][0]["frozen"]["scx"].clone()
     };
-    assert_eq!(by(&path), json!(solidcraft_kernel::scx_epoch()));
+    assert_eq!(by(&path), json!(solidcraft_kernel::scx_key()));
 
     // Another build's name, on a record this build reads.
     rewrite_record(&path, |value| value["bodies"][0]["frozen"]["scx"] = json!("scx-record 23 epoch 0a1b"));

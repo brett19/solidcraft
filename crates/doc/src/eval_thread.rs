@@ -108,6 +108,34 @@ pub fn suggested_thread_in(st: &ModelState, p: Vec3, series: ThreadItem) -> Resu
     thread_on(st, 0, p, &ThreadAsk { series: Some(series), ..Default::default() }).map(|t| t.info.designation)
 }
 
+/// Which thread [`thread_start_in`] is asked about: a Thread feature's fields, evaluated.
+#[derive(Clone, Copy, Debug)]
+pub struct ThreadStartAsk<'a> {
+    pub series: ThreadItem,
+    pub designation: Option<&'a str>,
+    /// A point near the end of the face it starts at, when one is given.
+    pub from: Option<Vec3>,
+    /// How far in from that end it starts (mm).
+    pub offset: f64,
+    pub modeled: bool,
+}
+
+/// Where a thread of a given length on the cylindrical face at `p` starts, beside `p` on the
+/// face, and the way it runs from there along the axis: the end and the offset the feature's
+/// evaluation uses. This query does not change the model.
+pub fn thread_start_in(st: &ModelState, p: Vec3, ask: &ThreadStartAsk) -> Result<(Vec3, Vec3)> {
+    let whole = ThreadAsk { series: Some(ask.series), designation: ask.designation, from: ask.from, ..Default::default() };
+    let face = thread_on(st, 0, p, &whole)?.cyl;
+    // A thread shorter than its face starts at one of its ends, whatever its length: half the
+    // face's stands for all of them.
+    let short = ThreadAsk { extent: Extent::Length((face.end - face.start) / 2.0), offset: ask.offset, ..whole };
+    // A modelled thread that can't be cut (its groove goes through the wall) still has its start.
+    let on = thread_on(st, 0, p, &ThreadAsk { modeled: ask.modeled, ..short }).or_else(|_| thread_on(st, 0, p, &short))?;
+    let (at, into) = if on.from == 0 { (on.info.start, *on.cyl.axis) } else { (on.info.end, -*on.cyl.axis) };
+    let beside = Plane::from_normal(on.cyl.axis_point + *on.cyl.axis * at, into).and_then(|end| end.intersect_ray(p, into));
+    Ok((beside.ok_or_else(|| DocError::Invalid("the thread's start".into()))?, into))
+}
+
 /// Why a Thread's `offset` below zero is refused, by the command (a typed value) and by evaluation
 /// (an expression whose parameters made it negative) alike.
 pub const THREAD_OFFSET_NEGATIVE: &str = "a thread's offset must be 0 or more: it is how far from the end it starts at (`from`) the thread starts";
@@ -1436,7 +1464,8 @@ fn trim_at_shoulders(tool: Body, axis: Vec3, ends: [End; 2], face: (f64, f64), k
 }
 
 /// Evaluate a thread feature: a cosmetic thread is listed in the model's threads, a modelled
-/// one cut into its body.
+/// one cut into its body, or listed too where the design's threads are drawn as symbols
+/// ([`list_as_symbol`]).
 pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st: &mut ModelState, warning: &mut Option<String>) -> Result<()> {
     let FeatureKind::Thread {
         face,
@@ -1547,12 +1576,17 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
     }
     // Record every selected face's modelled thread before a grouped cut can return early, so the
     // grouped paths list them too (#26387).
-    if *modeled {
+    if *modeled && !doc.threads_as_symbols {
         for on in &selected {
             st.modelled_threads.entry(f.id).or_default().push(on.info.clone());
         }
     }
-    if *modeled && *tip == ThreadTip::None && selected.len() > 1 && super::EVAL_VALIDATION.get() == kernel::Validation::EachFeature {
+    if *modeled
+        && !doc.threads_as_symbols
+        && *tip == ThreadTip::None
+        && selected.len() > 1
+        && super::EVAL_VALIDATION.get() == kernel::Validation::EachFeature
+    {
         match cut_grouped(st, &selected, *continuous_flanks) {
             Ok(Some(next)) => {
                 *st = next;
@@ -1600,7 +1634,12 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                 None => note,
             });
         }
-        if let Some(note) = cut_with_flanks(st, on, (*tip, angle, depth), *continuous_flanks, *cone_tip)? {
+        let note = if doc.threads_as_symbols {
+            list_as_symbol(st, &on, (*tip, angle, depth), *cone_tip)?
+        } else {
+            cut_with_flanks(st, on, (*tip, angle, depth), *continuous_flanks, *cone_tip)?
+        };
+        if let Some(note) = note {
             *warning = Some(match warning.take() {
                 Some(w) => format!("{w}; {note}"),
                 None => note,
@@ -1689,17 +1728,20 @@ fn cut_grouped(st: &ModelState, selected: &[ThreadOn], continuous_flanks: bool) 
         super::cost_tests::count(|c| c.thread_cuts += 1);
         let body = kernel::boolean(&input.body, &tool, BoolOp::Cut)?.ok_or_else(|| DocError::Invalid("the threads removed everything".into()))?;
         // The check also keeps a bad shoulder trim on the established per-face fallback path.
-        super::check_feature_body(&body, Some(&input.body))?;
+        let decided = super::check_feature_body(&body, Some(&input.body), &[&input.body])?;
         let faces = crate::lineage::Lineage::groove(&tool);
         let lineage = input.lineage.and_then(|lineage| crate::lineage::Lineage::step(&body, &[&lineage, &faces]));
-        checked.push((original.name.clone(), body.clone()));
+        checked.push((original.name.clone(), body.clone(), decided));
         if let Some(slot) = next.bodies.get_mut(index) {
             *slot = original.remade(Traced { body, lineage, recipe: None });
         }
     }
     // Nothing enters the live state or its validation scope until every target succeeded.
-    for (name, body) in checked {
+    for (name, body, decided) in checked {
         super::remember_checked_thread_output(&name, &body);
+        if !decided {
+            kernel::note_undecided(&name);
+        }
     }
     Ok(Some(next))
 }
@@ -1793,19 +1835,22 @@ pub(super) fn cut_apart_taps(st: &ModelState, ons: &[ThreadOn], continuous_flank
             Ok(None) => return Err(DocError::Invalid("the threads removed everything".into())),
             Err(_) => return Ok(None),
         };
-        if super::check_feature_body(&body, Some(&input.body)).is_err() {
+        let Ok(decided) = super::check_feature_body(&body, Some(&input.body), &[&input.body]) else {
             return Ok(None);
-        }
+        };
         let faces = crate::lineage::Lineage::groove(&tool);
         let lineage = input.lineage.and_then(|lineage| crate::lineage::Lineage::step(&body, &[&lineage, &faces]));
-        checked.push((original.name.clone(), body.clone()));
+        checked.push((original.name.clone(), body.clone(), decided));
         if let Some(slot) = next.bodies.get_mut(index) {
             *slot = original.remade(Traced { body, lineage, recipe: None });
         }
     }
     // Nothing enters the live state or its validation scope until every body succeeded.
-    for (name, body) in &checked {
+    for (name, body, decided) in &checked {
         super::remember_checked_thread_output(name, body);
+        if !decided {
+            kernel::note_undecided(name);
+        }
     }
     Ok(Some(next))
 }
@@ -2026,11 +2071,7 @@ pub(super) fn cut_with_flanks(
     // The face set to the thread's own size first ([`sized_face`]); the groove is cut from there.
     // A thread kept as drawn keeps its face as it was made, a hole wider than it needs narrowed
     // first ([`narrowed_bore`]).
-    let (mut input, radius) = match (size, narrow) {
-        (Some(size), _) => sized_face(mb.traced(), &t, &cyl, size)?,
-        (None, Some(r_min)) => narrowed_bore(mb.traced(), &t, &cyl, ease, drill, r_min)?,
-        (None, None) => (mb.traced(), cyl.radius),
-    };
+    let (mut input, radius) = face_at_size(mb.traced(), &t, &cyl, size, narrow, ease, drill)?;
     // The exact grooves: the kernel's screw sweeps, cut by one B-rep boolean.
     // A taper thread starts at its free end at the major diameter its standard puts there
     // ([`thread_on`]): an internal one's gauge (reference) diameter at its face, an external
@@ -2055,7 +2096,7 @@ pub(super) fn cut_with_flanks(
         input =
             if cone_tip { chamfer_ends(input, &t, radius, true, &tips, &mut kept)? } else { legacy_chamfer_ends(input, &t, &groove, radius, &tips)? };
     }
-    let cut_grooves = |ends: [End; 2]| -> Result<(Option<Body>, Body, Option<Body>)> {
+    let cut_grooves = |ends: [End; 2]| -> Result<(Option<Body>, Body, Option<(Body, bool)>)> {
         let tool = groove_tool(&t, &groove, drill, cyl, ends, steep, ease, radius, taper, continuous_flanks, start)?;
         #[cfg(test)]
         super::cost_tests::count(|c| c.thread_cuts += 1);
@@ -2063,8 +2104,8 @@ pub(super) fn cut_with_flanks(
         // Now rather than at the feature's end, where it could only fail the feature.
         let checked = if ends.contains(&End::Shoulder) {
             if let Some(body) = &cut {
-                super::check_feature_body(body, Some(&input.body))?;
-                Some(body.clone())
+                let decided = super::check_feature_body(body, Some(&input.body), &[&input.body])?;
+                Some((body.clone(), decided))
             } else {
                 None
             }
@@ -2103,8 +2144,11 @@ pub(super) fn cut_with_flanks(
     };
     if let Some(slot) = st.bodies.get_mut(i) {
         // A later tip boolean needs its own check; the unmodified shoulder cut already passed.
-        if checked.as_ref().is_some_and(|body| body.same_shape(&nb.body)) {
+        if let Some((_, decided)) = checked.as_ref().filter(|(body, _)| body.same_shape(&nb.body)) {
             super::remember_checked_thread_output(&mb.name, &nb.body);
+            if !decided {
+                kernel::note_undecided(&mb.name);
+            }
         }
         *slot = mb.remade(nb);
     }
@@ -2112,6 +2156,56 @@ pub(super) fn cut_with_flanks(
         (Some(a), Some(b)) => Some(format!("{a}; {b}")),
         (a, b) => a.or(b),
     })
+}
+
+/// A modelled thread's face as its groove is cut into it, with its radius: set to the thread's own
+/// size ([`sized_face`]), a hole kept as drawn narrowed first ([`narrowed_bore`]), any other as it is.
+fn face_at_size(
+    input: Traced,
+    t: &ThreadInfo,
+    cyl: &kernel::CylinderFace,
+    size: Option<FaceSize>,
+    narrow: Option<f64>,
+    ease: [f64; 2],
+    drill: Option<f64>,
+) -> Result<(Traced, f64)> {
+    match (size, narrow) {
+        (Some(size), _) => sized_face(input, t, cyl, size),
+        (None, Some(r_min)) => narrowed_bore(input, t, cyl, ease, drill, r_min),
+        (None, None) => Ok((input, cyl.radius)),
+    }
+}
+
+/// A modelled thread of a design whose threads are drawn as symbols ([`Document::threads_as_symbols`],
+/// #30710): all of [`cut_with_flanks`] but the groove. Its face gets the thread's size and its ends
+/// their chamfers, so the part is the thread's envelope, and the thread is listed as a cosmetic one is,
+/// at the face's new radius.
+pub(super) fn list_as_symbol(
+    st: &mut ModelState,
+    on: &ThreadOn,
+    (tip, angle, depth): (ThreadTip, Option<f64>, Option<f64>),
+    cone_tip: bool,
+) -> Result<Option<String>> {
+    let (t, span) = (&on.info, (on.cyl.start, on.cyl.end));
+    let i = st.bodies.iter().position(|b| b.name == t.body).ok_or_else(|| DocError::Invalid("threaded body".into()))?;
+    let Some(mb) = st.bodies.get(i).cloned() else { return Err(DocError::Invalid("body".into())) };
+    let drill = if t.internal { on.thread.tap_drill().ok() } else { None };
+    let (mut made, radius) = face_at_size(mb.traced(), t, &on.cyl, on.size, on.narrow, on.ease, drill)?;
+    let mut kept = None;
+    if tip != ThreadTip::None {
+        let groove = modelled_groove(on)?;
+        let tips = tip_ends(t, &groove, span, on.ends, (tip, on.from), angle, depth, on.taper.map(|d0| (d0, on.from)), on.shift)?;
+        made = if cone_tip {
+            chamfer_ends(made, t, radius, true, &with_openings(&mb.body, t, span, on.cyl.radius, tips), &mut kept)?
+        } else {
+            legacy_chamfer_ends(made, t, &groove, radius, &tips)?
+        };
+    }
+    if let Some(slot) = st.bodies.get_mut(i) {
+        *slot = mb.remade(made);
+    }
+    st.threads.push(ThreadInfo { radius, ..on.info.clone() });
+    Ok(kept)
 }
 
 /// The chamfered ends of a cosmetic thread ([`tip_ends`]), cut into the stock as a modelled

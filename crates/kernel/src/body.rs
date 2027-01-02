@@ -2,6 +2,7 @@ use serde::Serialize;
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::{Aabb3, Mesh};
 use solidcraft_kernel_api::HeldBody;
+use solidcraft_kernel_services::form_pull::form_clearance::{Answer, Clearance, FormCage, Raises, Want, Why};
 use solidcraft_values::Vec3;
 use solidcraft_values::wire::Arr;
 
@@ -58,7 +59,7 @@ pub trait BodyQueries {
 /// A B-rep body is an scx body ([`crate::scx::ScxBody`]) held behind [`HeldBody`]; kernel code
 /// reaches it through [`Body::scx`]. Faces, edges and vertices are numbered by their position in
 /// scx's live id order ([`crate::scx::Ids`]), which history, naming and meshes use.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Body {
     /// The body as its kernel holds it. `None` for a mesh body.
     pub(crate) held: Option<std::sync::Arc<dyn HeldBody>>,
@@ -73,6 +74,9 @@ pub struct Body {
     pub(crate) mass: std::sync::Arc<std::sync::Mutex<Option<(f64, f64, Vec3)>>>,
     /// The last volume measured for this body, shared by clones and rigidly moved copies.
     pub(crate) volume: std::sync::Arc<std::sync::Mutex<Option<f64>>>,
+    /// [`crate::volume_to_say`]'s answer, a refusal included, so that no body is measured for a
+    /// message twice; shared by clones.
+    pub(crate) said_volume: std::sync::Arc<std::sync::OnceLock<std::result::Result<crate::SaidVolume, crate::Unsaid>>>,
     /// The exact box ([`Body::exact_bounds`]), measured on first use and shared by clones.
     pub(crate) bounds: std::sync::Arc<std::sync::Mutex<Option<Aabb3>>>,
     /// Set on a rigidly moved copy: the body it was moved from, whose exact box is measured once
@@ -209,6 +213,21 @@ pub struct FaceOrderTies {
     pub edges: usize,
 }
 
+/// How many faces and edges, and the volume (mm³) where it was measured already: never the geometry,
+/// which made one failing test's message 3.6 GB.
+impl std::fmt::Debug for Body {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let volume = self.volume.try_lock().ok().and_then(|v| *v);
+        let volume = volume.or_else(|| self.mass.try_lock().ok().and_then(|m| (*m).map(|(volume, ..)| volume)));
+        let mut out = f.debug_struct(if self.is_mesh() { "MeshBody" } else { "Body" });
+        out.field("faces", &self.face_count()).field("edges", &self.edge_count());
+        if let Some(volume) = volume {
+            out.field("volume", &volume);
+        }
+        out.finish()
+    }
+}
+
 impl Body {
     /// A body with `held` (or a mesh) and nothing else set.
     pub(crate) fn bare(held: Option<std::sync::Arc<dyn HeldBody>>, mesh: Option<std::sync::Arc<crate::meshbody::TriMesh>>) -> Body {
@@ -231,6 +250,7 @@ impl Body {
             size: if size.is_finite() { size.max(0.0) } else { 0.0 },
             mass: std::sync::Arc::new(std::sync::Mutex::new(None)),
             volume: std::sync::Arc::default(),
+            said_volume: std::sync::Arc::default(),
             bounds: std::sync::Arc::new(std::sync::Mutex::new(None)),
             placed: None,
             topo: std::sync::Arc::default(),
@@ -256,6 +276,12 @@ impl Body {
     /// origins are not checked against the operands here (only the operation knows them):
     /// [`Body::with_kernel_history`] and [`Body::with_history`] check them.
     pub fn held(body: std::sync::Arc<dyn HeldBody>) -> Body {
+        // What another kernel has to say of the body it made; scx's own warnings are noted where the
+        // operation is run (`crate::scx::warned`).
+        for note in body.notes() {
+            let sites = note.at.iter().filter_map(|at| at.point).map(crate::failure::location::Site::point).collect();
+            crate::validation::notice_once(note.text, sites);
+        }
         let mut b = Body::bare(Some(body), None);
         match b.kernel_history(None) {
             Some(Ok(h)) => b.history = Some(std::sync::Arc::new(h)),
@@ -317,9 +343,26 @@ impl Body {
     }
 
     /// `held` (this body's, another kernel's) taken over by scx through the neutral model or
-    /// STEP, once, shared by clones.
+    /// STEP, once, shared by clones. A hand-over that was stopped is not kept: the next work asks again.
     pub(crate) fn handed_over(&self, held: &dyn HeldBody) -> std::result::Result<&Taken, solidcraft_kernel_api::BackendError> {
-        self.taken.get_or_init(|| crate::scx::handover::take(held)).as_ref().map_err(Clone::clone)
+        if self.taken.get().is_none() {
+            let made = crate::scx::handover::take(held);
+            if let Err(e) = &made {
+                if matches!(e.kind(), solidcraft_kernel_api::BackendError::Cancelled(_)) {
+                    return Err(e.clone());
+                }
+                // (a stopped read is named by the stage it was stopped in)
+                if crate::stop::current().is_some_and(|stop| stop.is_stopped()) {
+                    return Err(solidcraft_kernel_api::BackendError::Cancelled("the body was being handed over".into()));
+                }
+            }
+            // (another thread's, where it was quicker)
+            let _ = self.taken.set(made);
+        }
+        match self.taken.get() {
+            Some(made) => made.as_ref().map_err(Clone::clone),
+            None => Err(solidcraft_kernel_api::BackendError::Internal("a body handed over was not kept".into())),
+        }
     }
 
     /// The scx body another kernel's body handed over, with its kernel's ids of the faces and
@@ -362,6 +405,12 @@ impl Body {
     /// The index of scx vertex `v` in this body's vertex order.
     pub fn vertex_index(&self, v: VertexId) -> Option<usize> {
         self.ids()?.vertex_index(v)
+    }
+
+    /// Whether the body is there in name only: it has no faces, so no volume, and nothing can be done
+    /// with it. Never so for a mesh body.
+    pub fn holds_nothing(&self) -> bool {
+        self.mesh.is_none() && self.scx().is_ok_and(|b| b.faces().next().is_none())
     }
 
     /// Whether the body is a mesh body.
@@ -487,6 +536,23 @@ pub(crate) fn bodyq_error(what: &str, e: scx_bodyq::BodyqError) -> KernelError {
         scx_bodyq::BodyqError::Cancelled => KernelError::Stopped(format!("{what} cancelled")),
         e => KernelError::Failed(format!("{what}: {e:?}")),
     }
+}
+
+/// Why scx's Form clearance gave no answer. "Not proved" isn't among these: it's an answer.
+fn clearance_error(what: &str, e: scx_forms_clearance::ClearanceError) -> KernelError {
+    use scx_forms_clearance::ClearanceError as E;
+    match e {
+        E::Body(e) => bodyq_error(what, e),
+        E::Cancelled => KernelError::Stopped(format!("{what} cancelled")),
+        e @ (E::Invalid { .. } | E::Cage(_)) => KernelError::Invalid(format!("{what}: {e}")),
+    }
+}
+
+/// The app counts the looks down from scx's own first allowance.
+const _: () = assert!(solidcraft_kernel_services::form_pull::form_clearance::MAX_LOOKS == scx_forms_clearance::MAX_LOOKS);
+
+fn scx_want(want: Want) -> scx_forms_clearance::Want {
+    scx_forms_clearance::Want { offset: want.offset, tolerance: want.tolerance }
 }
 
 /// The meshes made of one body (see [`Body::keeping_meshes`]), or its plans (see
@@ -1422,6 +1488,7 @@ impl Body {
             joins: held.joins.clone(),
             display_holes: std::sync::Arc::clone(&held.display_holes),
             folded: held.folded.clone(),
+            creases_read: held.creases_read,
         }));
         Ok(out)
     }
@@ -1534,12 +1601,12 @@ impl Body {
     /// or a face of another kind scx finds flat (`scx_bodyq::face_sketch_plane`, #14346).
     ///
     /// A body another kernel holds is asked itself ([`HeldBody::face_plane`]) when it answers, as
-    /// main asks it; scx reads it otherwise.
+    /// main asks it, by its own id of the face that became `index` in scx's form; scx reads it
+    /// otherwise. One scx can't take has no such form: `index` is then a place in its own order.
     pub fn planar_face(&self, index: usize) -> Option<solidcraft_values::Plane> {
         if self.held_elsewhere()
             && let Some(held) = self.held_body()
-            && let Some(Ok(topology)) = held.topology()
-            && let Some(given) = topology.faces.get(index).and_then(|f| held.face_plane(f.id))
+            && let Some(given) = self.given_face_id(held, index).and_then(|id| held.face_plane(id))
         {
             let p = given.ok().flatten()?;
             return solidcraft_values::Plane::new(p.origin.into(), p.x.into(), p.y.into());
@@ -1557,6 +1624,15 @@ impl Body {
             SketchPlane::Flat(p) => Some(p),
             SketchPlane::NotFlat | SketchPlane::Undecided => None,
         }
+    }
+
+    /// The id the kernel holding this body (`held`) gives the face that is `index` here.
+    fn given_face_id(&self, held: &dyn HeldBody, index: usize) -> Option<u64> {
+        let Ok(taken) = self.handed_over(held) else {
+            return held.topology()?.ok()?.faces.get(index).map(|f| f.id);
+        };
+        let face = taken.body.ids().faces.get(index)?;
+        taken.faces.iter().find(|(_, to)| to == face).map(|(id, _)| *id)
     }
 
     /// The plane a sketch on face `index` lies in, for New Sketch's picker: the face's plane,
@@ -1605,14 +1681,14 @@ impl Body {
     /// of them: it builds each NURBS face's grid once, where [`Body::edge_points`] builds the
     /// grids of an edge's faces again for every edge, and gives the same samples. `None` where
     /// the spec or the sampler cannot be made: each edge then answers alone.
-    fn edge_sampler(&self, chord: f64) -> Option<scx_tess::EdgeSampler<'_>> {
+    pub(crate) fn edge_sampler(&self, chord: f64) -> Option<scx_tess::EdgeSampler<'_>> {
         let b = self.scx().ok()?;
         scx_tess::EdgeSampler::new(b, &edge_spec(b, chord).ok()?).ok()
     }
 
     /// [`Body::edge_points`], sampled by `sampler` when given: one [`Body::edge_sampler`] of
     /// `self` at this `chord`.
-    fn edge_points_by(&self, e: EdgeId, chord: f64, sampler: Option<&scx_tess::EdgeSampler<'_>>) -> Result<Vec<Vec3>> {
+    pub(crate) fn edge_points_by(&self, e: EdgeId, chord: f64, sampler: Option<&scx_tess::EdgeSampler<'_>>) -> Result<Vec<Vec3>> {
         let b = self.scx()?;
         let edge = b.edge(e).ok_or_else(|| KernelError::Invalid("edge reference".into()))?;
         let (start, end) = (sp(edge.start().point()), sp(edge.end().point()));
@@ -1632,10 +1708,15 @@ impl Body {
         Ok(points)
     }
 
+    /// The chord [`Body::edge_faces_and_points`] samples each edge to.
+    pub(crate) fn edge_faces_chord(&self) -> f64 {
+        (self.size() * 1e-3).max(1e-4)
+    }
+
     /// For each edge of `self`, the faces it bounds (each once) and its exact polyline points.
     pub fn edge_faces_and_points(&self) -> Vec<(Vec<u32>, Vec<Vec3>)> {
         let Some(ids) = self.ids() else { return Vec::new() };
-        let chord = (self.size() * 1e-3).max(1e-4);
+        let chord = self.edge_faces_chord();
         let topology = self.topology();
         let sampler = self.edge_sampler(chord);
         ids.edges
@@ -3054,11 +3135,11 @@ impl Body {
         Ok(m)
     }
 
-    /// Sets a mesh's seam, smooth and sharp edge flags from this body.
+    /// Sets a mesh's seam, smooth, sharp and tangent edge flags from this body.
     pub fn flag_mesh_edges(&self, mesh: &mut Mesh) {
         if !self.is_mesh() {
             mesh.seams = crate::topo::seam_flags(self, mesh);
-            (mesh.smooth_edges, mesh.sharp_edges) = crate::smooth_edges::flags(self, mesh);
+            (mesh.smooth_edges, mesh.sharp_edges, mesh.tangent_edges) = crate::smooth_edges::flags(self, mesh);
         }
     }
 
@@ -3110,6 +3191,17 @@ impl Body {
         let body = self.scx()?;
         let Some(edge) = crate::scx::edges_of(body).nth(index) else { return Ok(None) };
         Ok(Some(self.edge_points(edge.id(), tol)?))
+    }
+
+    /// [`Body::edge_polyline`] read from the edge's curve alone: it answers beside a face without a
+    /// curvature bound too, where the display's points are refused.
+    pub(crate) fn edge_run(&self, index: usize, tol: f64) -> Result<Option<Vec<Vec3>>> {
+        if self.mesh.is_some() {
+            return self.edge_polyline(index, tol);
+        }
+        let body = self.scx()?;
+        let Some(edge) = crate::scx::edges_of(body).nth(index) else { return Ok(None) };
+        Ok(Some(self.edge_curve_points(edge.id(), tol)?))
     }
 
     /// Two boxes, one of which holds every point [`Body::edges`] and [`Body::edge_polylines`]
@@ -3566,6 +3658,33 @@ impl Body {
         }
     }
 
+    /// Outward unit normals of faces at points, in `queries`'s order, each as
+    /// [`Body::face_normal_at`] answers it. A face past the body's, a point that is not finite and
+    /// a place without a normal (a pole, an apex) give `None` and don't end the batch.
+    ///
+    /// # Errors
+    /// [`KernelError::Stopped`] when the evaluation is cancelled.
+    pub fn face_normals_at(&self, queries: &[(usize, Vec3)]) -> Result<Vec<Option<Vec3>>> {
+        queries
+            .iter()
+            .map(|&(face, point)| match self.face_normal_at(face, point) {
+                Err(e @ KernelError::Stopped(_)) => Err(e),
+                found => Ok(found.ok().flatten()),
+            })
+            .collect()
+    }
+
+    /// Where builds before #34711 had each face's centre, for the joint origins they saved
+    /// (#39653): on the points the mesh of 0.69.0 had along its edges at a chord tolerance.
+    /// `None` for a face that is not flat, or with an edge whose points there can't be told.
+    ///
+    /// # Errors
+    /// A mesh body; [`KernelError::Stopped`] when the evaluation is cancelled.
+    pub fn saved_joint_face_centres(&self, tol: f64) -> Result<Vec<Option<Vec3>>> {
+        self.require_brep("a saved joint's face centre")?;
+        crate::saved_face_centres::saved_face_centres(self, tol)
+    }
+
     /// Points strictly inside the body's material, at most one just under each face, from at most
     /// `max` faces spread evenly over its face list (main's `Body::material_points`, #31598):
     /// from a face's inner point (`scx_brep::Face::inner_point`) the probe steps along the
@@ -3784,6 +3903,8 @@ impl Body {
         }
         let id = self.face_id(face)?;
         let f = self.scx()?.face(id).ok_or_else(|| KernelError::Invalid("a point inside a face: no such face".into()))?;
+        // scx's own look takes no stop, so it is asked here.
+        crate::scx::call_stop().check().map_err(|_| KernelError::Stopped("a point inside a face: cancelled".into()))?;
         f.inner_point().map(sp).ok_or_else(|| KernelError::Failed("a point inside a face: scx places no point inside it".into()))
     }
 
@@ -3830,7 +3951,7 @@ impl Body {
     /// `query::offset_wall`). scx has no reading of an offset wall between freeform faces yet.
     ///
     /// # Errors
-    /// Unported (`Gap::Queries`).
+    /// Not supported yet, always.
     pub fn offset_walls(
         &self,
         faces: &[usize],
@@ -3838,7 +3959,7 @@ impl Body {
         limits: &solidcraft_kernel_api::WallLimits,
     ) -> Result<Vec<solidcraft_kernel_api::OffsetWall>> {
         let _ = (faces, any_of, limits);
-        Err(KernelError::from(crate::scx::gaps::unported(crate::scx::gaps::Gap::Queries, "the offset walls between freeform faces (Midsurface)")))
+        Err(KernelError::from(crate::scx::told::not_yet("the offset walls between freeform faces (Midsurface)")))
     }
 
     /// Whether `points` lie in the wall between faces `faces` of `thickness`, within `slack`
@@ -3846,26 +3967,20 @@ impl Body {
     /// (`scx_bodyq::wall_holds`), not between freeform faces.
     ///
     /// # Errors
-    /// Unported (`Gap::Queries`).
+    /// Not supported yet, always.
     pub fn offset_wall_holds(&self, faces: [usize; 2], thickness: f64, points: &[[f64; 3]], slack: f64) -> Result<bool> {
         let _ = (faces, thickness, points, slack);
-        Err(KernelError::from(crate::scx::gaps::unported(
-            crate::scx::gaps::Gap::Queries,
-            "whether points lie in the wall between two freeform faces",
-        )))
+        Err(KernelError::from(crate::scx::told::not_yet("whether points lie in the wall between two freeform faces")))
     }
 
     /// A proved bound on how far face `sheet_face` of `sheet` lies from face `face`'s exact offset
     /// by `depth`, `None` where not proved within `budget` (main's Midsurface check).
     ///
     /// # Errors
-    /// Unported (`Gap::Queries`).
+    /// Not supported yet, always.
     pub fn offset_sheet_bound(&self, face: usize, sheet: &Body, sheet_face: usize, depth: f64, budget: f64) -> Result<Option<f64>> {
         let _ = (face, sheet, sheet_face, depth, budget);
-        Err(KernelError::from(crate::scx::gaps::unported(
-            crate::scx::gaps::Gap::Queries,
-            "a proved bound of a sheet face from a face's exact offset",
-        )))
+        Err(KernelError::from(crate::scx::told::not_yet("a proved bound of a sheet face from a face's exact offset")))
     }
 
     /// The whole analytic surface halfway through a sphere, cone or torus wall of `thickness`
@@ -3873,10 +3988,10 @@ impl Body {
     /// walls); `None` for other faces.
     ///
     /// # Errors
-    /// Unported (`Gap::Queries`).
+    /// Not supported yet, always.
     pub fn offset_mid_surface(&self, face: usize, span: &[usize], inside: [f64; 3], thickness: f64) -> Result<Option<(Body, [f64; 3])>> {
         let _ = (face, span, inside, thickness);
-        Err(KernelError::from(crate::scx::gaps::unported(crate::scx::gaps::Gap::Queries, "the halfway surface of a sphere, cone or torus wall")))
+        Err(KernelError::from(crate::scx::told::not_yet("the halfway surface of a sphere, cone or torus wall")))
     }
 
     /// [`Body::face_normal_angle_interval`], for a caller that needs a face on a round that runs
@@ -4157,47 +4272,54 @@ impl Body {
     }
 
     /// Whether the evaluated Form over `faces` of `cage` keeps an offset from this body, proved for
-    /// every point of it (main's #32523 `form_clearance`, solidcore-forms): unported, scx has no
-    /// Form clearance proof.
+    /// every point of it or not at all (`scx_forms_clearance::clearance`). `looks` counts down the
+    /// work that is left for all answers about one edit. Stops with the work over this thread.
     ///
     /// # Errors
-    /// [`KernelError::Unported`], always.
-    pub fn form_clearance(
-        &self,
-        _cage: &solidcraft_kernel_services::form_pull::form_clearance::FormCage,
-        faces: &[usize],
-        want: solidcraft_kernel_services::form_pull::form_clearance::Want,
-        _looks: &mut usize,
-    ) -> Result<solidcraft_kernel_services::form_pull::form_clearance::Clearance> {
-        Err(crate::route::unported(
-            crate::scx::gaps::Gap::Helper,
-            format!("Form clearance ({} faces, offset {} mm): scx has no proof that a Form keeps an offset from a body", faces.len(), want.offset),
-        ))
+    /// [`KernelError::Invalid`] for a cage, faces or distances scx refuses;
+    /// [`KernelError::Stopped`] when the work over this thread stops; the body's own errors (a mesh
+    /// body has no exact faces).
+    pub fn form_clearance(&self, cage: &FormCage, faces: &[usize], want: Want, looks: &mut usize) -> Result<Clearance> {
+        use scx_forms_clearance as scx;
+        let (cage, error) = cage.placed();
+        let found = scx::clearance(self.scx()?, (&cage, error), faces, scx_want(want), looks, &crate::scx::call_stop())
+            .map_err(|e| clearance_error("Form clearance", e))?;
+        let answer = match found.answer {
+            scx::Answer::Kept => Answer::Kept,
+            scx::Answer::Broken => Answer::Broken,
+            scx::Answer::Unproven(why) => Answer::Unproven(match why {
+                scx::Why::WorkLimit => Why::WorkLimit,
+                scx::Why::TargetSurface => Why::TargetSurface,
+                scx::Why::TargetTolerance => Why::TargetTolerance,
+                scx::Why::Side => Why::Side,
+                scx::Why::Sheet => Why::Sheet,
+            }),
+        };
+        Ok(Clearance { answer, least: found.least.map(|(distance, p)| (distance, Vec3::new(p.x, p.y, p.z))) })
     }
 
-    /// The smallest raises that bring the evaluated Form to an offset from this body (main's
-    /// #32523 `form_raises`): unported, as [`Body::form_clearance`].
+    /// The smallest raises a search finds that bring the evaluated Form to an offset from this body
+    /// (`scx_forms_clearance::raise`): a guide, which only [`Body::form_clearance`] proves. Each
+    /// raise names the control points it moves and how far each goes, in the body's space, a
+    /// millimetre of it.
     ///
     /// # Errors
-    /// [`KernelError::Unported`], always.
+    /// As [`Body::form_clearance`], and for a raise of points the cage doesn't have.
     pub fn form_raises(
         &self,
-        _cage: &solidcraft_kernel_services::form_pull::form_clearance::FormCage,
+        cage: &FormCage,
         faces: &[usize],
-        want: solidcraft_kernel_services::form_pull::form_clearance::Want,
+        want: Want,
         raises: &[Vec<(usize, Vec3)>],
-        _cap: f64,
-        _looks: &mut usize,
-    ) -> Result<solidcraft_kernel_services::form_pull::form_clearance::Raises> {
-        Err(crate::route::unported(
-            crate::scx::gaps::Gap::Helper,
-            format!(
-                "Form raises ({} faces, {} points, offset {} mm): scx has no proof that a Form keeps an offset from a body",
-                faces.len(),
-                raises.len(),
-                want.offset
-            ),
-        ))
+        cap: f64,
+        looks: &mut usize,
+    ) -> Result<Raises> {
+        let (cage, error) = cage.placed();
+        let raises: Vec<Vec<_>> = raises.iter().map(|moves| moves.iter().map(|&(id, by)| (id, XVec3::new(by.x, by.y, by.z))).collect()).collect();
+        let stop = crate::scx::call_stop();
+        let found = scx_forms_clearance::raise(self.scx()?, (&cage, error), faces, scx_want(want), (&raises, cap), looks, &stop)
+            .map_err(|e| clearance_error("Form raises", e))?;
+        Ok(Raises { raises: found.raises, enough: found.enough, rounds: found.rounds })
     }
 
     /// The points of `faces` and `edges` and of `other`'s edge `edge` nearest each other.
@@ -4742,7 +4864,7 @@ fn contact_keys(bodies: &[&Body], i: usize, j: usize) -> Option<[(usize, u64); 2
     Some([(i, chord), (j, chord)])
 }
 
-fn exact_boxes_separate(a: &Body, b: &Body, gap: f64, tol: f64) -> bool {
+pub(crate) fn exact_boxes_separate(a: &Body, b: &Body, gap: f64, tol: f64) -> bool {
     let margin = gap + 2.0 * tol + a.tolerance() + b.tolerance();
     if !margin.is_finite() {
         return false;

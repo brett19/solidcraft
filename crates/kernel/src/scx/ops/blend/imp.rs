@@ -186,9 +186,10 @@ pub(super) fn refusal(brep: &scx_brep::Brep, what: &str, chamfer_scale: bool, e:
         Refusal::TooLarge { why, .. } => KernelError::TooLarge(why.into()).at(super::refusal::edge_place(brep, e)),
         Refusal::TooSmall(why) => KernelError::Invalid(why),
         Refusal::Refused(why) => KernelError::Refused(why),
-        Refusal::Unported(why) => KernelError::from(unported(Gap::ScxRefuses, why)),
+        Refusal::Unsupported(why) => KernelError::Unsupported(why),
         Refusal::Cancelled => crate::watch::cancelled_error(what),
-        Refusal::Exhausted(why) | Refusal::Failed(why) => KernelError::Failed(why),
+        Refusal::Exhausted(why) => KernelError::TooMuchWork(why),
+        Refusal::Failed(why) => KernelError::Failed(why),
     }
 }
 
@@ -268,7 +269,7 @@ fn refusal_on(brep: &scx_brep::Brep, what: &str, chamfer_scale: bool, e: &Insert
 pub(super) fn held_result(body: &Body, brep: scx_brep::Brep, changes: &scx_brep::Changes) -> Result<Body> {
     let before = body.scx_held()?;
     let mut out = ScxBody::hold_with(brep, None);
-    out.history = Some(crate::scx::history::of(&out, changes, &[before]));
+    out.history = Some(crate::scx::history::of(&out, changes, &[before])?);
     Ok(Body::of_scx(out))
 }
 
@@ -658,6 +659,7 @@ pub(super) fn blend_setback(body: &Body, kind: Kind, edges: &[Vec3], sizes: &[f6
         .map_err(|e| {
             setback_too_short(brep, what, opts, &e)
                 .or_else(|| setback_too_long(brep, what, &e))
+                .or_else(|| setback_no_patch(brep, what, &e))
                 .unwrap_or_else(|| corner_style_named(brep, pick_tolerance(body), &[], &e, refusal_on(brep, what, false, &e)))
         })
         .map_err(|e| crate::blend::noting_causes(e, next, body, &asked_edges(body, &asks)))?;
@@ -748,6 +750,34 @@ fn setback_too_long(brep: &scx_brep::Brep, what: &str, e: &InsertError) -> Optio
         )
         .at(place),
     )
+}
+
+/// Setbacks no patch builds with, too large in main's words (#13832): held short by a corner at the
+/// other end of an edge with no fill certified within them (scx's
+/// `FillError::SetbackUncertifiedWithinRails`), naming how far they reach, or longer than the
+/// corner's edges where the fill would be certified (`SetbackTooShort` that nothing `builds`).
+fn setback_no_patch(brep: &scx_brep::Brep, what: &str, e: &InsertError) -> Option<KernelError> {
+    let InsertError::Fill { vertex, cause, .. } = e else { return None };
+    let why = match cause {
+        scx_blend::FillError::SetbackUncertifiedWithinRails { reach } => format!(
+            "no patch tried is certified within the setbacks that the corner at the other end of an edge limits to {} mm",
+            crate::blend::trimmed_mm(reach.mm())
+        ),
+        scx_blend::FillError::SetbackTooShort { builds: None, .. } => "the setback the patch needs does not fit on the corner's edges".to_string(),
+        _ => return None,
+    };
+    // The corner's point, as the refusal's place (decision 86).
+    let (at, place) = brep
+        .vertex(*vertex)
+        .map(|v| v3(v.point()))
+        .map(|p| {
+            crate::failure::location::place(
+                format!(" for the corner at ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z),
+                crate::failure::location::Site::point(p),
+            )
+        })
+        .unwrap_or_default();
+    Some(KernelError::TooLarge(format!("the {what} is larger than the faces beside its edges allow{at}: {why}").into()).at(place))
 }
 
 /// [`blend_setback`] with the set-back corners left open (`super::OpenCorners`).

@@ -23,7 +23,6 @@ scx-local = { workspace = true }
 scx-planar = { workspace = true }
 scx-nurbs = { workspace = true }
 scx-step = { workspace = true }
-scx-import-sc = { workspace = true }
 scx-blend = { workspace = true }
 scx-taper = { workspace = true }
 scx-tess = { workspace = true }
@@ -31,7 +30,6 @@ scx-mass = { workspace = true }
 scx-bodyq = { workspace = true }
 scx-check = { workspace = true }
 scx-record = { workspace = true }
-scx-epoch = { workspace = true }
 scx-algo = { workspace = true }
 scx-cadir = { workspace = true }
 scx-cadir-model = { workspace = true }
@@ -39,6 +37,7 @@ scx-deform = { workspace = true }
 scx-drawing = { workspace = true }
 scx-dxf = { workspace = true }
 scx-forms = { workspace = true }
+scx-forms-clearance = { workspace = true }
 scx-frames = { workspace = true }
 scx-hlr = { workspace = true }
 scx-iges = { workspace = true }
@@ -58,6 +57,8 @@ scx-threads = { workspace = true }
 scx-weld = { workspace = true }
 serde_with = { workspace = true }
 solidcraft-kernel-services = { workspace = true }
+# The reader of bodies saved before scx (solidcore's records).
+solidcraft-solidcore-compat = { workspace = true }
 solidcraft-values = { workspace = true }
 solidcraft-geom = { workspace = true }
 # Deterministic maths (DetMath), forwarding to scx_num::fmath.
@@ -97,6 +98,8 @@ required-features = ["backend-occt"]
 
 [features]
 # Open CASCADE (OCCT) as a second kernel beside scx, for measurement only
-# (docs/kernel-support.md). Parked: the adapter is not ported to HeldKernel yet, so this builds nothing.
+# (docs/kernel-support.md). Parked: the adapter does not implement HeldKernel yet, so this builds nothing.
 # Off by default; no build we ship, no release and no CI job turns it on.
 backend-occt = ["dep:occt-capi"]
+# Tests only: a result stored by a build that does not know its scx holds for one that does not either.
+trust-unknown-scx = []

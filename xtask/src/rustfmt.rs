@@ -10,7 +10,7 @@
 //! So this collects the same files the way `cargo fmt --all` does (`cargo metadata --no-deps`,
 //! then the manifest of each path dependency) and runs `rustfmt` on as many at a time as fit,
 //! on every platform. Unlike `cargo fmt --all` it leaves path dependencies outside the
-//! repository alone: scx's crates are a sibling checkout (`../scx`), another repository with
+//! repository alone: scx's crates, when patched in from a checkout, are another repository with
 //! its own formatting, which this must neither rewrite nor fail on.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,7 +35,7 @@ pub type Roots = BTreeMap<String, BTreeSet<PathBuf>>;
 pub fn run(root: &Path, check: bool) -> Result<(), String> {
     let inside = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let roots = roots(&root.join("Cargo.toml"), &mut |manifest| {
-        // A path dependency outside the repository (scx's sibling checkout) is not ours to format.
+        // A path dependency outside the repository (a checkout of scx) is not ours to format.
         let within = manifest.parent().and_then(|d| std::fs::canonicalize(d).ok()).is_some_and(|d| d.starts_with(&inside));
         if !manifest.exists() || !within {
             return Ok(None);

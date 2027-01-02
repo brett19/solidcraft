@@ -370,17 +370,8 @@ pub fn runs(circles: &[Circle], tol: f64) -> Option<Vec<Run>> {
             && let Some((centre, radius)) = arc_of(run.circles(circles))
         {
             let (start, end) = (run.rows.start, run.rows.end);
-            let round_step = run
-                .rows
-                .clone()
-                .filter_map(|row| steps.get(row).copied().map(length))
-                .fold(0.0_f64, f64::max);
-            let shorter = |row: usize| {
-                steps
-                    .get(row)
-                    .copied()
-                    .is_some_and(|s| length(s) <= round_step + 2.0 * tol)
-            };
+            let round_step = run.rows.clone().filter_map(|row| steps.get(row).copied().map(length)).fold(0.0_f64, f64::max);
+            let shorter = |row: usize| steps.get(row).copied().is_some_and(|s| length(s) <= round_step + 2.0 * tol);
             let on = |r: Option<&Run>, circle: usize| {
                 r.is_some_and(|r| r.kind == RunKind::Straight && r.rows.len() == 1)
                     && circles.get(circle).is_some_and(|c| (apart(*c, centre) - radius).abs() <= tol)
@@ -398,8 +389,7 @@ pub fn runs(circles: &[Circle], tol: f64) -> Option<Vec<Run>> {
                 }
                 continue;
             }
-            if on(out.get(i + 1), end + 1) && end > 1 && shorter(end) && same_way(end - 1, end - 2)
-            {
+            if on(out.get(i + 1), end + 1) && end > 1 && shorter(end) && same_way(end - 1, end - 2) {
                 out.remove(i + 1);
                 if let Some(r) = out.get_mut(i) {
                     r.rows.end = end + 1;
@@ -638,15 +628,9 @@ mod tests {
             let a = (9.0 + 34.0 * f64::from(k) / 9.0).to_radians();
             foot_and_ball.push((23.595 * det::sin(a), 23.595 * det::cos(a)));
         }
-        assert_eq!(
-            kinds(&foot_and_ball),
-            [(0..1, RunKind::Straight), (1..10, RunKind::Round)]
-        );
+        assert_eq!(kinds(&foot_and_ball), [(0..1, RunKind::Straight), (1..10, RunKind::Round)]);
         foot_and_ball.reverse();
-        assert_eq!(
-            kinds(&foot_and_ball),
-            [(0..9, RunKind::Round), (9..10, RunKind::Straight)]
-        );
+        assert_eq!(kinds(&foot_and_ball), [(0..9, RunKind::Round), (9..10, RunKind::Straight)]);
     }
 
     /// Two rows of facets up z, given out of order: circles (0, 2), (3, 2), (5, 1). A facet with

@@ -2,7 +2,7 @@
 //! tolerances and dimensions), as `solidcraft-io`'s `step_pmi` decides them from annotations, and
 //! the same records as scx's STEP writer takes them ([`scx_step::pmi`]), on the scx ids of the
 //! bodies' faces, edges and vertices. scx checks and writes them: every record, or no file.
-//! Reading them back is not wired up yet ([`crate::scx::gaps::Gap::StepPmi`]).
+//! Reading them back is not wired up yet.
 
 #![allow(missing_docs)]
 
@@ -313,6 +313,54 @@ pub struct PmiDatumIds {
     pub established: BTreeSet<u64>,
 }
 
+/// A reference in a source record. A missing entry still occupies its slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableLink {
+    /// The attribute or member's role in its owner.
+    pub role: &'static str,
+    /// The file's instance number, even for a dangling reference.
+    pub target: Option<u64>,
+    /// Why the link could not be followed.
+    pub problem: Option<&'static str>,
+}
+
+/// A measure as supplied, before conversion or application of any tolerance.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TableMeasure {
+    /// The type around the number, for example `LENGTH_MEASURE`.
+    pub quantity: String,
+    /// The number in the supplied unit.
+    pub value: f64,
+    /// The instance number of the unit.
+    pub unit_id: u64,
+    /// The SI prefix and base together, or a conversion-based unit's stated name.
+    pub unit: String,
+}
+
+/// A single Part 21 instance of a table, structured text or general tolerance. These ids are local
+/// to the exchange.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TableSource {
+    /// Instance number.
+    pub id: u64,
+    /// Long entity name.
+    pub kind: &'static str,
+    /// Name of the item, representation or relationship.
+    pub name: Option<String>,
+    /// The description of a text item.
+    pub text: Option<String>,
+    /// Whether member links have an order. Absent for non-aggregates or unknown order.
+    pub ordered: Option<bool>,
+    /// A named measure or one limit of an individual tolerance.
+    pub measure: Option<TableMeasure>,
+    /// Explicit references, in source order, including unresolved ones.
+    pub links: Vec<TableLink>,
+    /// Other records in this result that explicitly name this one.
+    pub referenced_by: Vec<u64>,
+    /// A defect of the record itself, independently of its links.
+    pub problem: Option<&'static str>,
+}
+
 /// The PMI a STEP file holds, on the imported bodies, and what of it was not read.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReadPmi {
@@ -320,23 +368,21 @@ pub struct ReadPmi {
     pub pmi: StepPmi,
     /// Which of the file's datums the records of `pmi` establish and name.
     pub datum_ids: PmiDatumIds,
+    /// The records of the file's tables, structured text and general tolerances, as supplied.
+    pub table_sources: Vec<TableSource>,
     /// One line for each record left out, saying which and why.
     pub not_read: Vec<String>,
 }
 
 /// The semantic PMI of `text`, the STEP file `bodies` were imported from. Refused: scx-step
 /// reads them ([`scx_step::pmi::read`]), but an import keeps no edge or vertex of the file to put
-/// them on yet ([`crate::scx::gaps::Gap::StepPmi`]).
+/// them on yet.
 ///
 /// # Errors
-/// The unported refusal.
+/// Not supported yet, always.
 pub fn step_read_pmi(text: &str, bodies: &[crate::ImportedBody]) -> crate::Result<ReadPmi> {
     let _ = (text, bodies);
-    Err(crate::scx::gaps::unported(
-        crate::scx::gaps::Gap::StepPmi,
-        "reading AP242 semantic PMI (datums, geometric tolerances, dimensions) from a STEP file",
-    )
-    .into())
+    Err(crate::scx::told::not_yet("reading AP242 semantic PMI (datums, geometric tolerances, dimensions) from a STEP file").into())
 }
 
 #[cfg(test)]

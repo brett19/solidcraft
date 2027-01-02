@@ -6,7 +6,7 @@
 # v<N>/, where N is the number development builds have been writing for them (the family's last
 # folded format + 1). Commit the result with the release's version bump. Nothing to do for a family
 # with nothing pending. See crates/doc/src/format/pending/README.md. The kernel's result numbers
-# need no fold: each is scx's results epoch (crates/kernel/src/result_versions.rs).
+# need no fold: each is taken from which scx the build has (crates/kernel/src/result_versions.rs).
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)

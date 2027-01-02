@@ -34,7 +34,7 @@ fn block() -> Body {
 /// `op` on scx, its volume against the closed form where there is one; the result held by scx.
 fn agree(what: &str, op: impl Fn() -> solidcraft_kernel::Result<Body>, truth: Option<f64>) -> Body {
     let x = held_kernel::with(Arc::new(ScxKernel), &op).unwrap_or_else(|e| panic!("{what}: scx: {e}"));
-    assert!(on_scx(&x), "{what}: scx holds the result (unported {:?})", held_kernel::unported_counts());
+    assert!(on_scx(&x), "{what}: scx holds the result (not made {:?})", held_kernel::not_made_counts());
     let vx = volume(&x);
     println!("{what}: scx {vx:.6} ({} faces)", x.face_count());
     if let Some(t) = truth {

@@ -14,7 +14,7 @@ pub(crate) type Read = (solidcraft_kernel::ImportRecords, Vec<String>, Vec<Refus
 
 /// A model cadmpeg's codec `codec` decoded from `bytes` (the contents of file `name`), read into
 /// records written by the program `system` names, with what cadmpeg could not bring over: the
-/// body members FreeCAD shows only through its body hidden, the model validated, its bodies traced
+/// shapes FreeCAD does not show hidden, the model validated, its bodies traced
 /// ([`traced_records_with`], with `colours`, `shown` and `externals`), and the figures the file states for its parts
 /// checked against them ([`crate::validation::check`]). `limit` is the size limit the decode caps
 /// were scaled with.
@@ -31,8 +31,9 @@ pub(crate) fn records_of(
     shown: bool,
     externals: Option<&crate::creo::Externals>,
 ) -> Result<Read, ExchangeError> {
-    decode::hide_binders(&mut ir);
+    decode::hide_unshown(&mut ir);
     decode::fold_freecad_bodies(&mut ir);
+    crate::freecad_storeys::hide_storey_copies(&mut ir);
     // A Creo assembly holds no geometry of its own: its parts are in the files it places.
     let placed_files = externals.is_some() && crate::creo::places_files(&ir);
     if !report.geometry_transferred() && !placed_files {
@@ -130,7 +131,7 @@ pub(crate) fn traced_records_with(
         let body = by_id.get(r.body.as_str());
         let (color, paint) = looks.as_ref().map_or((None, None), |l| l.paint_of(ir, &r.body, &r.face_origin));
         if let Some(why) = &r.opened {
-            warnings.push(format!("{}: not closed, so its faces came in as an open surface: {why}", label(&r.body)));
+            warnings.push(format!("{}: not closed: its faces came in as an open surface, and these were left out: {why}", label(&r.body)));
         }
         let record = RecordBody {
             name: body.and_then(|b| b.name.as_deref()).map(str::trim).unwrap_or_default().to_string(),
@@ -149,6 +150,7 @@ pub(crate) fn traced_records_with(
             sheet: r.sheet,
             copy_of: None,
             mesh: None,
+            own_form: None,
         };
         unplaced.push(assembly::Unplaced { body: r.body, record });
     }
@@ -230,6 +232,7 @@ pub(crate) fn traced_records_with(
                 positions: t.vertices().iter().map(|p| p.coordinates().map(|c| c.get())).collect(),
                 triangles: t.triangles(),
             }),
+            own_form: None,
         };
         unplaced.push(assembly::Unplaced { body: id.to_string(), record });
     }

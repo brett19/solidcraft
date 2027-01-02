@@ -20,11 +20,12 @@ crates/doc/src/end_cap.rs:END_TOL tolerance
 crates/doc/src/end_cap.rs:samples sampling
 crates/doc/src/end_plate.rs:ANGLE_TOL tolerance
 crates/doc/src/end_plate.rs:TOL tolerance
-crates/doc/src/eval_more.rs:sample_chain sampling
+crates/doc/src/eval_more.rs:chain_samples sampling
 crates/doc/src/eval_net_edit.rs:MAX_REBUILD_TOLERANCE_MM tolerance
 crates/doc/src/eval_surface.rs:boundary_frames sampling
 crates/doc/src/eval_tab_slot.rs:JOINT_TOL tolerance
 # main's Form pipe profile tolerances (c25); go when scx gives the cage's own (row to ask).
+crates/doc/src/face_anchor.rs:LINKED_FACE_TOLERANCE tolerance
 crates/doc/src/forms/pipe.rs:PROFILE_TOLERANCE tolerance
 crates/doc/src/forms/pipe.rs:SAMPLE_TOLERANCE tolerance
 crates/doc/src/forms/weld_native.rs:MAP_TOLERANCE tolerance
@@ -75,11 +76,13 @@ crates/engine/src/cmd/component_matrix.rs:TOLERANCE tolerance
 crates/engine/src/cmd/drawing_note.rs:off_paper::EPS tolerance
 crates/engine/src/cmd/fastener_stack.rs:AXIS_TOLERANCE tolerance
 crates/engine/src/cmd/fastener_stack.rs:LENGTH_EPS tolerance
-# Forms Pull (main #32523) is unported until scx has it: its clearance tolerance goes with it when Pull comes from scx (scx PF5753, c17).
+# Forms Pull (main #32523): how much of the offset asked for may be missing, which scx's proof takes as an argument (scx_forms_clearance::Want).
 crates/engine/src/cmd/forms_prototype/pull.rs:CLEARANCE_TOLERANCE tolerance
 # main's frame sections from a file (6589c047a1): how far apart a DXF's line ends may lie, and how finely a nesting check draws an outline.
 crates/engine/src/cmd/frame_profile_file.rs:DXF_JOIN_TOLERANCE_MM tolerance
 crates/engine/src/cmd/frame_profile_file.rs:SAMPLE_TOL_MM tolerance
+crates/engine/src/cmd/joint_settings.rs:FRAME_TOLERANCE tolerance
+crates/engine/src/cmd/joint_settings.rs:READ_TOLERANCE tolerance
 crates/engine/src/cmd/motion_limits.rs:START_TOLERANCE tolerance
 crates/engine/src/cmd/motion_load_case.rs:GROUP_TOLERANCE tolerance
 crates/engine/src/cmd/motion_load_case.rs:SEAT_TOLERANCE tolerance
@@ -88,6 +91,7 @@ crates/engine/src/cmd/motion_simulate_inputs.rs:START_TOLERANCE tolerance
 crates/engine/src/cmd/motion_simulate_inputs.rs:TORN_TOLERANCE tolerance
 crates/engine/src/cmd/open_saved_model.rs:BASE_TOL tolerance
 crates/engine/src/cmd/point_cloud_deviation.rs:TOLERANCE tolerance
+crates/engine/src/cmd/section_curves.rs:JOIN_TOLERANCE tolerance
 crates/engine/src/cmd/sketch.rs:CONNECT_TOL tolerance
 crates/engine/src/cmd/sketch_drag.rs:SWEEP_EPS tolerance
 crates/engine/src/cmd/sketch_import.rs:DEFAULT_TOLERANCE_MM tolerance
@@ -103,12 +107,15 @@ crates/engine/src/drawing_dimension_paper.rs:TOL_HORIZ_GAP_MM tolerance
 crates/engine/src/drawing_dimension_paper.rs:TOL_MM tolerance
 crates/engine/src/drawing_scene.rs:HATCH_CUT_TOLERANCE_MM tolerance
 crates/engine/src/point_cloud_pick.rs:SECTION_EPS tolerance
+crates/engine/src/render_decals.rs:point_in_cover::EPS tolerance
 crates/engine/src/schema/control_net.rs:MAX_TOLERANCE_MM tolerance
 crates/engine/src/schema/hole_stacks.rs:MAX_AXIS_TOLERANCE tolerance
 crates/engine/src/schema/holes.rs:DEFAULT_ANGLE_TOLERANCE_DEG tolerance
 crates/engine/src/schema/holes.rs:MAX_ANGLE_TOLERANCE_DEG tolerance
 crates/engine/src/schema/net_edits.rs:MAX_TOLERANCE_MM tolerance
+crates/engine/src/schema/section_curves.rs:DEFAULT_SAMPLE_TOLERANCE tolerance
 crates/engine/src/step_delta.rs:ABS_TOL tolerance
+crates/engine/src/step_delta.rs:COM_TOL tolerance
 crates/engine/src/step_delta.rs:REL_TOL tolerance
 crates/engine/src/view.rs:SKETCH_GRID_CROSSING_STEPS tolerance
 # main's welds release (#35311): a moved weld's ghost edge tolerance; goes when scx gives it (row to ask, c23).
@@ -147,7 +154,6 @@ crates/feature-frames/src/joint_plate.rs:ARC_TOLERANCE tolerance
 crates/feature-frames/src/joint_plate.rs:MEET_TOLERANCE tolerance
 # main c14 (#31855 Joint Plate, main's own): the plate and packer extrusion's 1e-7 mm tolerance; to take from the kernel.
 crates/feature-frames/src/ops/frame_joint_plate.rs:EXTRUDE_TOLERANCE tolerance
-crates/feature-frames/src/plate_layout.rs:EPS tolerance
 crates/feature-frames/src/prism_member.rs:FRAME_TOLERANCE tolerance
 crates/feature-frames/src/sweep_member.rs:PARTS_TOLERANCE tolerance
 crates/feature-frames/src/sweep_member.rs:VERTICAL_TOLERANCE tolerance
@@ -181,8 +187,9 @@ crates/feature-sheet-metal/src/flat/layout.rs:spline sampling
 crates/feature-sheet-metal/src/flat/sheet.rs:LAP_ALONG_TOL tolerance
 # main's weld offset tolerance (c25); row to ask.
 crates/feature-weld/src/weld_build.rs:OFFSET_TOLERANCE tolerance
+crates/feature-weld/src/weld_build/lengths.rs:rim_pieces sampling
 crates/feature-weld/src/weld_float.rs:FREE_CURVE_TOL tolerance
-# main's welds release (#35311): the smooth sweep's fit tolerance (main's carried sections; the port's sweep_smooth is unported); row to ask (c23).
+# main's welds release (#35311): the smooth sweep's fit tolerance (main's carried sections; the port's sweep_smooth is not made); row to ask (c23).
 crates/feature-weld/src/weld_float.rs:SMOOTH_TOL tolerance
 # main's welds release (#35311): weld passes' layout tolerance; row to ask (c23).
 crates/feature-weld/src/weld_passes.rs:TOL tolerance
@@ -198,7 +205,6 @@ crates/geom/src/fill_general.rs:CORNER_ANGLE_TOL tolerance
 crates/geom/src/fill_iso.rs:BREAK_TOL tolerance
 # main's fill (c35): the most a knot may move, as a share of its piece; nothing is drawn.
 crates/geom/src/fill_iso.rs:MOST_CUT_TOL tolerance
-crates/geom/src/fill_iso.rs:Quilt::ring sampling
 crates/geom/src/fill_iso.rs:WEIGHT_TOL tolerance
 crates/geom/src/fill_iso.rs:linkage sampling
 crates/geom/src/fill_iso.rs:nearest sampling
@@ -229,12 +235,20 @@ crates/kernel/src/iges_in.rs:Tr::curve_parts sampling
 # main's solder mask openings joined at once (solidcore_ops::prism, c25); goes with the scx_planar row.
 crates/kernel/src/planar_openings.rs:TOLERANCE tolerance
 crates/kernel/src/prism.rs:PLANAR_FIT_TOL tolerance
+crates/kernel/src/route/curves.rs:NO_TOLERANCE tolerance
 crates/kernel/src/services.rs:form_transform::MAX_STEPS tolerance
 crates/kernel/src/services/form_affine.rs:ANGLE_TOLERANCE tolerance
+crates/math/src/cable_split.rs:MOST_STEPS tolerance
+crates/math/src/curved.rs:GAP_EPS tolerance
+crates/math/src/curved/apart.rs:TOLD tolerance
+crates/math/src/curved/build.rs:MOST_READ_TOL tolerance
+crates/math/src/curved/build.rs:READ_TOL tolerance
 crates/math/src/ellipse_distance.rs:TOLERANCE tolerance
+crates/math/src/heavier_glyph.rs:crossing sampling
 crates/math/src/lib.rs:EPS tolerance
 crates/math/src/placed_copy.rs:PLACED_COPY_NORMAL_TOLERANCE tolerance
 crates/math/src/placed_copy.rs:PLACED_COPY_TOLERANCE tolerance
+crates/math/src/plate_layout.rs:EPS tolerance
 crates/math/src/profile.rs:CONTAINS_TOL tolerance
 crates/math/src/profile.rs:Seg2::polyline sampling
 crates/math/src/profile.rs:newton_closest sampling
@@ -302,17 +316,22 @@ crates/sketch/src/thin.rs:refine_crossing sampling
 crates/sketch/src/wire.rs:ARC_TOL tolerance
 crates/sketch/src/wire_modify.rs:INTERSECT_TOL tolerance
 crates/sketch/src/wire_solve.rs:ARC_TOL tolerance
+crates/sketch/src/wire_solve.rs:RANK_TOL tolerance
 crates/sketch/src/wire_solve.rs:TOL tolerance
 crates/ui-egui/src/boundary_curves.rs:middle sampling
 crates/ui-egui/src/canvas.rs:radius_spline_handles sampling
 crates/ui-egui/src/dialogs.rs:VERTEX_TOLERANCE tolerance
 crates/ui-egui/src/dialogs.rs:object_target::TOLERANCE tolerance
+crates/ui-egui/src/dialogs.rs:runs_along_edge sampling
 crates/ui-egui/src/dialogs_align/cumulative.rs:TOLERANCE_MM tolerance
 crates/ui-egui/src/dialogs_insert_drawing.rs:MIN_TOLERANCE_MM tolerance
 crates/ui-egui/src/dialogs_motion.rs:STEPS_PER_S tolerance
+crates/ui-egui/src/dialogs_move/contact.rs:TOLERANCE tolerance
+crates/ui-egui/src/dialogs_save_mesh.rs:START_TOLERANCE tolerance
 crates/ui-egui/src/drawing_sheet_page.rs:PHASE_STEPS tolerance
 crates/ui-egui/src/drawing_sheet_page.rs:TOLERANCE_PX tolerance
 crates/ui-egui/src/drawing_workspace/dimension.rs:PREVIEW_TOLERANCE_MM tolerance
+crates/ui-egui/src/drawing_workspace/dimension.rs:centre_round sampling
 crates/ui-egui/src/drawing_workspace/edge_pick.rs:paint_pick sampling
 crates/ui-egui/src/drawing_workspace/gdt.rs:PREVIEW_TOLERANCE_MM tolerance
 crates/ui-egui/src/drawing_workspace/note.rs:PREVIEW_TOLERANCE_MM tolerance

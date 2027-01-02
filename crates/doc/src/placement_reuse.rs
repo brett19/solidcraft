@@ -5,7 +5,7 @@
 
 use super::{AxisRef, Document, Feature, FeatureId, FeatureKind, Model, ModelBody, ModelState, Operation, PlaneRef, ScaleAbout};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
 #[derive(Clone, Debug)]
@@ -15,6 +15,69 @@ pub(super) struct Inputs {
 }
 
 impl Model {
+    /// Geometry a settled, component-local joint graph would read at every Capture
+    /// Position. The caller must check this same state was retained after evaluation:
+    /// changing a marker's parameters can invalidate an earlier feature.
+    pub fn capture_joint_geometry(&self, doc: &Document) -> Option<(u64, Arc<ModelState>)> {
+        use crate::joints::Snap;
+        // CaptureStepper can solve before more geometry arrives on a loop, before
+        // changing an existing body, or before a feature reads a placement. Admit
+        // only independent additions, with the joint inputs complete at marker one.
+        if super::has_joint_loops(doc) {
+            return None;
+        }
+        let components = doc.features.iter().map(|f| (f.id, f.component)).collect();
+        let owners = super::FeatureComponents::new(doc);
+        let mut first = None;
+        let mut later_sketches = HashSet::new();
+        let mut later_parts = HashSet::new();
+        for (i, f) in doc.features.iter().enumerate() {
+            if matches!(f.kind, FeatureKind::CapturePosition { .. }) {
+                first.get_or_insert(f.id);
+                continue;
+            }
+            if f.suppressed || f.profile_frame.is_some() || !local_geometry(f, &components) {
+                return None;
+            }
+            let before = i.checked_sub(1).and_then(|n| self.results.get(n)).map_or(&self.empty, |r| &r.state);
+            if super::placement_digest(doc, f, Some(before), &owners) != 0 {
+                return None;
+            }
+            if first.is_some() {
+                match f.kind {
+                    FeatureKind::Sketch { .. } => {
+                        later_sketches.insert(f.id);
+                    }
+                    // Imports and legacy transfers can give bodies to other parts.
+                    FeatureKind::Import { .. } | FeatureKind::MeshImport { .. } => return None,
+                    _ if doc.body_components.is_empty() => {
+                        later_parts.insert(f.component);
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        let marker = first?;
+        // Index once even when many independent features separate the markers.
+        let mut later = HashSet::new();
+        if !later_parts.is_empty() {
+            later.extend(doc.occurrences.iter().filter(|o| later_parts.contains(&o.component)).map(|o| o.id));
+            if later_parts.contains(&0) {
+                later.insert(0);
+            }
+        }
+        if doc
+            .assembly
+            .joints
+            .iter()
+            .flat_map(|j| [&j.a, &j.b])
+            .any(|o| later.contains(&o.occurrence) || matches!(o.snap, Snap::SketchPoint { sketch, .. } if later_sketches.contains(&sketch)))
+        {
+            return None;
+        }
+        Some((marker, self.state_before(marker)))
+    }
+
     /// Evaluate a shared document, retaining a proof for subsequent placement-only changes.
     /// Returns whether the timeline was evaluated. The normal `evaluate` remains available
     /// for callers without a shared document and invalidates this proof.
@@ -151,6 +214,7 @@ pub(super) fn local_geometry(f: &Feature, components: &HashMap<u64, u64>) -> boo
                 through_all_by_direction: _,
                 taper: _,
                 taper2: _,
+                profile_offset: _,
                 to,
                 to_offset: _,
                 through_all2,
@@ -169,6 +233,7 @@ pub(super) fn local_geometry(f: &Feature, components: &HashMap<u64, u64>) -> boo
                 to2_ref: _,
                 extend_to_face: _,
                 to_snapped_face: _,
+                to_guessed_end: _,
                 to_next,
             } = extent;
             to.is_none()
@@ -642,6 +707,7 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
                 second_follows_first: _,
                 taper: _,
                 taper2: _,
+                profile_offset: _,
                 corner: _,
                 to,
                 to_offset: _,
@@ -660,6 +726,7 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
                 to2_ref,
                 extend_to_face: _,
                 to_snapped_face: _,
+                to_guessed_end: _,
                 to_next,
                 through_all_to_corner: _,
                 through_all_by_direction: _,
@@ -708,7 +775,7 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
             path,
             path_body,
             path_edges: _,
-            orientation: _,
+            orientation,
             twist: _,
             scale: _,
             rails,
@@ -717,6 +784,7 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
             targets,
             target_features,
             whole_curves: _,
+            starts_at_crossing: _,
         } => {
             let path_ok = match path_body {
                 Some(body) => body_owned_by(doc, components, before, &body.0, f.component),
@@ -729,6 +797,7 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
                 && target_features.is_empty()
                 && own_sketch(doc, components, sketch.0, f.component)
                 && path_ok
+                && orientation.faces().is_none_or(|on| body_owned_by(doc, components, before, &on.body.0, f.component))
                 && rails.iter().flat_map(crate::SweepRail::sketches).all(|sketch| own_sketch(doc, components, sketch.0, f.component))
                 && boolean_body_targets_local(doc, components, before, f, *operation, targets)
         }
@@ -747,7 +816,9 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
             rails_leaning: _,
             measured_spacing: _,
             angle_along_end: _,
+            angle_by_normals: _,
             measured_ends: _,
+            skin_rules: _,
         } => {
             no_attachments(f)
                 && target_features.is_empty()
@@ -804,7 +875,7 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
                     None => modified_or_created_bodies_owned_by(doc, components, before, after, f.component, true),
                 }
         }
-        FeatureKind::Draft { faces: _, angle: _, neutral, pull: _, tangent: _, body } => {
+        FeatureKind::Draft { faces: _, angle: _, neutral, pull: _, tangent: _, from_pull: _, body } => {
             no_edge_attachments(f)
                 && local_plane(neutral, 0)
                 && face_names_owned_by(doc, components, before, f, f.component)
@@ -978,6 +1049,7 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
             curves: _,
             extend: _,
             whole_curves: _,
+            passed_by_once: _,
         } => {
             let tool_ok = if let Some(trim) = plane_trim {
                 trim.planes.iter().all(|plane| local_plane(plane, 0))
@@ -1040,6 +1112,7 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
             end_extension: _,
             k_factor: _,
             bend_allowance: _,
+            open_picks: _,
             profile,
         } => {
             // A flange from a profile sketch (#3516) is reused only with its own sketch.
@@ -1334,18 +1407,25 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         faces_renumbered: _,
         pieces_named_before: _,
         rounds_named_before: _,
+        unstitch_names_unsettled: _,
         renamed_faces: _,
         pieces_never_asked: _,
         tangents_estimated: _,
+        unsure_picks: _,
+        threads_as_symbols,
         joins_saved_as_one: _,
         // Which parts the built beads touch: read from the beads, never an input.
         weld_touches: _,
         // Read by an open alone, never an input.
         midsurface_facing_unsaid: _,
+        first_sides_unsaid: _,
+        // Said beside a feature's result, never an input.
+        regions_to_check: _,
         // Read from the evaluation, never an input.
         copied_bodies: _,
         body_name_log: _,
         param_name_log: _,
+        remade_log: _,
         newer_file: _,
         // What opening the design evaluated, for its first evaluation; no input.
         upgrade_evaluation: _,
@@ -1355,6 +1435,7 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         name,
         units,
         certify_geometry,
+        runs_on,
         metadata,
         params,
         features,
@@ -1393,9 +1474,12 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         print_faces,
         // Read only by Use Rebuilt Body: no feature's geometry depends on it.
         kept_faces: _,
+        // Read only as an edit brings such a body back: no feature's geometry depends on it.
+        kept_pieces: _,
         // Read only by robot exports: no feature's geometry depends on it.
         collision_shapes: _,
         // Display only: no feature's geometry depends on it.
+        body_visual_styles: _,
         edgeless_bodies: _,
         triangle_edge_bodies: _,
         // Read only where mass is worked out: no feature's geometry depends on it.
@@ -1413,10 +1497,13 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         named_views,
         // What is selected again never feeds geometry (#18716).
         named_selections: _,
+        // Measured from the geometry, never an input to it.
+        measurements: _,
         home_view,
         saved_sections,
         visibility,
         hidden_sketch_copies,
+        placement_orders,
         point_clouds,
         // Display only: a plane's drawn size shapes nothing.
         plane_extents: _,
@@ -1432,12 +1519,14 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         markup_images: _,
         // Bytes of saved shapes this version can't read: nothing is built from them.
         unread_bodies: _,
+        newer_model: _,
         // Display only: where a plugin's canvas is drawn shapes nothing.
         plugin_screens: _,
         // Container provenance is informational and cannot affect geometry.
         container_generator: _,
         // The route a design was saved on is a record; the process's route builds it.
         kernel: _,
+        kept_on_solidcore: _,
         // Weld graphics and their sequence do not feed feature evaluation.
         weld_sequence: _,
         welds: _,
@@ -1457,15 +1546,17 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         && *name == b.name
         && *units == b.units
         && *certify_geometry == b.certify_geometry
+        && *threads_as_symbols == b.threads_as_symbols
+        && *runs_on == b.runs_on
         && *metadata == b.metadata
         && *params == b.params
-        && features.len() == b.features.len()
-        && features.iter().zip(&b.features).all(|(a, b)| same_feature(a, b))
+        && (features.shared_with(&b.features)
+            || (features.len() == b.features.len() && features.iter().zip(&b.features).all(|(a, b)| same_feature(a, b))))
         && *marker == b.marker
         && *reserved_body_names == b.reserved_body_names
         && *first_box_picks == b.first_box_picks
-        && components.len() == b.components.len()
-        && components.iter().zip(&b.components).all(|(a, b)| same_eval_component(a, b))
+        && (components.shared_with(&b.components)
+            || (components.len() == b.components.len() && components.iter().zip(&b.components).all(|(a, b)| same_eval_component(a, b))))
         && *sheet == b.sheet
         && *plastic == b.plastic
         && *parts == b.parts
@@ -1491,7 +1582,39 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         && *saved_sections == b.saved_sections
         && *visibility == b.visibility
         && *hidden_sketch_copies == b.hidden_sketch_copies
+        && *placement_orders == b.placement_orders
         && *point_clouds == b.point_clouds
+}
+
+/// Whether `now` builds the bodies `then` built, for a model saved with `then`
+/// ([`Document::newer_model_stands`]): every input of [`same_geometry_inputs`] but those that only
+/// name, describe or show the design, and the placements, which it leaves out.
+pub(crate) fn same_built_shapes(now: &Document, then: &Document) -> bool {
+    let mut like = now.clone();
+    like.render = then.render.clone();
+    like.format.clone_from(&then.format);
+    like.format_pending.clone_from(&then.format_pending);
+    like.name.clone_from(&then.name);
+    like.certify_geometry = then.certify_geometry;
+    like.metadata = then.metadata.clone();
+    // Where a linked file is (a save elsewhere writes it anew); its bodies are in its feature.
+    like.links.clone_from(&then.links);
+    like.favorites.clone_from(&then.favorites);
+    like.param_comments.clone_from(&then.param_comments);
+    like.materials.clone_from(&then.materials);
+    like.user_materials.clone_from(&then.user_materials);
+    like.print_faces.clone_from(&then.print_faces);
+    like.appearances = then.appearances.clone();
+    like.identification = then.identification.clone();
+    like.browser_groups.clone_from(&then.browser_groups);
+    like.browser_order.clone_from(&then.browser_order);
+    like.timeline_groups.clone_from(&then.timeline_groups);
+    like.named_views.clone_from(&then.named_views);
+    like.home_view = then.home_view.clone();
+    like.saved_sections.clone_from(&then.saved_sections);
+    like.visibility = then.visibility.clone();
+    like.hidden_sketch_copies = then.hidden_sketch_copies.clone();
+    same_geometry_inputs(&like, then) && now.occurrences == then.occurrences && now.assembly == then.assembly && now.cable_routes == then.cable_routes
 }
 
 /// Compare component fields that geometry evaluation can read; display and metadata fields
@@ -1544,19 +1667,31 @@ fn same_feature(a: &Feature, b: &Feature) -> bool {
         shell_piece_order,
         kernel_piece_order,
         least_face_piece_order,
+        guessed_side_names,
+        numbered_piece_order,
+        piece_axes,
         name_kept_by,
         section_face_order,
         section_whole_sides,
+        equal_piece_by_place,
+        continuous_pipe_seat,
         plate_face_history,
+        network_face_history,
+        geometry_face_names,
         sheet_walls,
+        first_sides,
         closed_surface_models,
         main_shapes_only,
         construction_left_out,
+        complex_unit_factors,
+        file_numbers,
         pattern_names_in_order,
         pattern_names_by_place,
+        copy_places,
         inactive_pattern_pieces: _, // Only used to settle names after rebuilding.
         made_component,
         link_faces,
+        link_face_numbers,
         link_threads,
         require_sheet_faces,
         profile_frame,
@@ -1591,18 +1726,30 @@ fn same_feature(a: &Feature, b: &Feature) -> bool {
         && *shell_piece_order == b.shell_piece_order
         && *kernel_piece_order == b.kernel_piece_order
         && *least_face_piece_order == b.least_face_piece_order
+        && *guessed_side_names == b.guessed_side_names
+        && *numbered_piece_order == b.numbered_piece_order
+        && *piece_axes == b.piece_axes
         && *name_kept_by == b.name_kept_by
         && *section_face_order == b.section_face_order
         && *section_whole_sides == b.section_whole_sides
+        && *equal_piece_by_place == b.equal_piece_by_place
+        && *continuous_pipe_seat == b.continuous_pipe_seat
         && *plate_face_history == b.plate_face_history
+        && *network_face_history == b.network_face_history
+        && *geometry_face_names == b.geometry_face_names
         && *sheet_walls == b.sheet_walls
+        && *first_sides == b.first_sides
         && *closed_surface_models == b.closed_surface_models
         && *main_shapes_only == b.main_shapes_only
         && *construction_left_out == b.construction_left_out
+        && *complex_unit_factors == b.complex_unit_factors
+        && *file_numbers == b.file_numbers
         && *pattern_names_in_order == b.pattern_names_in_order
         && *pattern_names_by_place == b.pattern_names_by_place
+        && *copy_places == b.copy_places
         && *made_component == b.made_component
         && *link_faces == b.link_faces
+        && *link_face_numbers == b.link_face_numbers
         && *link_threads == b.link_threads
         && *require_sheet_faces == b.require_sheet_faces
         && match (kind, &b.kind) {

@@ -5,41 +5,356 @@
 # crates have it at `main` (a hand-port of solidcore's cad-geom into crates/math is the port's,
 # not main's). Each baseline move rewrites this file: set the three commits, run
 # `cargo xtask app-geometry --print-moves`, and give each site its reason. Sorted.
-base 345f0cd4ed
-previous 2479895910
-main 6589c047a1
-crates/kernel/src/bridge.rs:bridge c38 bridge_round, listed before, folded into bridge when a blend between two outlines got a face for each side (APP-136, decision 227)
-crates/kernel/src/midsurface_ops/outline.rs:Section::along c40 main's mid_outline (#38637), a drafted wall's exact round edges; goes when scx-bodyq has it (PF11836)
-crates/kernel/src/midsurface_ops/outline.rs:Section::crossing c40 main's mid_outline (#38637), a drafted wall's exact round edges; goes when scx-bodyq has it (PF11836)
-crates/kernel/src/midsurface_ops/outline.rs:crossing c40 main's mid_outline (#38637), a drafted wall's exact round edges; goes when scx-bodyq has it (PF11836)
-crates/kernel/src/midsurface_ops/outline.rs:exact_outline c40 main's mid_outline (#38637), a drafted wall's exact round edges; goes when scx-bodyq has it (PF11836)
-crates/kernel/src/midsurface_ops/outline.rs:join c40 main's mid_outline (#38637), a drafted wall's exact round edges; goes when scx-bodyq has it (PF11836)
-crates/kernel/src/midsurface_ops/outline.rs:section c40 main's mid_outline (#38637), a drafted wall's exact round edges; goes when scx-bodyq has it (PF11836)
-crates/math/src/box_parts.rs:BoxParts::inside c40 main's cad-geom box_parts.rs (#39513): a box cut into equal parts, to say which parts of a face were measured; app-only
-crates/math/src/box_parts.rs:BoxParts::part c40 main's cad-geom box_parts.rs (#39513): a box cut into equal parts, to say which parts of a face were measured; app-only
-crates/math/src/box_parts.rs:BoxParts::points_in c40 main's cad-geom box_parts.rs (#39513): a box cut into equal parts, to say which parts of a face were measured; app-only
-crates/math/src/box_parts.rs:BoxParts::steps c40 main's cad-geom box_parts.rs (#39513): a box cut into equal parts, to say which parts of a face were measured; app-only
-crates/math/src/conic_segment.rs:chain_area c40 main's cad-geom conic_segment.rs (#42332): the area under a chain of conic arcs; scx has none by name yet (PF11642)
-crates/math/src/cylinder.rs:rim_centred_near c40 main's cad-geom cylinder.rs; scx has none by name yet (PF11642)
-crates/math/src/least_width.rs:Turn::least_of_few c40 main's cad-geom least_width.rs: the least width of a set of points; scx has none by name yet (PF11642)
-crates/math/src/least_width.rs:Turn::new c40 main's cad-geom least_width.rs: the least width of a set of points; scx has none by name yet (PF11642)
-crates/math/src/least_width.rs:largest c40 main's cad-geom least_width.rs: the least width of a set of points; scx has none by name yet (PF11642)
-crates/math/src/least_width.rs:least_of_few c40 main's cad-geom least_width.rs: the least width of a set of points; scx has none by name yet (PF11642)
-crates/math/src/least_width.rs:least_width c40 main's cad-geom least_width.rs: the least width of a set of points; scx has none by name yet (PF11642)
-crates/math/src/least_width.rs:lines_between c40 main's cad-geom least_width.rs: the least width of a set of points; scx has none by name yet (PF11642)
-crates/math/src/least_width.rs:off_one_line c40 main's cad-geom least_width.rs: the least width of a set of points; scx has none by name yet (PF11642)
-crates/math/src/least_width.rs:reaches c40 main's cad-geom least_width.rs: the least width of a set of points; scx has none by name yet (PF11642)
-crates/math/src/least_width.rs:square_to c40 main's cad-geom least_width.rs: the least width of a set of points; scx has none by name yet (PF11642)
-crates/math/src/least_width.rs:whole_cross c40 main's cad-geom least_width.rs: the least width of a set of points; scx has none by name yet (PF11642)
-crates/math/src/least_width.rs:width_below c40 main's cad-geom least_width.rs: the least width of a set of points; scx has none by name yet (PF11642)
-crates/math/src/moved_end.rs:moved_end_error c40 main's cad-geom moved_end.rs; scx has none by name yet (PF11642)
-crates/math/src/panel_drill.rs:ground_past c40 main's cad-geom panel_drill.rs; scx has none by name yet (PF11642)
-crates/math/src/panel_drill.rs:ground_past_rim c40 main's cad-geom panel_drill.rs; scx has none by name yet (PF11642)
-crates/math/src/panel_drill.rs:stretches_in_band c40 main's cad-geom panel_drill.rs; scx has none by name yet (PF11642)
-crates/math/src/plane_geom.rs:DirectedWall::new c40 main's directed wall (#36697) in cad-geom; scx has none (PF11633)
-crates/math/src/plane_geom.rs:normal_towards c40 main's directed wall (#36697) in cad-geom; scx has none (PF11633)
-crates/math/src/rigid.rs:Rigid2::fitted c40 main's cad-geom rigid.rs: the motion that carries points onto points; scx has none by name yet (PF11642)
-crates/math/src/sketch.rs:cut_leaves_line c40 main's cad-geom: whether a cut leaves a piece of a line; app-only
-crates/math/src/touch.rs:Partner::gap c40 main's cad-geom touch.rs (#40107): where a curve touches a line or circle; scx has none by name yet (PF11642)
-crates/math/src/touch.rs:Partner::rate c40 main's cad-geom touch.rs (#40107): where a curve touches a line or circle; scx has none by name yet (PF11642)
-crates/math/src/vec.rs:point_toward c40 main's cad-geom: a point some way toward another; app-only
+base 5b981b18e7
+previous 0eda152d15
+main b30d8bc706
+crates/cadmpeg/src/ellipses.rs:along r61 an ellipse a file states as a stretched circle put on its own axes before the STEP writer and scx read it; reading the file's placement is app-only, its axes are group B5
+crates/cadmpeg/src/ellipses.rs:similar r61 an ellipse a file states as a stretched circle put on its own axes before the STEP writer and scx read it; reading the file's placement is app-only, its axes are group B5
+crates/cadmpeg/src/ellipses.rs:stretch r61 an ellipse a file states as a stretched circle put on its own axes before the STEP writer and scx read it; reading the file's placement is app-only, its axes are group B5
+crates/cadmpeg/src/ellipses.rs:stretched r61 an ellipse a file states as a stretched circle put on its own axes before the STEP writer and scx read it; reading the file's placement is app-only, its axes are group B5
+crates/doc/src/drawing/auto_marks.rs:edge_shape r61 main's reading of an edge for a drawing's automatic centre marks, off scx's exact curve in place of solidcore's record; app-only
+crates/doc/src/naming.rs:exact_key_on r61 main's spread key for names on other axes, on the kernel's exact points; app-only
+crates/doc/src/sheet_surface_features.rs:segments_share_span r61 main's own (sheet_surface_features.rs), its vector calls by the port's names
+crates/feature-route/src/lean_wall.rs:GuideProfile::rounded_corner_point r61 main's cad-geom lean_geom.rs, the corner a lean cable keeps its radius from; app-only, as the rest of the guide profile
+crates/feature-sheet-metal/src/flat/layout.rs:joined r61 ours, main's join of two stretches of a flat outline split into a step and its repeat, so a step that stops short on the other's line is dropped (decision 329); app-only, as the rest of the flat layout
+crates/feature-sheet-metal/src/flat/layout.rs:short_step r61 ours, whether an edge of a flat outline runs straight toward the corner to join and stops short of it (decision 329); app-only, as the rest of the flat layout
+crates/feature-weld/src/run.rs:past_face r61 main's weld run past a face's end, by the port's names; app-only
+crates/feature-weld/src/weld_joints.rs:contacts_between r61 main's contacts of two parts, on scx's joints_found_between in place of main's own search
+crates/geom/src/ring.rs:RingEdge::curvature_beside r61 main's solidcore-nurbs form_fill ring, the curvature beside a ring's edge; group A3
+crates/kernel-api/src/sweep.rs:SweepStation::frame r61 main's cad-geom normal_frames.rs station, written out in the one crate without maths; goes with the stations (Square to Faces, decision 327)
+crates/kernel/services/src/form_bridge.rs:away r61 main's solidcore-forms form_cage/bridge.rs, the rings of a bridge with several rows; scx-forms-model's cage::bridge has the one-row bridge
+crates/kernel/services/src/form_bridge.rs:bridge_rings r61 main's solidcore-forms form_cage/bridge.rs, the rings of a bridge with several rows; scx-forms-model's cage::bridge has the one-row bridge
+crates/kernel/services/src/form_bridge.rs:face_opposite_ways r61 main's solidcore-forms form_cage/bridge.rs, the rings of a bridge with several rows; scx-forms-model's cage::bridge has the one-row bridge
+crates/kernel/src/body_questions.rs:Body::surface_distances r61 main's Body questions on scx_bodyq's certified answers: how near, and which side; an adapter
+crates/kernel/src/body_questions.rs:nearest_proved r61 main's Body questions on scx_bodyq's certified answers: how near, and which side; an adapter
+crates/kernel/src/body_questions.rs:side_told r61 main's Body questions on scx_bodyq's certified answers: how near, and which side; an adapter
+crates/kernel/src/closed_path.rs:path_at_profile r61 ours, where a sweep starts on a path that meets the profile's plane more than once, and which way it runs (decision 316); app-only, a rule for how the picked path is read before scx sweeps it
+crates/kernel/src/closed_path.rs:split r61 ours, where a sweep starts on a path that meets the profile's plane more than once, and which way it runs (decision 316); app-only, a rule for how the picked path is read before scx sweeps it
+crates/kernel/src/distance/paths.rs:wire r61 a run of exact curves handed to scx's contact search as a body of wires; an adapter
+crates/kernel/src/edge_turns.rs:farthest_turn r61 main's farthest_turn and turn_side of an edge's curve on scx's certified extremes (ends_along_within); group G1, scx row PF14348
+crates/kernel/src/edge_turns.rs:flat_normal r61 main's farthest_turn and turn_side of an edge's curve on scx's certified extremes (ends_along_within); group G1, scx row PF14348
+crates/kernel/src/edge_turns.rs:turn_side r61 main's farthest_turn and turn_side of an edge's curve on scx's certified extremes (ends_along_within); group G1, scx row PF14348
+crates/kernel/src/edge_turns.rs:turns_back r61 main's farthest_turn and turn_side of an edge's curve on scx's certified extremes (ends_along_within); group G1, scx row PF14348
+crates/kernel/src/midsurface_ops.rs:facing_cylinders r61 main's midsurface.rs: two rounds a little off one axis still bound one wall; over scx_bodyq::facing_cylinders; group G2, scx row PF14349
+crates/kernel/src/midsurface_ops.rs:facing_cylinders_within r61 main's midsurface.rs: two rounds a little off one axis still bound one wall; over scx_bodyq::facing_cylinders; group G2, scx row PF14349
+crates/kernel/src/midsurface_ops/curved.rs:CurvedSide::beside r61 main's midsurface.rs: a sheet outline's straight side moved beside curved ones, which scx's move_edge_onto_line takes as chords; group G2, scx row PF14350
+crates/kernel/src/midsurface_ops/curved.rs:CurvedSide::crosses r61 main's midsurface.rs: a sheet outline's straight side moved beside curved ones, which scx's move_edge_onto_line takes as chords; group G2, scx row PF14350
+crates/kernel/src/midsurface_ops/curved.rs:Reading::of r61 main's midsurface.rs: a sheet outline's straight side moved beside curved ones, which scx's move_edge_onto_line takes as chords; group G2, scx row PF14350
+crates/kernel/src/midsurface_ops/curved.rs:Reading::rate r61 main's midsurface.rs: a sheet outline's straight side moved beside curved ones, which scx's move_edge_onto_line takes as chords; group G2, scx row PF14350
+crates/kernel/src/midsurface_ops/curved.rs:apart r61 main's midsurface.rs: a sheet outline's straight side moved beside curved ones, which scx's move_edge_onto_line takes as chords; group G2, scx row PF14350
+crates/kernel/src/midsurface_ops/curved.rs:in_line r61 main's midsurface.rs: a sheet outline's straight side moved beside curved ones, which scx's move_edge_onto_line takes as chords; group G2, scx row PF14350
+crates/kernel/src/midsurface_ops/curved.rs:move_side_onto_line r61 main's midsurface.rs: a sheet outline's straight side moved beside curved ones, which scx's move_edge_onto_line takes as chords; group G2, scx row PF14350
+crates/kernel/src/midsurface_ops/curved.rs:moved_ends r61 main's midsurface.rs: a sheet outline's straight side moved beside curved ones, which scx's move_edge_onto_line takes as chords; group G2, scx row PF14350
+crates/kernel/src/midsurface_ops/root_fillet.rs:Flat::of r61 main's midsurface.rs: the sharp foot a root fillet was rounded from, its strips and the volume between; group G2, scx row PF14351
+crates/kernel/src/midsurface_ops/root_fillet.rs:Wedge::along_and_off_axis r61 main's midsurface.rs: the sharp foot a root fillet was rounded from, its strips and the volume between; group G2, scx row PF14351
+crates/kernel/src/midsurface_ops/root_fillet.rs:Wedge::of r61 main's midsurface.rs: the sharp foot a root fillet was rounded from, its strips and the volume between; group G2, scx row PF14351
+crates/kernel/src/midsurface_ops/root_fillet.rs:fillet_end_planes r61 main's midsurface.rs: the sharp foot a root fillet was rounded from, its strips and the volume between; group G2, scx row PF14351
+crates/kernel/src/midsurface_ops/root_fillet.rs:parallel r61 main's midsurface.rs: the sharp foot a root fillet was rounded from, its strips and the volume between; group G2, scx row PF14351
+crates/kernel/src/midsurface_ops/root_fillet.rs:root_fillet r61 main's midsurface.rs: the sharp foot a root fillet was rounded from, its strips and the volume between; group G2, scx row PF14351
+crates/kernel/src/path_beside.rs:runs_beside_from r61 main's cad-geom path.rs: whether one path runs beside another at a constant distance; group G3, scx row PF14352
+crates/kernel/src/route/axial_turn.rs:AxialTurn::between r61 main's solidcore axial_turn.rs: how far round an axis a curve or face goes from a direction; scx_bodyq::greatest_angle has it for a whole body only; group G1
+crates/kernel/src/route/axial_turn.rs:AxialTurn::new r61 main's solidcore axial_turn.rs: how far round an axis a curve or face goes from a direction; scx_bodyq::greatest_angle has it for a whole body only; group G1
+crates/kernel/src/route/axial_turn.rs:AxialTurn::turn_from r61 main's solidcore axial_turn.rs: how far round an axis a curve or face goes from a direction; scx_bodyq::greatest_angle has it for a whole body only; group G1
+crates/kernel/src/route/curves.rs:runs_on_bent_as_it_was r61 whether a rebuilt closed spline runs on over its seam with the same direction and bend; group G3, scx row PF14353
+crates/kernel/src/scx/ops/sweep.rs:sweep_from_rails_starts r61 the body of sweep_joined under its own name, so that a rail given from its far end can be tried the other way (main's #12106); an adapter to scx's sweep
+crates/kernel/src/splitface.rs:beside_tip r61 a point past a cone's tip is outside the cone: where to read the side instead; group G4, scx row PF14354
+crates/kernel/src/strip.rs:Rail::foot r61 main's cad-geom strip.rs: a bead's texture laid on its display mesh; display only
+crates/kernel/src/strip.rs:Rail::new r61 main's cad-geom strip.rs: a bead's texture laid on its display mesh; display only
+crates/kernel/src/strip.rs:laid_out r61 main's cad-geom strip.rs: a bead's texture laid on its display mesh; display only
+crates/kernel/src/strip.rs:one_normal r61 main's cad-geom strip.rs: a bead's texture laid on its display mesh; display only
+crates/kernel/src/strip.rs:patches r61 main's cad-geom strip.rs: a bead's texture laid on its display mesh; display only
+crates/kernel/src/strip.rs:strips_without r61 main's cad-geom strip.rs: a bead's texture laid on its display mesh; display only
+crates/kernel/src/surface_extend_cut.rs:grows_one_plain_edge r61 main's Extend Surface rule for one plain picked edge, read off the kernel's edges; app-only
+crates/kernel/src/surface_extend_past.rs:places_between r61 main's Extend Surface, where an extended end meets a target's free edges, on scx's closest points; app-only
+crates/kernel/src/surface_ruled.rs:runs_against r61 main's Ruled: a saved direction kept when its chain of edges is read the other way round; app-only
+crates/kernel/src/surface_ruled.rs:way_at r61 main's Ruled: a saved direction kept when its chain of edges is read the other way round; app-only
+crates/kernel/src/surfaces.rs:faces_back r61 whether an offset sheet looks the other way than its face: goes when scx's offset_sheets keeps the side; group G4
+crates/kernel/src/surfaces.rs:rises_past r61 whether a raised emboss slab lies on the wrong side of its face: goes when scx's slab_under keeps the side; group G4
+crates/kernel/src/sweep_api.rs:leaned r61 main's turn of a sweep's profile at the path's start before the kernel takes it; app-only
+crates/math/src/aabb2.rs:Aabb2::hung r61 main's cad-geom (aabb2.rs), group B1; app-only
+crates/math/src/aabb2.rs:Aabb2::inset r61 main's cad-geom (aabb2.rs), group B1; app-only
+crates/math/src/aabb2.rs:EdgeSnap::snap r61 main's cad-geom (aabb2.rs), group B1; app-only
+crates/math/src/aabb3.rs:Aabb3::scaled_corner_lengths r61 main's cad-geom (aabb3.rs), group B1; app-only
+crates/math/src/about_line.rs:Swing::between r61 main's cad-geom (about_line.rs), group B2; app-only
+crates/math/src/about_line.rs:arc_under r61 main's cad-geom (about_line.rs), group B2; app-only
+crates/math/src/about_line.rs:beside_bar r61 main's cad-geom (about_line.rs), group B2; app-only
+crates/math/src/about_line.rs:between_along r61 main's cad-geom (about_line.rs), group B2; app-only
+crates/math/src/about_line.rs:carried_round r61 main's cad-geom (about_line.rs), group B2; app-only
+crates/math/src/about_line.rs:lean r61 main's cad-geom (about_line.rs), group B2; app-only
+crates/math/src/about_line.rs:leaving r61 main's cad-geom (about_line.rs), group B2; app-only
+crates/math/src/about_line.rs:less_along r61 main's cad-geom (about_line.rs), group B2; app-only
+crates/math/src/about_line.rs:normal_towards r61 main's cad-geom (about_line.rs), group B2; app-only
+crates/math/src/about_line.rs:off_line r61 main's cad-geom (about_line.rs), group B2; app-only
+crates/math/src/about_line.rs:passing r61 main's cad-geom (about_line.rs), group B2; app-only
+crates/math/src/about_line.rs:same_line r61 main's cad-geom (about_line.rs), group B2; app-only
+crates/math/src/about_line.rs:slope r61 main's cad-geom (about_line.rs), group B2; app-only
+crates/math/src/about_line.rs:square_share r61 main's cad-geom (about_line.rs), group B2; app-only
+crates/math/src/about_line.rs:stepped r61 main's cad-geom (about_line.rs), group B2; app-only
+crates/math/src/about_line.rs:turned_to r61 main's cad-geom (about_line.rs), group B2; app-only
+crates/math/src/affine.rs:turned_about_point r61 main's cad-geom (affine.rs), group B2; app-only
+crates/math/src/arc_fit.rs:PathSpan::along r61 main's cad-geom (arc_fit.rs), group B7; scx has it, the port moves to it
+crates/math/src/arc_fit.rs:PathSpan::tangents r61 main's cad-geom (arc_fit.rs), group B7; scx has it, the port moves to it
+crates/math/src/arc_fit.rs:arc_leaving r61 main's cad-geom (arc_fit.rs), group B7; scx has it, the port moves to it
+crates/math/src/arc_fit.rs:arriving r61 main's cad-geom (arc_fit.rs), group B7; scx has it, the port moves to it
+crates/math/src/arc_fit.rs:biarc r61 main's cad-geom (arc_fit.rs), group B7; scx has it, the port moves to it
+crates/math/src/arc_fit.rs:corner_setback r61 main's cad-geom (arc_fit.rs), group B7; scx has it, the port moves to it
+crates/math/src/arc_fit.rs:rotate_about r61 main's cad-geom (arc_fit.rs), group B7; scx has it, the port moves to it
+crates/math/src/axis_geom.rs:Orbit::of r61 main's cad-geom (axis_geom.rs), group B2; app-only
+crates/math/src/axis_geom.rs:closest_axis_segment r61 main's cad-geom (axis_geom.rs), group B2; app-only
+crates/math/src/axis_geom.rs:is_square_to r61 main's cad-geom (axis_geom.rs), group B2; scx has it, the port moves to it
+crates/math/src/bend_clearance.rs:BendSweep::hull r61 main's cad-geom (bend_clearance.rs), group C5; app-only
+crates/math/src/bend_clearance.rs:hulls_apart r61 main's cad-geom (bend_clearance.rs), group C5; scx row PF14336
+crates/math/src/bend_clearance.rs:inside_foot r61 main's cad-geom (bend_clearance.rs), group C5; app-only
+crates/math/src/cable_split.rs:ribbon_radius r61 main's cad-geom (cable_split.rs), group C8; app-only
+crates/math/src/cage_merge.rs:no_area r61 main's cad-geom (cage_merge.rs), group C9; scx row PF14337
+crates/math/src/circle_points.rs:SpaceCircle::holds r61 main's cad-geom (circle_points.rs), group B6; app-only
+crates/math/src/circle_points.rs:SpaceCircle::through r61 main's cad-geom (circle_points.rs), group B6; scx has it, the port moves to it
+crates/math/src/circle_points.rs:arc_round r61 main's cad-geom (circle_points.rs), group B6; app-only
+crates/math/src/circle_points.rs:off_chord r61 main's cad-geom (circle_points.rs), group B6; app-only
+crates/math/src/circle_points.rs:sides_along r61 main's cad-geom (circle_points.rs), group B6; app-only
+crates/math/src/conic_segment.rs:same_ellipse_runs_on r61 main's cad-geom (conic_segment.rs), group B5; scx row PF14328
+crates/math/src/conjugate.rs:semi_axes r61 main's cad-geom (conjugate.rs), group B5; scx row PF14328
+crates/math/src/corner_section.rs:mean_way r61 main's cad-geom (corner_section.rs), group B2; app-only
+crates/math/src/csg.rs:Facets::contains r61 main's cad-geom (csg.rs), group C10; app-only
+crates/math/src/csg.rs:Facets::triangles r61 main's cad-geom (csg.rs), group C10; app-only
+crates/math/src/csg.rs:Solid::contains r61 main's cad-geom (csg.rs), group C10; app-only
+crates/math/src/csg.rs:Solid::corner_out r61 main's cad-geom (csg.rs), group C10; app-only
+crates/math/src/csg.rs:Solid::pieces r61 main's cad-geom (csg.rs), group C10; app-only
+crates/math/src/csg.rs:axis_frame r61 main's cad-geom (csg.rs), group C10; app-only
+crates/math/src/csg.rs:same_outlines r61 main's cad-geom (csg.rs), group C10; app-only
+crates/math/src/csg.rs:turn_about r61 main's cad-geom (csg.rs), group C10; app-only
+crates/math/src/csg.rs:turn_of r61 main's cad-geom (csg.rs), group C10; app-only
+crates/math/src/csg.rs:turned_frame r61 main's cad-geom (csg.rs), group C10; app-only
+crates/math/src/csg.rs:upright_rectangle r61 main's cad-geom (csg.rs), group C10; app-only
+crates/math/src/csg.rs:whole_circle r61 main's cad-geom (csg.rs), group C10; app-only
+crates/math/src/curved.rs:Curved::contact_placed r61 main's cad-geom (curved.rs), group H1; scx row PF14358
+crates/math/src/curved.rs:Curved::gap_at_least r61 main's cad-geom (curved.rs), group H1; scx row PF14358
+crates/math/src/curved/apart.rs:across r61 main's cad-geom (curved/apart.rs), group H1; scx row PF14358
+crates/math/src/curved/apart.rs:apart r61 main's cad-geom (curved/apart.rs), group H1; scx row PF14358
+crates/math/src/curved/apart.rs:beside r61 main's cad-geom (curved/apart.rs), group H1; scx row PF14358
+crates/math/src/curved/apart.rs:furthest r61 main's cad-geom (curved/apart.rs), group H1; scx row PF14358
+crates/math/src/curved/apart.rs:level_with r61 main's cad-geom (curved/apart.rs), group H1; scx row PF14358
+crates/math/src/curved/apart.rs:round r61 main's cad-geom (curved/apart.rs), group H1; scx row PF14358
+crates/math/src/curved/apart.rs:tubes r61 main's cad-geom (curved/apart.rs), group H1; scx row PF14358
+crates/math/src/curved/build.rs:arc_through r61 main's cad-geom (curved/build.rs), group H1; scx row PF14358
+crates/math/src/curved/build.rs:build r61 main's cad-geom (curved/build.rs), group H1; scx row PF14358
+crates/math/src/curved/build.rs:cells r61 main's cad-geom (curved/build.rs), group H1; scx row PF14358
+crates/math/src/curved/build.rs:corner_normals r61 main's cad-geom (curved/build.rs), group H1; scx row PF14358
+crates/math/src/curved/build.rs:inner_side r61 main's cad-geom (curved/build.rs), group H1; scx row PF14358
+crates/math/src/curved/build.rs:read_face r61 main's cad-geom (curved/build.rs), group H1; scx row PF14358
+crates/math/src/curved/build.rs:seam_circle r61 main's cad-geom (curved/build.rs), group H1; scx row PF14358
+crates/math/src/curved/build.rs:shared_axis r61 main's cad-geom (curved/build.rs), group H1; scx row PF14358
+crates/math/src/curved/build.rs:traced_circle r61 main's cad-geom (curved/build.rs), group H1; scx row PF14358
+crates/math/src/curved/build.rs:trim_of r61 main's cad-geom (curved/build.rs), group H1; scx row PF14358
+crates/math/src/curved/geom.rs:Curve::nearest r61 main's cad-geom (curved/geom.rs), group H1; scx row PF14358
+crates/math/src/curved/geom.rs:Curve::param_of r61 main's cad-geom (curved/geom.rs), group H1; scx row PF14358
+crates/math/src/curved/geom.rs:Frame::angle r61 main's cad-geom (curved/geom.rs), group H1; scx row PF14358
+crates/math/src/curved/geom.rs:Frame::cyl r61 main's cad-geom (curved/geom.rs), group H1; scx row PF14358
+crates/math/src/curved/geom.rs:Frame::new r61 main's cad-geom (curved/geom.rs), group H1; scx row PF14358
+crates/math/src/curved/geom.rs:Frame::toward r61 main's cad-geom (curved/geom.rs), group H1; scx row PF14358
+crates/math/src/curved/geom.rs:Fun::at r61 main's cad-geom (curved/geom.rs), group H1; scx row PF14358
+crates/math/src/curved/geom.rs:Fun::range r61 main's cad-geom (curved/geom.rs), group H1; scx row PF14358
+crates/math/src/curved/geom.rs:Surf::near r61 main's cad-geom (curved/geom.rs), group H1; scx row PF14358
+crates/math/src/curved/geom.rs:Surf::param r61 main's cad-geom (curved/geom.rs), group H1; scx row PF14358
+crates/math/src/curved/geom.rs:profile r61 main's cad-geom (curved/geom.rs), group H1; scx row PF14358
+crates/math/src/curved/normals.rs:common_normals r61 main's cad-geom (curved/normals.rs), group H1; scx row PF14358
+crates/math/src/curved/normals.rs:core_to_cone r61 main's cad-geom (curved/normals.rs), group H1; scx row PF14358
+crates/math/src/curved/normals.rs:core_to_core r61 main's cad-geom (curved/normals.rs), group H1; scx row PF14358
+crates/math/src/curved/search.rs:Pair::face_cell r61 main's cad-geom (curved/search.rs), group H1; scx row PF14358
+crates/math/src/curved/search.rs:Pair::point_face r61 main's cad-geom (curved/search.rs), group H1; scx row PF14358
+crates/math/src/curved/search.rs:Pair::work r61 main's cad-geom (curved/search.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:at r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:common_axis r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:cross r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:crossed_cylinders r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:dot r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:from_centre r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:line_and_ring r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:meets r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:meridian r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:on_line r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:parallel r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:plan_of r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:plane_meets r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:plane_torus r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:section r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:side_by_side r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:square_to r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:stationary r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/special.rs:sub r61 main's cad-geom (curved/special.rs), group H1; scx row PF14358
+crates/math/src/curved/trim.rs:sphere_path r61 main's cad-geom (curved/trim.rs), group H1; scx row PF14358
+crates/math/src/curved/trim.rs:torus_path r61 main's cad-geom (curved/trim.rs), group H1; scx row PF14358
+crates/math/src/curved/witness.rs:shell_points r61 main's cad-geom (curved/witness.rs), group H1; scx row PF14358
+crates/math/src/curved/witness.rs:signed_distance r61 main's cad-geom (curved/witness.rs), group H1; scx row PF14358
+crates/math/src/dimension.rs:outline_side r61 main's cad-geom (dimension.rs), group B2; app-only
+crates/math/src/extrude.rs:WallFrame::from_path r61 main's cad-geom (extrude.rs), group C6; app-only
+crates/math/src/extrude.rs:poly_mid r61 main's cad-geom (extrude.rs), group C6; app-only
+crates/math/src/facing.rs:all_ahead r61 main's cad-geom (facing.rs), group C6; app-only
+crates/math/src/facing.rs:runs_off r61 main's cad-geom (facing.rs), group C6; app-only
+crates/math/src/fair_chain.rs:fair_chain r61 main's cad-geom (fair_chain.rs), group B7; scx row PF14328
+crates/math/src/film_rays.rs:FilmRays::misses r61 main's cad-geom (film_rays.rs), group D1; app-only
+crates/math/src/isolated.rs:Direction::project_and_remove r61 main's cad-geom (isolated.rs), group C11; scx row PF14338
+crates/math/src/isolated.rs:isolated r61 main's cad-geom (isolated.rs), group C11; scx row PF14338
+crates/math/src/isolated.rs:orthonormalize r61 main's cad-geom (isolated.rs), group C11; scx row PF14338
+crates/math/src/isolated.rs:turning_point r61 main's cad-geom (isolated.rs), group C11; scx row PF14338
+crates/math/src/lead_in.rs:LeadIn::at r61 main's cad-geom (lead_in.rs), group B8; scx row PF14328
+crates/math/src/lead_in.rs:LeadIn::round r61 main's cad-geom (lead_in.rs), group B8; scx row PF14328
+crates/math/src/lead_in.rs:round_arc r61 main's cad-geom (lead_in.rs), group B8; scx row PF14328
+crates/math/src/loop_corner.rs:lines_meet r61 main's cad-geom (loop_corner.rs), group B11; scx row PF14333
+crates/math/src/loop_corner.rs:round_sharp r61 main's cad-geom (loop_corner.rs), group B11; scx row PF14333
+crates/math/src/mirror_image.rs:across r61 main's cad-geom (mirror_image.rs), group B12; app-only
+crates/math/src/moved_profile.rs:bevels r61 main's cad-geom (moved_profile.rs), group B11; scx row PF14333
+crates/math/src/moved_profile.rs:right_of r61 main's cad-geom (moved_profile.rs), group B11; scx row PF14333
+crates/math/src/plane.rs:Plane::shown_turned_part_way r61 main's cad-geom plane_geom.rs: whether a drawing's view shows a plane turned round or part way, by cosines of its axes; app-only
+crates/math/src/plane.rs:Plane::shown_turned_round r61 main's cad-geom plane_geom.rs: whether a drawing's view shows a plane turned round or part way, by cosines of its axes; app-only
+crates/math/src/plane_geom.rs:box_of_slabs r61 main's cad-geom (plane_geom.rs), group B1; app-only
+crates/math/src/plane_geom.rs:run_from_tip r61 main's cad-geom (plane_geom.rs), group B1; app-only
+crates/math/src/plane_geom.rs:same_half_space r61 main's cad-geom (plane_geom.rs), group B1; app-only
+crates/math/src/plate_layout.rs:angle_about r61 main's cad-geom (plate_layout.rs), group C7; scx has it, the port moves to it
+crates/math/src/plate_layout.rs:any_pair_within r61 main's cad-geom (plate_layout.rs), group C7; scx row PF14328
+crates/math/src/plate_layout.rs:circle_fit r61 main's cad-geom (plate_layout.rs), group C7; scx has it, the port moves to it
+crates/math/src/plate_layout.rs:clip_half_plane r61 main's cad-geom (plate_layout.rs), group C7; scx row PF14355
+crates/math/src/plate_layout.rs:cut_corners r61 main's cad-geom (plate_layout.rs), group C7; scx has it, the port moves to it
+crates/math/src/plate_layout.rs:distances_off_line r61 main's cad-geom (plate_layout.rs), group C7; scx has it, the port moves to it
+crates/math/src/plate_layout.rs:line_at_origin r61 main's cad-geom (plate_layout.rs), group C7; scx has it, the port moves to it
+crates/math/src/plate_layout.rs:line_crossings r61 main's cad-geom (plate_layout.rs), group C7; scx has it, the port moves to it
+crates/math/src/plate_layout.rs:line_in_plane r61 main's cad-geom (plate_layout.rs), group C7; scx has it, the port moves to it
+crates/math/src/plate_layout.rs:lines_meet r61 main's cad-geom (plate_layout.rs), group C7; scx has it, the port moves to it
+crates/math/src/plate_layout.rs:member_frame r61 main's cad-geom (plate_layout.rs), group C7; scx has it, the port moves to it
+crates/math/src/plate_layout.rs:onto_circle r61 main's cad-geom (plate_layout.rs), group C7; scx has it, the port moves to it
+crates/math/src/plate_layout.rs:overhang_pieces r61 main's cad-geom (plate_layout.rs), group C7; scx has it, the port moves to it
+crates/math/src/plate_layout.rs:plane_is_orthonormal r61 main's cad-geom (plate_layout.rs), group C7; scx has it, the port moves to it
+crates/math/src/plate_layout.rs:seg_distance r61 main's cad-geom (plate_layout.rs), group C7; scx has it, the port moves to it
+crates/math/src/plate_layout.rs:seg_length r61 main's cad-geom (plate_layout.rs), group C7; scx has it, the port moves to it
+crates/math/src/plate_layout.rs:strip_distance r61 main's cad-geom (plate_layout.rs), group C7; scx has it, the port moves to it
+crates/math/src/polyline.rs:polyline_fraction_at r61 main's cad-geom (polyline.rs), group E2; scx has it, the port moves to it
+crates/math/src/polyline.rs:scaled_dist r61 main's cad-geom (polyline.rs), group E2; scx has it, the port moves to it
+crates/math/src/polyline.rs:segment_length_and_unit r61 main's cad-geom (polyline.rs), group E2; scx has it, the port moves to it
+crates/math/src/profile.rs:Similarity2::turned r61 main's cad-geom (profile.rs), group B11; scx row PF14333
+crates/math/src/profile.rs:Similarity2::unit_way r61 main's cad-geom (profile.rs), group B11; scx row PF14333
+crates/math/src/profile.rs:winds_round r61 main's cad-geom (profile.rs), group B11; scx row PF14333
+crates/math/src/ray_frame.rs:RayFrame::frame r61 main's cad-geom (ray_frame.rs), group B9; scx has it, the port moves to it
+crates/math/src/ring_section.rs:Bend::edge r61 main's cad-geom (ring_section.rs), group C3; scx row PF14335
+crates/math/src/ring_section.rs:Bend::root r61 main's cad-geom (ring_section.rs), group C3; scx row PF14335
+crates/math/src/ring_section.rs:Bend::through r61 main's cad-geom (ring_section.rs), group C3; scx row PF14335
+crates/math/src/ring_section.rs:Corner::new r61 main's cad-geom (ring_section.rs), group C3; scx row PF14335
+crates/math/src/ring_section.rs:Corner::over r61 main's cad-geom (ring_section.rs), group C3; scx row PF14335
+crates/math/src/ring_section.rs:Round::points r61 main's cad-geom (ring_section.rs), group C3; scx row PF14335
+crates/math/src/ring_section.rs:add2 r61 main's cad-geom (ring_section.rs), group C3; scx row PF14335
+crates/math/src/ring_section.rs:between r61 main's cad-geom (ring_section.rs), group C3; scx row PF14335
+crates/math/src/ring_section.rs:cross2 r61 main's cad-geom (ring_section.rs), group C3; scx row PF14335
+crates/math/src/ring_section.rs:curves r61 main's cad-geom (ring_section.rs), group C3; scx row PF14335
+crates/math/src/ring_section.rs:dot2 r61 main's cad-geom (ring_section.rs), group C3; scx row PF14335
+crates/math/src/ring_section.rs:level r61 main's cad-geom (ring_section.rs), group C3; scx row PF14335
+crates/math/src/ring_section.rs:placed r61 main's cad-geom (ring_section.rs), group C3; scx row PF14335
+crates/math/src/ring_section.rs:section r61 main's cad-geom (ring_section.rs), group C3; scx row PF14335
+crates/math/src/ring_section.rs:sub2 r61 main's cad-geom (ring_section.rs), group C3; scx row PF14335
+crates/math/src/ring_section.rs:turned r61 main's cad-geom (ring_section.rs), group C3; scx row PF14335
+crates/math/src/round_form.rs:PlaneCut::at r61 main's cad-geom (round_form.rs), group C2; app-only
+crates/math/src/round_form.rs:PlaneCut::rate r61 main's cad-geom (round_form.rs), group C2; app-only
+crates/math/src/round_form.rs:PlaneCut::travel_to r61 main's cad-geom (round_form.rs), group C2; app-only
+crates/math/src/round_form.rs:RoundForm::cut r61 main's cad-geom (round_form.rs), group C2; app-only
+crates/math/src/round_form.rs:RoundForm::normal r61 main's cad-geom (round_form.rs), group C2; scx has it, the port moves to it
+crates/math/src/round_form.rs:RoundForm::off r61 main's cad-geom (round_form.rs), group C2; scx row PF14354
+crates/math/src/round_form.rs:RoundForm::same r61 main's cad-geom (round_form.rs), group C2; scx has it, the port moves to it
+crates/math/src/round_reach.rs:Reach::beside r61 main's cad-geom (round_reach.rs), group C1; scx row PF14334
+crates/math/src/round_reach.rs:Reach::level_with r61 main's cad-geom (round_reach.rs), group C1; scx row PF14334
+crates/math/src/round_reach.rs:Round::point r61 main's cad-geom (round_reach.rs), group C1; scx row PF14334
+crates/math/src/round_reach.rs:Round::tilt r61 main's cad-geom (round_reach.rs), group C1; scx row PF14334
+crates/math/src/round_reach.rs:Round::to_plane r61 main's cad-geom (round_reach.rs), group C1; scx row PF14334
+crates/math/src/round_reach.rs:Round::to_point r61 main's cad-geom (round_reach.rs), group C1; scx row PF14334
+crates/math/src/round_reach.rs:Round::to_segment r61 main's cad-geom (round_reach.rs), group C1; scx row PF14334
+crates/math/src/round_reach.rs:Round::towards r61 main's cad-geom (round_reach.rs), group C1; scx row PF14334
+crates/math/src/round_reach.rs:between_rounds r61 main's cad-geom (round_reach.rs), group C1; scx row PF14334
+crates/math/src/round_reach.rs:on_arc r61 main's cad-geom (round_reach.rs), group C1; scx row PF14334
+crates/math/src/rounded_line.rs:Reached::clears r61 main's cad-geom (rounded_line.rs), group B3; app-only
+crates/math/src/rounded_line.rs:RoundedLine::back r61 main's cad-geom (rounded_line.rs), group B3; app-only
+crates/math/src/rounded_line.rs:halfway r61 main's cad-geom (rounded_line.rs), group B3; app-only
+crates/math/src/section_line.rs:lined_up r61 main's cad-geom (section_line.rs), group D3; app-only
+crates/math/src/section_path.rs:cross2 r61 main's cad-geom (section_path.rs), group B2; scx has it, the port moves to it
+crates/math/src/section_points.rs:aside_per_height r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:below_middle r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:counter_clockwise r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:drop_to r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:height_between r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:leaning r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:line_at r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:line_down_at r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:line_share_at r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:moved_corner r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:near r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:off_root r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:out_by_reciprocal r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:out_of_corner r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:quarter_turn_signs r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:right_of r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:same_mirrored r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:share_to_level r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:square_gap r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:step_to r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/section_points.rs:way_to r61 main's cad-geom (section_points.rs), group B3; app-only
+crates/math/src/sheet_corner.rs:meeting_lean r61 main's cad-geom (sheet_corner.rs), group C5; app-only
+crates/math/src/simplify/preview.rs:Facets::from_mesh r61 main's cad-geom (simplify/preview.rs), group D1; app-only
+crates/math/src/simplify/preview.rs:Facets::input_size r61 main's cad-geom (simplify/preview.rs), group D1; app-only
+crates/math/src/simplify/preview.rs:reduced r61 main's cad-geom (simplify/preview.rs), group D1; app-only
+crates/math/src/size_walls.rs:Bore::edge r61 main's cad-geom (size_walls.rs), group D2; app-only
+crates/math/src/space_points.rs:axes_beside r61 main's cad-geom (space_points.rs), group B2; scx has it, the port moves to it
+crates/math/src/space_points.rs:in_axes r61 main's cad-geom (space_points.rs), group B2; scx has it, the port moves to it
+crates/math/src/space_points.rs:nearer r61 main's cad-geom (space_points.rs), group B2; app-only
+crates/math/src/space_points.rs:placed r61 main's cad-geom (space_points.rs), group B2; scx has it, the port moves to it
+crates/math/src/space_points.rs:reach_through r61 main's cad-geom (space_points.rs), group B2; app-only
+crates/math/src/space_points.rs:sides r61 main's cad-geom (space_points.rs), group B2; app-only
+crates/math/src/space_points.rs:sides_past r61 main's cad-geom (space_points.rs), group B2; app-only
+crates/math/src/space_points.rs:slanting r61 main's cad-geom (space_points.rs), group B2; app-only
+crates/math/src/space_points.rs:spoke r61 main's cad-geom (space_points.rs), group B2; app-only
+crates/math/src/space_points.rs:square_to_both r61 main's cad-geom (space_points.rs), group B2; app-only
+crates/math/src/space_points.rs:thinnest_side r61 main's cad-geom (space_points.rs), group B2; app-only
+crates/math/src/space_points.rs:within r61 main's cad-geom (space_points.rs), group B2; app-only
+crates/math/src/stock_surf.rs:Cut::chord r61 main's cad-geom (stock_surf.rs), group C2; app-only
+crates/math/src/stock_surf.rs:Cut::travel_to r61 main's cad-geom (stock_surf.rs), group C2; app-only
+crates/math/src/stock_surf.rs:Surf::carries_on r61 main's cad-geom (stock_surf.rs), group C2; app-only
+crates/math/src/stock_surf.rs:Surf::cut r61 main's cad-geom (stock_surf.rs), group C2; app-only
+crates/math/src/stock_surf.rs:Surf::left_of r61 main's cad-geom (stock_surf.rs), group C2; app-only
+crates/math/src/stock_surf.rs:Surf::normal r61 main's cad-geom (stock_surf.rs), group C2; scx has it, the port moves to it
+crates/math/src/stock_surf.rs:Surf::off r61 main's cad-geom (stock_surf.rs), group C2; scx row PF14354
+crates/math/src/stock_surf.rs:Surf::onto r61 main's cad-geom (stock_surf.rs), group C2; scx has it, the port moves to it
+crates/math/src/stock_surf.rs:Surf::patch r61 main's cad-geom (stock_surf.rs), group C2; app-only
+crates/math/src/stock_surf.rs:Surf::swing r61 main's cad-geom (stock_surf.rs), group C2; app-only
+crates/math/src/stock_surf.rs:leftward r61 main's cad-geom (stock_surf.rs), group C2; app-only
+crates/math/src/stock_surf.rs:meet r61 main's cad-geom (stock_surf.rs), group C2; app-only
+crates/math/src/stock_surf.rs:runs_about r61 main's cad-geom (stock_surf.rs), group C2; app-only
+crates/math/src/stock_surf.rs:runs_near r61 main's cad-geom (stock_surf.rs), group C2; app-only
+crates/math/src/stock_surf.rs:sides r61 main's cad-geom (stock_surf.rs), group C2; app-only
+crates/math/src/stock_surf.rs:strips_turn r61 main's cad-geom (stock_surf.rs), group C2; app-only
+crates/math/src/strokes_past_circles.rs:stroke_in_circle r61 main's cad-geom (strokes_past_circles.rs), group H2; scx row PF14399
+crates/math/src/strokes_past_circles.rs:stroke_past_circles r61 main's cad-geom (strokes_past_circles.rs), group H2; scx row PF14399
+crates/math/src/track.rs:Track::at r61 main's cad-geom (track.rs), group C4; app-only
+crates/math/src/track.rs:Track::length_along r61 main's cad-geom (track.rs), group C4; app-only
+crates/math/src/track.rs:Track::may_cross r61 main's cad-geom (track.rs), group C4; app-only
+crates/math/src/track.rs:Track::place r61 main's cad-geom (track.rs), group C4; app-only
+crates/math/src/track.rs:turned r61 main's cad-geom (track.rs), group C4; app-only
+crates/math/src/turned_wall.rs:Rim::is_hole r61 main's cad-geom (turned_wall.rs), group C1; scx row PF14334
+crates/math/src/turned_wall.rs:Rim::same_circle r61 main's cad-geom (turned_wall.rs), group C1; scx row PF14334
+crates/math/src/turned_wall.rs:Rim::square_to r61 main's cad-geom (turned_wall.rs), group C1; scx row PF14334
+crates/math/src/turned_wall.rs:TurnedWall::nearest r61 main's cad-geom (turned_wall.rs), group C1; scx row PF14334
+crates/math/src/turned_wall.rs:TurnedWall::place r61 main's cad-geom (turned_wall.rs), group C1; scx row PF14334
+crates/math/src/vec.rs:axis_line_nearest_ray r61 main's cad-geom (vec.rs), group B2; app-only
+crates/math/src/vec.rs:distance_carried_on r61 main's cad-geom (vec.rs), group B2; app-only
+crates/math/src/vec.rs:nearest_piece r61 main's cad-geom (vec.rs), group B2; app-only
+crates/math/src/vec.rs:scale_and_turn_about r61 main's cad-geom (vec.rs), group B2; app-only
+crates/math/src/vec.rs:seat_on_polylines r61 main's cad-geom (vec.rs), group B2; app-only
+crates/math/src/vec.rs:speed_ratio r61 main's cad-geom (vec.rs), group B2; app-only
+crates/math/src/vec.rs:split_along r61 main's cad-geom (vec.rs), group B2; app-only
+crates/math/src/view_part.rs:ViewVolume::corners_in r61 main's cad-geom (view_part.rs), group D1; app-only
+crates/math/src/view_part.rs:ViewVolume::part_of r61 main's cad-geom (view_part.rs), group D1; app-only
+crates/math/src/view_part.rs:ViewVolume::sides r61 main's cad-geom (view_part.rs), group D1; app-only
+crates/math/src/view_part.rs:meet r61 main's cad-geom (view_part.rs), group D1; app-only
+crates/math/src/wide_ring.rs:Edge::run r61 main's cad-geom (wide_ring.rs), group B10; scx row PF14332
+crates/math/src/wide_ring.rs:Grid::new r61 main's cad-geom (wide_ring.rs), group B10; scx row PF14332
+crates/math/src/wide_ring.rs:crossings r61 main's cad-geom (wide_ring.rs), group B10; scx row PF14332
+crates/math/src/wide_ring.rs:outline r61 main's cad-geom (wide_ring.rs), group B10; scx row PF14332
+crates/math/src/wide_ring.rs:same_places r61 main's cad-geom (wide_ring.rs), group B10; scx row PF14332
+crates/math/src/wide_ring.rs:trace r61 main's cad-geom (wide_ring.rs), group B10; scx row PF14332
+crates/math/src/wide_ring.rs:uncovered r61 main's cad-geom (wide_ring.rs), group B10; scx row PF14332
+crates/values/src/mesh.rs:Mesh::face_facets r61 main's cad-mesh, a face's triangles by their points; no maths of its own (reads and writes coordinates)
+crates/viewport/src/camera.rs:Camera::looking_from_with_top r61 main's own, its cad-geom call written out as the viewport crate has no maths crate; app-only

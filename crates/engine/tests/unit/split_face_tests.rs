@@ -424,6 +424,112 @@ fn split_pieces_count_and_move_apart() {
     assert!((v - 25200.0).abs() < 1e-6 * 25200.0, "{v}");
 }
 
+/// Body B: a round part whose side is split into halves by the plane through the origin square to
+/// `normal`, picked at `at` before the split.
+fn halved(make: &[(&str, Value)], at: [f64; 3], normal: [f64; 3]) -> Session {
+    let mut s = crate::session();
+    for (id, params) in make {
+        run(&mut s, id, params.clone());
+    }
+    run(&mut s, "solid.split_face", json!({"body": "B", "faces": [at], "plane": {"origin": [0, 0, 0], "normal": normal}}));
+    s
+}
+
+/// A circle of radius 10 extruded 20 high, its seam in the plane y = 0.
+fn round_bar() -> Vec<(&'static str, Value)> {
+    vec![
+        ("sketch.create", json!({"plane": "XY", "name": "S"})),
+        ("sketch.circle.center", json!({"center": [0, 0], "radius": 10})),
+        ("sketch.finish", json!({})),
+        ("solid.extrude", json!({"sketch": "S", "distance": 20, "operation": "new", "body_name": "B"})),
+    ]
+}
+
+/// A split that runs along the seam a round face closes on parts its halves there too: Offset
+/// Face on one half moves that half alone, wherever the seam is (#45901). Half of the face moved
+/// adds half of what the whole face moved adds.
+#[test]
+fn half_a_round_face_split_along_its_seam_moves_alone() {
+    use std::f64::consts::PI;
+    let halfway = |volume: &dyn Fn(f64) -> f64, r: f64, d: f64| (volume(r) + volume(r + d)) / 2.0;
+    let bar = |r: f64| PI * r * r * 20.0;
+    let ball = |r: f64| 4.0 / 3.0 * PI * r * r * r;
+    let ring = |r: f64| 2.0 * PI * PI * 10.0 * r * r;
+    let bore = |r: f64| 60.0 * 60.0 * 20.0 - PI * r * r * 20.0;
+    let a_bar = round_bar();
+    let mut bored = vec![("solid.box", json!({"corner": [-30, -30, 0], "length": 60, "width": 60, "height": 20, "body_name": "B"}))];
+    bored.extend(round_bar());
+    bored.last_mut().unwrap().1 = json!({"sketch": "S", "distance": 20, "operation": "cut", "targets": ["B"]});
+    let a_ball = vec![("solid.sphere", json!({"center": [0, 0, 0], "radius": 10, "body_name": "B"}))];
+    let a_ring = vec![("solid.torus", json!({"center": [0, 0, 0], "major": 10, "minor": 3, "body_name": "B"}))];
+    let (x, y, z) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    let side = [0.0, -10.0, 5.0];
+    // A bore's radius shrinks as its wall moves out of the material.
+    let cases: [(&str, &[(&str, Value)], [f64; 3], [f64; 3], [f64; 3], f64); 9] = [
+        ("bar, y < 0", &a_bar, side, y, [0.0, -10.0, 10.0], halfway(&bar, 10.0, 0.5)),
+        ("bar, y > 0", &a_bar, side, y, [0.0, 10.0, 10.0], halfway(&bar, 10.0, 0.5)),
+        ("bar, x < 0", &a_bar, side, x, [-10.0, 0.0, 10.0], halfway(&bar, 10.0, 0.5)),
+        ("bore, y < 0", &bored, side, y, [0.0, -10.0, 10.0], halfway(&bore, 10.0, -0.5)),
+        ("ball, y < 0", &a_ball, [0.0, -10.0, 0.0], y, [0.0, -10.0, 0.0], halfway(&ball, 10.0, 0.5)),
+        ("ball, z > 0", &a_ball, [0.0, 0.0, 10.0], z, [0.0, 0.0, 10.0], halfway(&ball, 10.0, 0.5)),
+        ("ring, z > 0", &a_ring, [0.0, -10.0, 3.0], z, [0.0, -10.0, 3.0], halfway(&ring, 3.0, 0.5)),
+        ("ring, z < 0", &a_ring, [0.0, -10.0, 3.0], z, [0.0, -10.0, -3.0], halfway(&ring, 3.0, 0.5)),
+        ("ring, y < 0", &a_ring, [0.0, -10.0, 3.0], y, [0.0, -10.0, 3.0], halfway(&ring, 3.0, 0.5)),
+    ];
+    let mut wrong = Vec::new();
+    for (what, make, at, normal, pick, want) in cases {
+        let mut s = halved(make, at, normal);
+        match s.execute("solid.offset_face", &json!({"body": "B", "faces": [pick], "distance": 0.5})) {
+            Ok(_) => {
+                let (_, v) = faces_volume(&mut s, "B");
+                if (v - want).abs() > 1e-6 * want {
+                    wrong.push(format!("{what}: {v}, not {want}"));
+                }
+            }
+            Err(e) => wrong.push(format!("{what}: {e}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Shell opens the picked half of a round side split along its seam, not the whole side (#45901):
+/// a wall 1 thick stays behind the other half and at both ends.
+#[test]
+fn a_shell_opens_only_the_picked_half_of_a_side_split_along_its_seam() {
+    use std::f64::consts::PI;
+    // The cavity is 18 high: half a disc of radius 10 at the open half, of radius 9 at the other.
+    let want = PI * 100.0 * 20.0 - PI / 2.0 * (100.0 + 81.0) * 18.0;
+    for (normal, pick) in [([0.0, 1.0, 0.0], [0.0, -10.0, 10.0]), ([1.0, 0.0, 0.0], [-10.0, 0.0, 10.0])] {
+        let mut s = halved(&round_bar(), [0.0, -10.0, 5.0], normal);
+        run(&mut s, "solid.shell", json!({"body": "B", "faces": [pick], "thickness": 1, "direction": "inside"}));
+        let (_, v) = faces_volume(&mut s, "B");
+        assert!((v - want).abs() < 1e-6 * want, "split square to {normal:?}: {v}, not {want}");
+    }
+}
+
+/// A ring cut into four pieces through its seam: each moves alone, the two beside the seam too, and
+/// adds a quarter of what the whole ring moved adds (#45901).
+#[test]
+fn a_quarter_of_a_ring_cut_through_its_seam_moves_alone() {
+    let ring = |r: f64| 2.0 * std::f64::consts::PI.det_powi(2) * 10.0 * r * r;
+    let at = |degrees: f64| [10.0 * f64::to_radians(degrees).det_cos(), 10.0 * f64::to_radians(degrees).det_sin(), 3.0];
+    let a_ring = [("solid.torus", json!({"center": [0, 0, 0], "major": 10, "minor": 3, "body_name": "B"}))];
+    for by in [0.5, -0.5] {
+        let want = (3.0 * ring(3.0) + ring(3.0 + by)) / 4.0;
+        for quarter in [45.0, 135.0, 225.0, 315.0] {
+            let mut s = halved(&a_ring, at(10.0), [0.0, 1.0, 0.0]);
+            run(
+                &mut s,
+                "solid.split_face",
+                json!({"body": "B", "faces": [at(45.0), at(225.0)], "plane": {"origin": [0, 0, 0], "normal": [1, 0, 0]}}),
+            );
+            run(&mut s, "solid.offset_face", json!({"body": "B", "faces": [at(quarter)], "distance": by}));
+            let (_, v) = faces_volume(&mut s, "B");
+            assert!((v - want).abs() < 1e-6 * want, "the quarter at {quarter} degrees by {by}: {v}, not {want}");
+        }
+    }
+}
+
 /// The face of body `b` at `p`, its index and its name.
 fn face_at(s: &Session, b: &str, p: [f64; 3]) -> (usize, String) {
     let st = s.model.state();
@@ -561,6 +667,40 @@ fn a_design_saved_before_finds_split_pieces_by_their_former_names() {
     let at = |n: &str, p: [f64; 3]| solidcraft_doc::naming::locate_face(&st, n, solidcraft_values::Vec3::new(p[0], p[1], p[2])).map(|h| h.face);
     assert_eq!(at(&ring_old, [2., 2., 20.]), Some(ring));
     assert_eq!(at(&top, [20., 15., 22.]), Some(disc));
+}
+
+/// The same on a sheet with a flange on a flange, whose faces are named after the first flange's far
+/// rim (`F4:bottom:F3:far:F2:side:l1`): a converted sheet's rims had such names up to 0.51.2, and
+/// what keeps those (#42684) leaves these alone. Two faces are split, one after the other, and the
+/// piece inside each loop answers to its face's bare name.
+#[test]
+fn split_pieces_of_a_flange_on_a_flange_keep_their_former_names() {
+    let mut s = crate::session();
+    run(&mut s, "sheet.manage_rules", json!({"name": "T", "thickness": "2 mm", "bend_radius": "2 mm", "k_factor": 0.44, "active": true}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Plate"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [100, 60]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sheet.flange", json!({"type": "base", "sketch": "Plate", "profiles": [0]}));
+    run(&mut s, "sheet.flange", json!({"edges": [[50, 0, 2]], "height": 40}));
+    run(&mut s, "sheet.flange", json!({"edges": [[50, 0, 40]], "height": 30}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Ring"}));
+    run(&mut s, "sketch.circle.center", json!({"center": [50, -15], "radius": 5}));
+    run(&mut s, "sketch.finish", json!({}));
+    let faces = [40., 38.].map(|z| face_at(&s, "Body1", [50., -15., z]).1);
+    assert!(faces.iter().all(|name| name.contains(":far:")), "{faces:?}");
+    for z in [40, 38] {
+        run(&mut s, "solid.split_face", json!({"faces": [[20, -15, z]], "body": "Body1", "sketch": "Ring", "loops": true}));
+    }
+    let st = s.model.state();
+    for (z, name) in [40., 38.].into_iter().zip(&faces) {
+        let (disc, now) = face_at(&s, "Body1", [50., -15., z]);
+        assert!(now.starts_with(name.as_str()) && now.ends_with(":split:in]"), "{now}");
+        let found = solidcraft_doc::naming::locate_face(&st, name, solidcraft_values::Vec3::new(50., -15., z));
+        assert_eq!(found.map(|hit| hit.face), Some(disc), "{name}");
+        // The name finds the disc by itself, not by the point beside it.
+        let found = solidcraft_doc::naming::locate_face(&st, name, solidcraft_values::Vec3::new(20., -15., z));
+        assert_eq!(found.map(|hit| hit.face), Some(disc), "{name}, picked on the ring");
+    }
 }
 
 /// A design the 0.49.1 release saved (its document as that build wrote it): a cylinder's side,
@@ -1419,4 +1559,52 @@ fn a_colour_still_crosses_a_seam_no_split_line_runs_along() {
     want.dedup();
     assert_eq!(want.len(), 3, "three faces");
     assert_eq!(coloured(&s, "B"), want);
+}
+
+/// #42620: a wall that cuts across a tongue and ends there leaves the rest of the sheet on both
+/// sides of its surface. One point to keep keeps the piece it is on.
+#[test]
+fn a_trim_by_a_wall_that_ends_beside_the_cut_keeps_the_piece_the_point_is_on() {
+    for (keep, want) in [([5, 5, 0], 1300.0), ([20, 16, 0], 50.0), ([5, 35, 0], 1300.0)] {
+        let mut s = crate::session();
+        run(&mut s, "sketch.create", json!({ "name": "T", "plane": "XY" }));
+        run(&mut s, "sketch.line", json!({ "points": [[0, 0], [40, 0], [40, 40], [0, 40]], "closed": true }));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "surface.patch", json!({ "sketch": "T", "body_name": "U" }));
+        run(&mut s, "sketch.create", json!({ "name": "H", "plane": "XY" }));
+        let hole = [[10, 10], [30, 10], [30, 30], [25, 30], [25, 15], [15, 15], [15, 30], [10, 30]];
+        run(&mut s, "sketch.line", json!({ "points": hole, "closed": true }));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "surface.trim", json!({ "body": "U", "curves": { "sketch": "H" }, "keep": [1, 1, 0] }));
+        run(&mut s, "sketch.create", json!({ "name": "C", "plane": "XY" }));
+        let points = json!([[14.999, 20.0], [18.333, 21.0], [21.667, 19.0], [25.001, 20.0]]);
+        run(&mut s, "sketch.spline.control_knots", json!({ "points": points, "degree": 3, "knots": [0, 0, 0, 0, 1, 1, 1, 1] }));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "surface.extrude", json!({ "sketch": "C", "distance": 10, "direction": "symmetric", "body_name": "W", "curves": ["s1"] }));
+        run(&mut s, "surface.trim", json!({ "body": "U", "tool": { "body": "W", "point": [20, 20, 0] }, "keep": keep }));
+        let area = run(&mut s, "inspect.measure", json!({ "bodies": ["U"] }))["bodies"][0]["area_mm2"].as_f64().unwrap_or(f64::NAN);
+        assert!((area - want).abs() < 1e-6 * want, "keep {keep:?}: {area}");
+    }
+}
+
+/// #42620, the U: a wall across the left leg cuts its top off, the rest of its surface running on
+/// across the right leg. A point on the right leg keeps the piece it is on.
+#[test]
+fn a_trim_across_one_leg_of_a_u_keeps_the_rest_for_a_point_on_the_other_leg() {
+    for (keep, want) in [([35, 28, 0], 700.0), ([5, 30, 0], 200.0), ([20, 5, 0], 700.0)] {
+        let mut s = crate::session();
+        run(&mut s, "sketch.create", json!({ "name": "T", "plane": "XY" }));
+        let u = [[0, 0], [40, 0], [40, 35], [30, 35], [30, 10], [10, 10], [10, 35], [0, 35]];
+        run(&mut s, "sketch.line", json!({ "points": u, "closed": true }));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "surface.patch", json!({ "sketch": "T", "body_name": "U" }));
+        run(&mut s, "sketch.create", json!({ "name": "C", "plane": "XY" }));
+        let points = json!([[-0.001, 15.0], [3.333, 16.0], [6.667, 14.0], [10.001, 15.0]]);
+        run(&mut s, "sketch.spline.control_knots", json!({ "points": points, "degree": 3, "knots": [0, 0, 0, 0, 1, 1, 1, 1] }));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "surface.extrude", json!({ "sketch": "C", "distance": 10, "direction": "symmetric", "body_name": "W", "curves": ["s1"] }));
+        run(&mut s, "surface.trim", json!({ "body": "U", "tool": { "body": "W", "point": [5, 15, 0] }, "keep": keep }));
+        let area = run(&mut s, "inspect.measure", json!({ "bodies": ["U"] }))["bodies"][0]["area_mm2"].as_f64().unwrap_or(f64::NAN);
+        assert!((area - want).abs() < 1e-6 * want, "keep {keep:?}: {area}");
+    }
 }

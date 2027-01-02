@@ -18,7 +18,7 @@
 //! Other supports and interior knots use the five-point stencils on the support.
 
 use scx_curve::Curve;
-use scx_make::{SheetBlendError, SheetBlendRefusal};
+use scx_make::{SheetBlendError, SheetBlendRefusal, SheetBlendUnsupported};
 use scx_num::vector2d::Point2;
 use scx_nurbs::Approach;
 use scx_nurbs_surface::{NurbsSurface as SplineSurface, ParamAxis};
@@ -210,7 +210,7 @@ impl SurfaceEval {
     }
 
     /// Where the surface's parameters run.
-    fn domain(&self) -> [(f64, f64); 2] {
+    pub(crate) fn domain(&self) -> [(f64, f64); 2] {
         self.range
     }
 }
@@ -1332,6 +1332,26 @@ pub fn sample_grid(body: &Body, along: usize, across: usize) -> Result<Vec<Vec<V
         .collect()
 }
 
+/// How far the second boundary of `made` (a [`bridge`] through `stations` frames) runs from the
+/// chain of `body` its frames were read on: the largest distance at eight samples to each span
+/// between stations, since at the stations themselves there is none. Excursions between the samples
+/// can be missed.
+pub(crate) fn far_gap(made: &Body, body: &Body, chain: &Chain, stations: usize) -> Result<f64> {
+    let line = ChainLine::of(body, chain)?;
+    let spans = stations.saturating_sub(1).max(1).saturating_mul(8);
+    let (surf, [[u0, u1], [_, v1]]) = the_face(made)?;
+    let mut worst: f64 = 0.0;
+    for i in 0..=spans {
+        let q = surf
+            .point([u0 + (u1 - u0) * i as f64 / spans as f64, v1])
+            .ok_or_else(|| KernelError::Failed("bridge: the surface has no point there".into()))?;
+        let distance =
+            line.nearest_with_distance(q).1.ok_or_else(|| KernelError::Failed("bridge: no curve point for a boundary gap sample".into()))?;
+        worst = worst.max(distance);
+    }
+    Ok(worst)
+}
+
 /// Which face of `body` the blend continues from along each edge of a chain (one per edge, in
 /// chain order, by its index in the body): of the faces each edge bounds, the one whose
 /// tangent plane holds as much of `leave` as possible there. A chain may run along several faces
@@ -1573,6 +1593,20 @@ fn blend_refusal(e: &BridgeError, bodies: [&Body; 2]) -> KernelError {
         BridgeError::Frames(SheetBlendError::Refused(SheetBlendRefusal::NoSupport | SheetBlendRefusal::NoFace)) => {
             invalid("the direction towards the other boundary lies in no face at the picked edges: give `align` points to leave by")
         }
+        BridgeError::Frames(SheetBlendError::Refused(SheetBlendRefusal::RingStations { count })) => {
+            KernelError::Invalid(format!("a blend round a closed edge needs more than {count} stations"))
+        }
+        BridgeError::Frames(SheetBlendError::Refused(SheetBlendRefusal::BothWays)) => {
+            invalid("the blend could as well run either way round the second boundary: give `align` points that belong together")
+        }
+        BridgeError::Frames(SheetBlendError::Refused(SheetBlendRefusal::BothFaces { section })) => KernelError::Invalid(format!(
+            "the blend could as well leave the {} boundary along either of the two faces beside it: give `align` points to leave by",
+            if *section == 0 { "first" } else { "second" }
+        )),
+        BridgeError::Frames(SheetBlendError::Unsupported(SheetBlendUnsupported::ClosedCorner { section })) => KernelError::Failed(format!(
+            "not supported yet: a blend round the {} boundary, which turns a corner where its one edge starts and ends",
+            if *section == 0 { "first" } else { "second" }
+        )),
         BridgeError::ChainCorner { side, edges, at, fault } => {
             let p = Vec3::new(at.x, at.y, at.z);
             let why = match fault {

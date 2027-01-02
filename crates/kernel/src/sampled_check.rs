@@ -246,7 +246,8 @@ impl SampledCheck {
             | Owed::NetOverTolerance
             | Owed::BlendFaceFold
             | Owed::MovedRoundBeside
-            | Owed::BendRolled => Self::RoundShape,
+            | Owed::BendRolled
+            | Owed::RoundWidth => Self::RoundShape,
             Owed::FitSize | Owed::FitFoot | Owed::FitSheet | Owed::CrossingUndecided | Owed::BandCutSections | Owed::BandSectionSolve | Owed::RoomCross | Owed::RimsApart | Owed::StallFit => {
                 Self::RoundSize
             }
@@ -263,7 +264,7 @@ impl SampledCheck {
             | Owed::TwoPointDirect
             | Owed::CrossingNewton => Self::RoundCorner,
             Owed::CrestMarch | Owed::RailEnd | Owed::OpenEndLift | Owed::PartEnd | Owed::EndBallGrown => Self::RoundEnd,
-            Owed::ChamferAlong | Owed::HeldRevolutionFit | Owed::WedgeKept | Owed::RimBetween | Owed::WallBeside => Self::Chamfer,
+            Owed::ChamferAlong | Owed::HeldRevolutionFit | Owed::WedgeKept | Owed::RimBetween | Owed::WallBeside | Owed::ChamferWall | Owed::FeetOnRim => Self::Chamfer,
             Owed::FootNet | Owed::FacesJoint | Owed::FootRamp | Owed::JointStretchSampled | Owed::CarriedRoundSampled => Self::WeldBead,
             Owed::TracedSpan
             | Owed::BoundaryCurve
@@ -290,11 +291,14 @@ impl SampledCheck {
             | Owed::NodeArmRead
             | Owed::SphereEdgeMeetings
             | Owed::CornerPass
+            | Owed::PassedCorner
             | Owed::StartUnheld
             | Owed::NodeArmUnread
             | Owed::LineBesideTouch
             | Owed::SharedCut => Self::FacesCross,
-            Owed::ChordTouch | Owed::MeetingsSeeded | Owed::CrossPairSeeded | Owed::LongOverlapSampled => Self::CurvesCross,
+            Owed::ChordTouch | Owed::MeetingsSeeded | Owed::CrossPairSeeded | Owed::LongOverlapSampled | Owed::InnerMeetings => {
+                Self::CurvesCross
+            }
             Owed::TangentContact
             | Owed::TangentTrace
             | Owed::TacnodeSpan
@@ -302,7 +306,10 @@ impl SampledCheck {
             | Owed::BesideTangent
             | Owed::RimCornerLeave
             | Owed::RimParting
-            | Owed::OneTouchHeld => Self::FacesTouch,
+            | Owed::OneTouchHeld
+            | Owed::RingRodSide
+            | Owed::RingRodNet
+            | Owed::SetsTouch => Self::FacesTouch,
             Owed::SurfaceCover
             | Owed::CoincidentRange
             | Owed::CoincidentPatches
@@ -336,7 +343,7 @@ impl SampledCheck {
             | Owed::OtherWallGap => Self::EdgeOnFace,
             Owed::SurfaceHealth | Owed::SurfaceClosure | Owed::SizeSamples | Owed::PoleNormalMean | Owed::SampledCurveMinimum => Self::SurfaceQuality,
             Owed::ShapeSamples | Owed::SurfaceShapeSamples | Owed::SingularPiece | Owed::UnreadSpan | Owed::RoundedPole => Self::KnownShape,
-            Owed::WallsFold | Owed::FlatWallFold | Owed::HeightSlices | Owed::ApexCrossing | Owed::KeptSpan | Owed::LoftNeck | Owed::StationAxis => {
+            Owed::WallsFold | Owed::FlatWallFold | Owed::HeightSlices | Owed::ApexCrossing | Owed::KeptSpan | Owed::LoftNeck | Owed::StationAxis | Owed::RailWayRound => {
                 Self::LoftWalls
             }
             Owed::BoundaryContinuity | Owed::MatchSeam => Self::LoftJoin,

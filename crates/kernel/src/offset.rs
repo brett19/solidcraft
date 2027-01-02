@@ -5,7 +5,6 @@
 use scx_brep::{EdgeShape, Face, FaceSide};
 use scx_surface::Surface as XSurface;
 use solidcraft_geom::prelude::*;
-use solidcraft_math::det::DetMath as _;
 use solidcraft_values::Vec3;
 
 use crate::body::Body;
@@ -56,6 +55,10 @@ pub fn surf_of(b: &Body, face: usize) -> Option<Surf> {
     surf_from(f.surface(), scx_face_sense(f)?)
 }
 
+/// The half angle, in radians, up to which a cone is a cylinder: over a metre its radius changes
+/// by less than rounding does.
+const NO_SLOPE: f64 = 1e-12;
+
 /// What surface `surface` is, for a face whose normal out of the material is the surface's own
 /// normal when `out` ([`surf_of`]; `None` for a free-form surface).
 pub(crate) fn surf_from(surface: &XSurface, out: bool) -> Option<Surf> {
@@ -72,7 +75,17 @@ pub(crate) fn surf_from(surface: &XSurface, out: bool) -> Option<Surf> {
         }
         XSurface::Sphere(s) => Surf::Sphere { c: p3(s.frame().origin()), r: s.radius().mm(), convex: convex(s.sense()) },
         XSurface::Cone(c) => {
-            let k = c.half_angle().det_tan();
+            // One that does not open has no apex: the cylinder of its radius, as a heal can leave it.
+            if c.half_angle().abs() <= NO_SLOPE {
+                return Some(Surf::Cylinder {
+                    o: p3(c.frame().origin()),
+                    a: v3(*c.frame().z()).normalized()?,
+                    r: c.radius().mm(),
+                    convex: convex(c.sense()),
+                });
+            }
+            // Along the frame's z: a mirrored cone's own angle is counted the other way.
+            let k = c.slope_along_z();
             if !(k.is_finite() && k != 0.0) {
                 return None;
             }
@@ -179,4 +192,32 @@ pub fn with_same_surface(b: &Body, chosen: &[usize]) -> Vec<usize> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use scx_num::frame::{Frame, Sense};
+    use scx_num::units::Length;
+    use scx_num::vector3d::{Point3, Vec3 as XVec3};
+
+    use super::*;
+
+    /// A cone that does not open is the cylinder of its radius.
+    // Test change: scx holds no cone of half angle 0 (it refuses to make one), which is asserted in
+    // place of main's `Surf::cone` with it.
+    #[test]
+    fn a_cone_that_does_not_open_is_a_cylinder() {
+        let frame = Frame::new(Point3::new(1.0, 2.0, 3.0), XVec3::Z, XVec3::X).unwrap();
+        let cone = |half: f64| scx_surface::Cone::new(frame, Length::from_mm(1.5), half, Sense::Forward);
+        for none in [0.0, -0.0] {
+            assert!(cone(none).is_err());
+        }
+        let cylinder = Surf::Cylinder { o: Vec3::new(1.0, 2.0, 3.0), a: Vec3::Z, r: 1.5, convex: true };
+        for half in [1e-13, -1e-13] {
+            let made = surf_from(&XSurface::Cone(cone(half).unwrap()), true).unwrap();
+            assert!(made.same(&cylinder, 1e-9), "{half}");
+        }
+        let opens = surf_from(&XSurface::Cone(cone(1e-6).unwrap()), true);
+        assert!(matches!(opens, Some(Surf::Cone { .. })));
+    }
 }

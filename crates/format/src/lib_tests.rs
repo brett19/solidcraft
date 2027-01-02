@@ -80,6 +80,8 @@ const FAMILY: Family<'static, AppError> = Family {
     legacy_prefix: Some("old/"),
     untagged: Some(1),
     aliases: &ALIASES,
+    released: &[],
+    resaved: None,
     formats: Formats { hand: &HAND, folded: &FOLDED, pending: &PENDING },
     read: |text| serde_json::from_str(text).map_err(|e| AppError(e.to_string())),
 };
@@ -244,4 +246,50 @@ fn a_step_on_the_text_runs_in_its_place() {
     assert!(family.needs_upgrade(6, Some(&["a".to_string(), "c".to_string()])));
     let steps = family.each_feature_steps(5, None).unwrap();
     assert!(matches!(steps.as_slice(), [PartStep::Feature(..), PartStep::Text(..), PartStep::Feature(..)]));
+}
+
+/// A release fixed format 6 with d and a change f this build doesn't have, while here d and e are
+/// pending for it. Its file has no list: it is a newer build's, and e's step still runs for it. A
+/// file that lists its changes, this build's own, is read by its list.
+#[test]
+fn a_release_s_file_of_a_format_pending_here_is_told_from_this_build_s() {
+    let family = Family { released: &[(6, &["d", "f"])], ..FAMILY };
+    let names = |names: &[&str]| Some(names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+    let (version, applied) = family.take_version(&mut json!({"format": "app/6"})).unwrap();
+    assert_eq!((version, &applied), (6, &names(&["d", "f"])));
+    let newer = family.newer(version, applied.as_deref()).unwrap();
+    assert_eq!((newer.format, newer.reads_up_to, newer.unknown_changes), (6, 6, vec!["f".to_string()]));
+    assert!(family.written_with(version, applied.as_deref(), "d") && !family.written_with(version, applied.as_deref(), "e"));
+    let mut v = json!({"log": []});
+    family.upgrade(&mut v, version, applied.as_deref()).unwrap();
+    assert_eq!(v["log"], json!(["e"]));
+
+    let own = json!({"format": "app/6", "format_pending": ["d", "e"]});
+    let (version, applied) = family.take_version(&mut own.clone()).unwrap();
+    assert_eq!(applied, names(&["d", "e"]));
+    assert_eq!(family.newer(version, applied.as_deref()), None);
+    assert!(!family.needs_upgrade(version, applied.as_deref()));
+    assert_eq!(family.take_version(&mut json!({"format": "app/5"})), Ok((5, None)), "another number's file is read as before");
+}
+
+/// A release's file that a build of ours saved again under the release's number, with no list: it has that
+/// build's own changes beside those of its format. The build wrote "e" and read up to 4.
+#[test]
+fn a_release_s_file_an_earlier_build_of_ours_saved_again_has_its_changes() {
+    let again = Resaved { formats: &[5, 6], changes: &["e"], says: |v| v["by"] == "ours" };
+    let family = Family { released: &[(6, &["d", "f"])], resaved: Some(again), ..FAMILY };
+    let read = |file: Value| {
+        let mut v = file;
+        v["log"] = json!([]);
+        let (version, applied) = family.take_version(&mut v).unwrap();
+        family.upgrade(&mut v, version, applied.as_deref()).unwrap();
+        (applied.map(|names| names.join(" ")), v["log"].clone())
+    };
+    let some = |names: &str| Some(names.to_string());
+    assert_eq!(read(json!({"format": "app/6", "by": "ours"})), (some("d f e"), json!([])));
+    assert_eq!(read(json!({"format": "app/6"})), (some("d f"), json!(["e"])), "the release's own");
+    assert_eq!(read(json!({"format": "app/5", "by": "ours"})), (some("c e"), json!(["d"])));
+    assert_eq!(read(json!({"format": "app/5"})), (None, json!(["d", "e"])), "the release's own");
+    assert_eq!(read(json!({"format": "app/4", "by": "ours"})), (None, json!(["c", "d", "e"])), "a number that build knew");
+    assert_eq!(read(json!({"format": "app/6", "by": "ours", "format_pending": ["d"]})), (some("d"), json!(["e"])), "a list counts alone");
 }

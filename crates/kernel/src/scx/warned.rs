@@ -6,7 +6,7 @@
 //! warning is never dropped in silence. An operation with typed notes of its own for some kinds
 //! ([`crate::FeatureNote`]) names those kinds to [`say`] and says them itself.
 
-use scx_brep::op::{Ended, Mm, NotHonoured, Undrafted, Warning, WarningKind};
+use scx_brep::op::{Ended, LeftUnderRise, Mm, NotHonoured, Undrafted, Warning, WarningKind};
 use scx_brep::{Entity, FaceId, VertexId};
 
 use crate::Body;
@@ -116,6 +116,20 @@ fn numbered(on: Option<&Body>, f: FaceId, sites: &mut Vec<Site>) -> String {
     }
 }
 
+/// The end `v` of the edge `entity` in words ([`corner`]), its site with that edge: the one a warning on a
+/// blend's end is shown on.
+fn end_place(on: Option<&Body>, entity: Entity, v: VertexId, sites: &mut Vec<Site>) -> String {
+    let had = sites.len();
+    let place = corner(on, v, sites);
+    if let (Entity::Edge(e), Some(b), Some(site)) = (entity, on, sites.get_mut(had))
+        && let Some(i) = b.edge_index(e)
+    {
+        site.edge = Some(i);
+        site.body = Some(b.clone());
+    }
+    place
+}
+
 /// The edge of the body taken that `entity` is, in words by its middle, kept in `sites` with the edge.
 fn edge_place(on: Option<&Body>, entity: Entity, sites: &mut Vec<Site>) -> String {
     let Entity::Edge(e) = entity else { return "its edge".to_string() };
@@ -139,8 +153,37 @@ fn words(what: &str, on: Option<&Body>, w: &Warning, sites: &mut Vec<Site>) -> S
         }
         WarningKind::BlendRanPastEnd { end, by } => {
             let by = by.map_or_else(String::new, |by| format!(" by {} mm", trimmed_mm(by.mm())));
-            format!("the {what} runs on past the end of its edge at {}{by}, to the wall that stands there", corner(on, end, sites))
+            let place = end_place(on, w.entity, end, sites);
+            format!("the {what} runs on past the end of its edge at {place}{by}, over the opening, to the wall behind it")
         }
+        // The part of the face behind the wall keeps its sharp edge (scx PF11166, D193, decision 216).
+        WarningKind::BlendStoppedAtEnd { end, face: f, by } => {
+            let place = end_place(on, w.entity, end, sites);
+            let goes_on = by.map_or_else(|| "may go on past it".to_string(), |by| format!("goes on {} mm past it", trimmed_mm(by.mm())));
+            format!(
+                "the {what} stops at the end of its edge at {place}: {} {goes_on} behind the wall there, and that part keeps its sharp edge. If you blend several edges here, the result can depend on their order",
+                numbered(on, f, sites)
+            )
+        }
+        // The blend stops on the level top its edge ends on, and what rises beside it stays (scx PF12983, D209).
+        WarningKind::BlendStoppedUnderRise { end, face: f, by, left } => {
+            let place = end_place(on, w.entity, end, sites);
+            let rises = by.map_or_else(|| "rises above that end".to_string(), |by| format!("rises {} mm above that end", trimmed_mm(by.mm())));
+            let stays = match left {
+                LeftUnderRise::Ledge => "it leaves a ledge below the higher part",
+                LeftUnderRise::Lip => "the sharp corner above it stays, as a lip over the cut",
+            };
+            format!(
+                "the {what} stops level at the end of its edge at {place}, but beside it {} {rises}, so {stays}. To carry it on up, set that end to Run On",
+                numbered(on, f, sites)
+            )
+        }
+        // An edge of the new body alone, so it was not there to pick (scx PF13019).
+        WarningKind::BlendLeftLand { length, .. } => format!(
+            "the {what} of {} cuts off the corner where two other picked edges met, and leaves a sharp edge {} mm long between their ends. To blend it too, pick it in a feature after this one",
+            edge_place(on, w.entity, sites),
+            trimmed_mm(length.mm())
+        ),
         WarningKind::RailEndMoved { on: p, .. } => {
             format!("the {what}: a tip thinner than the model's resolution was left out at {}", at(p, sites))
         }
@@ -166,6 +209,12 @@ fn words(what: &str, on: Option<&Body>, w: &Warning, sites: &mut Vec<Site>) -> S
             let corner = solidcraft_values::numbering::shown(corner);
             format!(
                 "the {what} is not mitred at corner {corner} of its path: its two sides run into each other there, because the bend beside the corner leaves no room for a mitre"
+            )
+        }
+        WarningKind::CornerCutFlat { corner } => {
+            let corner = solidcraft_values::numbering::shown(corner);
+            format!(
+                "the {what} is cut flat at corner {corner} of its path, where an arc beside the corner bends out of its plane: some of the {what} near the inside of the corner may be missing"
             )
         }
         WarningKind::DraftStraightened { tilt } => {
@@ -242,6 +291,12 @@ fn words(what: &str, on: Option<&Body>, w: &Warning, sites: &mut Vec<Site>) -> S
             let whole = trimmed_mm((largest.mm() * 1e6).floor() / 1e6);
             format!("the {what}: the wall beside {place}, next to the opening, is {thin}. A wall up to {whole} mm keeps its full thickness there")
         }
+        WarningKind::ThinBehindPick { at_least, asked } => {
+            let index = if let (Some(b), Entity::Face(f)) = (on, w.entity) { b.face_index(f) } else { None };
+            face(on, w.entity, sites);
+            let note = crate::FeatureNote::ShellWallThin { face: index, at_least: at_least.map(|t| t.mm()), wall: asked.mm() };
+            format!("the {what}: {}", note.words())
+        }
         WarningKind::StepFootKeptItsPlace { needs, has } => {
             let place = edge_place(on, w.entity, sites);
             format!(
@@ -253,7 +308,7 @@ fn words(what: &str, on: Option<&Body>, w: &Warning, sites: &mut Vec<Site>) -> S
         // An end that has no choice beside one that has is not named (decision 206).
         WarningKind::RunOnChangedNothing => {
             let place = edge_place(on, w.entity, sites);
-            format!("the {what}: Run On changed nothing at {place}: the part goes on past no end of the picked edges, so the shape is the same without it")
+            format!("the {what}: Run On changed nothing at {place}: there is no end of the picked edges that it can run on past, so the shape is the same without it")
         }
         // The rib of a sheet lower than the wall on the floor it stands on (scx PF7243): the solid is right.
         WarningKind::PartInsideWall { reach } => format!(
@@ -272,6 +327,18 @@ fn words(what: &str, on: Option<&Body>, w: &Warning, sites: &mut Vec<Site>) -> S
         WarningKind::EndRunsOnUnread => format!(
             "could not check whether the {what} takes {} on past the end of a face beside it: look at its ends",
             face(on, w.entity, sites)
+        ),
+        // A turn saved before the choice between the two (scx PF11756, decision 248).
+        WarningKind::CutIntoPlate { plate } => format!(
+            "the {what}: {} now goes below {}, the face its block stands on, and cuts into it",
+            face(on, w.entity, sites),
+            numbered(on, plate, sites)
+        ),
+        // Read, not bounded: the angle is at least this, and no warning is no promise (scx PF11841).
+        WarningKind::PatchCreased { angle } => format!(
+            "the {what} has a crease of at least {:.1}° between its own faces, along {}",
+            angle.rad().to_degrees().max(0.1),
+            edge_place(on, w.entity, sites)
         ),
         // The quiet ones, and what a later scx adds.
         other => {
@@ -304,6 +371,11 @@ fn not_honoured(what: &str, on: Option<&Body>, entity: Entity, why: NotHonoured,
         NotHonoured::EndNotVerified { vertex } => format!(
             "the {what} at {}: whether it ends straight on from the face there, or on that face carried on, could not be checked",
             corner(on, vertex, sites)
+        ),
+        NotHonoured::EndPlaneDropped { vertex, joint, .. } => format!(
+            "the {what} ends flat at {}, but only as far as the turn at {}: past it a little more is taken than on a straight edge",
+            corner(on, vertex, sites),
+            corner(on, joint, sites)
         ),
         NotHonoured::RoundsNotOnChamfer => {
             let place = match entity {
@@ -388,6 +460,42 @@ mod tests {
         });
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(notes[0].starts_with("the shell: face ") && notes[0].contains("is accurate to 0.00019 mm"), "{notes:?}");
+    }
+
+    /// A blend that stops below a rising top (scx D209) says where, how far the top rises past the end and
+    /// what stays there, and what else to choose; where the rise is not measured, no number.
+    #[test]
+    fn a_blend_that_stops_below_a_rising_top_says_what_stays() {
+        use scx_brep::op::{LeftUnderRise, Mm, Warning, WarningKind};
+        let body = block([0.0; 3], [10.0; 3]);
+        let b = body.scx().unwrap();
+        let (edge, face) = (b.edges().next().unwrap().id(), b.faces().next().unwrap().id());
+        let end = b.vertices().next().unwrap().id();
+        for (by, left, says) in [
+            (Some(Mm::new(1.5)), LeftUnderRise::Ledge, ["rises 1.5 mm above that end", "a ledge below the higher part"]),
+            (None, LeftUnderRise::Lip, ["rises above that end", "a lip over the cut"]),
+        ] {
+            let mut sites = Vec::new();
+            let w = Warning { kind: WarningKind::BlendStoppedUnderRise { end, face, by, left }, entity: scx_brep::Entity::Edge(edge) };
+            let words = super::words("fillet", Some(&body), &w, &mut sites);
+            assert!(says.iter().all(|s| words.contains(s)) && words.contains("set that end to Run On"), "{words}");
+            assert!(words.starts_with("the fillet stops level at the end of its edge at ("), "{words}");
+            assert!(sites.first().is_some_and(|s| s.edge.is_some()), "shown on the edge");
+        }
+    }
+
+    /// The short edge a chamfer leaves sharp between two others (scx PF13019) is said with its length, on
+    /// the edge that was picked.
+    #[test]
+    fn a_sharp_edge_left_between_two_chamfers_is_said() {
+        use scx_brep::op::{Mm, Warning, WarningKind};
+        let body = block([0.0; 3], [10.0; 3]);
+        let edges: Vec<_> = body.scx().unwrap().edges().map(|e| e.id()).take(3).collect();
+        let kind = WarningKind::BlendLeftLand { between: [edges[1], edges[2]], square: [true, false], length: Mm::new(1.25) };
+        let mut sites = Vec::new();
+        let words = super::words("chamfer", Some(&body), &Warning { kind, entity: scx_brep::Entity::Edge(edges[0]) }, &mut sites);
+        assert!(words.starts_with("the chamfer of the edge at (") && words.contains("a sharp edge 1.25 mm long"), "{words}");
+        assert!(sites.first().is_some_and(|s| s.edge.is_some()), "shown on the edge");
     }
 
     /// Two blocks that overlap are joined without a word.

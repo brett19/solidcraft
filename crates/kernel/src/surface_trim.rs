@@ -13,6 +13,7 @@ use solidcraft_geom::prelude::*;
 use solidcraft_values::{Plane, Seg2, Vec3};
 
 use crate::body::{Body, PointClass};
+use crate::bridge::SurfaceEval;
 use crate::failure::location::{Placed, Site, place};
 use crate::scx::{made, with_cx};
 use crate::splitface::{CutFailed, Held, Reach as SideReach, SplitTool, ToolSide, zone_of};
@@ -28,6 +29,10 @@ const ZONE: f64 = scx_num::consts::ZONE_DEFAULT;
 const MAX_PICKS: usize = 10_000;
 
 pub use solidcraft_kernel_api::{FurtherSide, OtherThere, ShortSides, TrimKeep};
+
+#[path = "surface_trim_slots.rs"]
+mod slots;
+use slots::Crossed;
 
 /// `keep` picks something, with finite points, and not too many.
 fn check_keep(keep: &TrimKeep<'_>) -> Result<()> {
@@ -253,6 +258,19 @@ pub(crate) fn trim_keep_if_crossed(body: &Body, tool: &SplitTool, keep: TrimKeep
     Ok(Some(keep_pieces(body, &split, tool, keep)?))
 }
 
+/// `body` with its `faces` alone cut where `tool` meets them, `None` where it misses them all: of
+/// those the pieces are kept that the points `at` lie in, or that join on to one of these. Every other
+/// face stays whole, also one that `tool`, carried on past its own edges, would cross.
+pub(crate) fn trim_faces_if_crossed(body: &Body, faces: &[usize], tool: &SplitTool, at: &[Vec3]) -> std::result::Result<Option<Body>, CutFailed> {
+    body.require_brep("trim")?;
+    check_keep(&TrimKeep::Regions(at))?;
+    let Some((split, from)) = crate::splitface::split_if_crossed(body, faces, tool)? else { return Ok(None) };
+    let picked = nearest_faces(&split, at)?;
+    let (region, count) = crate::splitface::regions(&split, tool)?;
+    let kept: Vec<bool> = regions_kept(&region, count, &picked).into_iter().zip(&from).map(|(kept, f)| kept || !faces.contains(f)).collect();
+    Ok(Some(split_less(body, &split, &dropped_of(&kept)?)?))
+}
+
 /// What `keep` says of `split`, `body` split where `tool` meets it ([`trim_keep`]): the side of
 /// one point, or the regions of the faces nearest the points.
 fn keep_pieces(body: &Body, split: &Body, tool: &SplitTool, keep: TrimKeep) -> Result<Body> {
@@ -278,9 +296,10 @@ fn stop_error(name: &str, e: StopError) -> KernelError {
             "not supported yet: {name}: a body stops only part of the walls, so the walls beside it would run on past it ({e})"
         )),
         // scx's other gaps here (`Unsupported`): told as such, never as the input's fault.
-        StopCause::SideUndecided(_) | StopCause::CutsOriginal { .. } | StopCause::NoFoot(_) => {
-            KernelError::Invalid(format!("not supported yet: {name}: {e}"))
-        }
+        StopCause::CutsOriginal { .. } => KernelError::Invalid(format!(
+            "not supported yet: {name}: the body also cuts the surface where it isn't extended: extend up to one face of the body instead"
+        )),
+        StopCause::SideUndecided(_) | StopCause::NoFoot(_) => KernelError::Invalid(format!("not supported yet: {name}: {e}")),
         StopCause::Direction | StopCause::NoStart | StopCause::NotAStartEdge(_) | StopCause::StartNotBehind(_) | StopCause::NotOfExtension => {
             KernelError::Invalid(format!("{name}: {e}"))
         }
@@ -503,6 +522,24 @@ pub enum ToNextEnd {
 /// kept solid's faces are each the prism's face or the body's face it is a piece of: its history is
 /// over `[prism, bodies…]`.
 pub fn extrude_to_next(prism: &Body, bodies: &[&Body], along: Vec3) -> Result<ToNextEnd> {
+    let refuse = scx_prismatic::MixedStart::Refuse;
+    to_next(prism, bodies, along, refuse)?.ok_or_else(|| KernelError::Internal("the extrude To Next: nothing kept".into()))
+}
+
+/// [`extrude_to_next`] for the tool of a cut: where the profile starts partly inside `bodies` and
+/// partly outside, the part that starts inside runs until it leaves the material, and the part in
+/// air, which has nothing at the profile to cut, is left out. A profile that starts wholly outside
+/// is told as [`extrude_to_next`] tells it.
+pub fn cut_to_next(prism: &Body, bodies: &[&Body], along: Vec3) -> Result<ToNextEnd> {
+    match to_next(prism, bodies, along, scx_prismatic::MixedStart::KeepInside)? {
+        Some(end) => Ok(end),
+        None => extrude_to_next(prism, bodies, along),
+    }
+}
+
+/// [`extrude_to_next`], a start partly inside the bodies answered as `mixed` says. `None` where
+/// `mixed` keeps the part inside and nothing starts inside.
+fn to_next(prism: &Body, bodies: &[&Body], along: Vec3, mixed: scx_prismatic::MixedStart) -> Result<Option<ToNextEnd>> {
     use scx_prismatic::{FeatureError, NextFace, UpToCause};
     const NAME: &str = "the extrude To Next";
     let _span = solidcraft_profile::span("kernel", "extrude_to_next");
@@ -519,7 +556,7 @@ pub fn extrude_to_next(prism: &Body, bodies: &[&Body], along: Vec3) -> Result<To
         }
     }
     if given.is_empty() {
-        return Ok(ToNextEnd::NoBody);
+        return Ok(Some(ToNextEnd::NoBody));
     }
     let from = prism.scx_held()?;
     let held: Vec<&crate::scx::ScxBody> = given
@@ -538,17 +575,18 @@ pub fn extrude_to_next(prism: &Body, bodies: &[&Body], along: Vec3) -> Result<To
     // The prism's caps are square to its way: the sketch's plane and the same plane carried along it.
     let found = with_cx(|cx| {
         let ends = scx_prismatic::PrismEnds::square(&from.body, dir, cx)?;
-        scx_prismatic::prism_to_next(&from.body, &ends, dir, &breps, cx)
+        scx_prismatic::prism_to_next(&from.body, &ends, dir, &breps, mixed, cx)
     });
     let next = match found {
         Ok(next) => next,
         Err(FeatureError::Op { cause, .. }) => {
             return match cause {
-                UpToCause::NothingWithin => Ok(ToNextEnd::NoBody),
-                UpToCause::PartlyClear { near } => Ok(ToNextEnd::Missed { near: Vec3::new(near.x, near.y, near.z) }),
-                UpToCause::RunsOnPast { body, face } => face_of(body, face).map(|(body, face)| ToNextEnd::RunsOnPast { body, face }),
-                UpToCause::Unproved { body, face } => face_of(body, face).map(|(body, face)| ToNextEnd::Unproved { body, face }),
-                UpToCause::Mixed => Ok(ToNextEnd::Mixed),
+                UpToCause::NothingWithin => Ok(Some(ToNextEnd::NoBody)),
+                UpToCause::NoneInside => Ok(None),
+                UpToCause::PartlyClear { near } => Ok(Some(ToNextEnd::Missed { near: Vec3::new(near.x, near.y, near.z) })),
+                UpToCause::RunsOnPast { body, face } => face_of(body, face).map(|(body, face)| Some(ToNextEnd::RunsOnPast { body, face })),
+                UpToCause::Unproved { body, face } => face_of(body, face).map(|(body, face)| Some(ToNextEnd::Unproved { body, face })),
+                UpToCause::Mixed => Ok(Some(ToNextEnd::Mixed)),
                 UpToCause::Cancelled => Err(crate::watch::cancelled_error("extrude To Next")),
                 UpToCause::Boolean(e) => Err(crate::scx::ops::boolean::boolean_error(NAME, &e)),
                 UpToCause::Direction
@@ -572,7 +610,7 @@ pub fn extrude_to_next(prism: &Body, bodies: &[&Body], along: Vec3) -> Result<To
     // The history over `[prism, bodies…]`: scx names `bodies[given[k]]` as operand k + 1.
     let mut kept = crate::scx::ScxBody::hold(next.kept.body.into_body());
     let ops: Vec<&crate::scx::ScxBody> = std::iter::once(from).chain(held.iter().copied()).collect();
-    let mut history = crate::scx::history::of(&kept, &next.kept.changes, &ops);
+    let mut history = crate::scx::history::of(&kept, &next.kept.changes, &ops)?;
     let renumber = |operand: &mut usize| {
         if let Some(&j) = operand.checked_sub(1).and_then(|k| given.get(k)) {
             *operand = j + 1;
@@ -596,28 +634,27 @@ pub fn extrude_to_next(prism: &Body, bodies: &[&Body], along: Vec3) -> Result<To
     history.operands = 1 + bodies.len();
     kept.history = Some(history);
     let body = Body::held(crate::scx::held(kept)).with_color(prism.color());
-    Ok(ToNextEnd::Stopped { body: Box::new(body), hit, inside: next.inside })
+    Ok(Some(ToNextEnd::Stopped { body: Box::new(body), hit, inside: next.inside }))
 }
 
-/// A straight wall run To Next: the solid between the planes of `wall`, cut where each part of it
-/// first meets the material of `bodies` ([`extrude_to_next`]). With `draft`, a neutral plane, a pull
-/// and an angle, its two long sides lean first; sides that meet before the travel ends close the
+/// A straight wall run To Next: `wall`, `travel` long and `thickness` thick, cut where each part of
+/// it first meets the material of `bodies` ([`extrude_to_next`]). With `draft`, a pull and an angle,
+/// its two long sides lean first; sides that meet before the travel ends close the
 /// wall in an edge there. Its start may be oblique to the travel, so which faces are its ends has
 /// to be handed on as faces, never told by an angle: scx takes them by direction only.
 ///
 /// Returns the wall before it is cut, what each of its faces is, and what it found.
 ///
 /// # Errors
-/// Always [`KernelError::Unported`] until scx takes the prism's ends as faces (row PF11633).
+/// Always [`KernelError::Unsupported`] until scx takes the prism's ends as faces (row PF11633).
 pub fn wall_to_next(
-    _wall: &solidcraft_math::plane_geom::WallPlanes,
-    _draft: Option<(&Plane, Vec3, f64)>,
+    _wall: &solidcraft_math::plane_geom::DirectedWall,
+    _travel: f64,
+    _thickness: f64,
+    _draft: Option<(Vec3, f64)>,
     _bodies: &[&Body],
 ) -> Result<(Body, Vec<solidcraft_math::plane_geom::WallFace>, ToNextEnd)> {
-    Err(crate::route::unported(
-        crate::scx::gaps::Gap::Helper,
-        "a rib or web along a picked direction to the next face: give it a depth, or a direction the sketch gives (PF11633)",
-    ))
+    Err(crate::route::not_yet("a rib or web along a picked direction to the next face: give it a depth, or a direction the sketch gives"))
 }
 
 /// `o` with its operands renumbered by `renumber` (a face's or an edge's, and both sides' of a
@@ -651,8 +688,11 @@ fn renumber_edge(o: &mut solidcraft_kernel_api::history::EdgeOrigin, renumber: &
 /// original's alone for [`stop_extension`] to keep; the stop starts instead from `long`'s
 /// boundary edges farthest back along `along`, which the extension did not cross. `None` for an
 /// extension part of which never meets the target, and where only a corner lies farthest back.
+/// Also `None` where the original has faces that aren't extended (`others`) and they get in this
+/// stop's way: an edge of theirs lies farthest back, or the target cuts them. They stay as they
+/// are, so the faces the extension meets first are asked for instead.
 /// The history is over `[long]`.
-pub(crate) fn stop_extension_along(long: &Body, original: &Body, target: &Body, along: Vec3) -> Result<Option<Body>> {
+pub(crate) fn stop_extension_along(long: &Body, original: &Body, target: &Body, along: Vec3, others: bool) -> Result<Option<Body>> {
     const NAME: &str = "the imprint of the body the surface extends up to";
     let _span = solidcraft_profile::span("kernel", "stop_extension_along");
     if target.is_mesh() {
@@ -677,9 +717,11 @@ pub(crate) fn stop_extension_along(long: &Body, original: &Body, target: &Body, 
     }
     let start = Start { edges: &edges, along: XVec3::new(unit.x, unit.y, unit.z) };
     let (o, t) = (original.scx()?, target.scx()?);
-    match with_cx(|cx| scx_boolean::stop::stop_at_bodies(l, start, Reach::Extension { original: o }, &[t], cx)).map_err(|e| stop_error(NAME, e))? {
-        Stop::Clear { .. } => Ok(None),
-        Stop::Stopped(done) => held(long, *done).map(Some),
+    match with_cx(|cx| scx_boolean::stop::stop_at_bodies(l, start, Reach::Extension { original: o }, &[t], cx)) {
+        Ok(Stop::Clear { .. }) => Ok(None),
+        Ok(Stop::Stopped(done)) => held(long, *done).map(Some),
+        Err(e) if others && matches!(e.cause, StopCause::StartNotBehind(_) | StopCause::CutsOriginal { .. }) => Ok(None),
+        Err(e) => Err(stop_error(NAME, e)),
     }
 }
 
@@ -778,6 +820,13 @@ fn side_kept(body: &Body, split: &Body, tool: &SplitTool, p: Vec3) -> Result<Vec
     if !want.is_finite() {
         return Err(KernelError::Invalid("the side of the tool the point is on can't be told".into()));
     }
+    // A bounded tool can cut one part of a sheet and end there: the rest then lies on both sides
+    // of its surface, and a point on a piece means that piece (#42620).
+    if matches!(tool, SplitTool::Face { .. })
+        && let Some(kept) = piece_kept(split, tool, &side, p)?
+    {
+        return Ok(kept);
+    }
     let mut kept: Vec<bool> = face_sides(split, &side)?.into_iter().map(|x| (x >= 0.0) == (want >= 0.0)).collect();
     // (a point on two pieces is on the cut between them, and tells neither)
     if let [(on, _)] = split.faces_within(p, touch_of(split))?.as_slice()
@@ -786,6 +835,69 @@ fn side_kept(body: &Body, split: &Body, tool: &SplitTool, p: Vec3) -> Result<Vec
         *kept = true;
     }
     Ok(kept)
+}
+
+/// For `p` on a piece of `split`, whether each face lies in a region on the same side of the cut
+/// as that piece's, each region's side read on its faces beside the cut's edges. `None` for a
+/// point off the sheet, or where a region's side can't be told: the side of the point says then.
+fn piece_kept(split: &Body, tool: &SplitTool, side: &ToolSide, p: Vec3) -> Result<Option<Vec<bool>>> {
+    let (region, count) = crate::splitface::regions(split, tool)?;
+    if count < 2 {
+        return Ok(None);
+    }
+    // The nearest of the faces the point is on, the lower of two equally near.
+    let on = split.faces_within(p, touch_of(split))?;
+    let Some(at) = on.into_iter().min_by(|a, b| a.1.total_cmp(&b.1)).map(|(f, _)| f) else { return Ok(None) };
+    // A step off a cut's edge, and how near its face a point there must be to be on it.
+    let step = split.size() * 1e-3;
+    let near = step * 0.1;
+    let record = crate::blend::Faces::of(split)?;
+    let mut vote = vec![0_i32; count];
+    for e in 0..record.edge_count() {
+        let faces: Vec<usize> = record.faces_of(e).into_iter().map(|f| f as usize).collect();
+        let Some(first) = faces.first().and_then(|f| region.get(*f)) else { continue };
+        // The cut runs along the edges between faces of different regions.
+        if faces.iter().all(|f| region.get(*f) == Some(first)) {
+            continue;
+        }
+        let Some((curve, [t0, t1])) = record.curve(e) else { continue };
+        let middle = t0 + (t1 - t0) * 0.5;
+        let p = curve.point(middle);
+        let p = Vec3::new(p.x, p.y, p.z);
+        let Some(along) = crate::blend::curve_derivative(curve, middle) else { continue };
+        for f in faces {
+            let (surface, _) = SurfaceEval::of(split, f).map_err(|err| KernelError::Failed(format!("trim: face {f}'s surface: {err}")))?;
+            let Some(beside) = points_beside(&surface, p, along, step) else { continue };
+            for q in beside {
+                if !split.face_distances_near(q, near)?.iter().any(|(g, d)| *g == f && *d <= near) {
+                    continue;
+                }
+                let x = side.at(q);
+                if let Some(v) = region.get(f).and_then(|r| vote.get_mut(*r))
+                    && x.is_finite()
+                    && x != 0.0
+                {
+                    *v += if x > 0.0 { 1 } else { -1 };
+                }
+            }
+        }
+    }
+    let Some(want) = region.get(at).and_then(|r| vote.get(*r)).copied() else { return Ok(None) };
+    if vote.contains(&0) {
+        return Ok(None);
+    }
+    Ok(Some(region.iter().map(|r| vote.get(*r).is_some_and(|v| (*v > 0) == (want > 0))).collect()))
+}
+
+/// The points of `surface` a `step` to each side of a curve on it that passes `p` along `tangent`,
+/// square to it: the step is taken in the tangent plane and brought back onto the surface. `None`
+/// where the curve or the surface has no direction there.
+fn points_beside(surface: &SurfaceEval, p: Vec3, tangent: Vec3, step: f64) -> Option<[Vec3; 2]> {
+    let uv = surface.project(p, None, f64::INFINITY)?;
+    let (_, su, sv) = surface.derivs(uv[0], uv[1])?;
+    let across = su.cross(sv).cross(tangent).normalized()? * step;
+    let back = |q: Vec3| surface.point(surface.project(q, Some(uv), f64::INFINITY)?);
+    Some([back(p + across)?, back(p - across)?])
 }
 
 /// For each face, whether its region (`region`, each face's, of `count`) holds a face of
@@ -1510,6 +1622,54 @@ fn pick_on_the_cut() -> KernelError {
     KernelError::Invalid("a point to keep lies on a cut: pick inside the part to keep".into())
 }
 
+/// What [`mutual_trim_extending_first_telling`] made of the two surfaces.
+#[derive(Clone, Debug)]
+// One of these is made for a whole trim: the size of the rare short one costs nothing.
+#[allow(clippy::large_enum_variant)]
+pub enum SecondTrim {
+    /// Both, trimmed, what came of the first one's further sides, and the gap (mm) the second was
+    /// extended over, where it was.
+    Trimmed { a: Body, b: Body, further: Vec<FurtherSide>, extended_second: Option<f64> },
+    /// The second stops this far (mm) short of the first, more than it may be extended.
+    Short { gap: f64 },
+}
+
+/// Whether the second surface of a mutual trim may be extended where it stops short of the first.
+struct SecondRule {
+    extend: bool,
+    /// With `extend`, only over a gap of at most this much (mm) all along its side nearest the
+    /// first, and at that side alone. `None` for any gap.
+    cap: Option<f64>,
+    /// The gap it was extended over, and the gap it was refused for, where there is a cap.
+    closed: std::cell::Cell<Option<f64>>,
+    short: std::cell::Cell<Option<f64>>,
+}
+
+impl SecondRule {
+    fn new(extend: bool, cap: Option<f64>) -> Self {
+        Self { extend, cap, closed: std::cell::Cell::new(None), short: std::cell::Cell::new(None) }
+    }
+
+    /// Refuses the second surface `b`, short of `first` (of its surface where it lies on `one`),
+    /// where it may not be extended to it.
+    fn check(&self, b: &Body, first: &Body, one: bool) -> Result<()> {
+        if let Some(cap) = self.cap {
+            let gap = second_edge_gap(b, first, one)?;
+            if !(self.extend && within_gap(gap, cap)) {
+                self.short.set(Some(gap));
+                return Err(short_of("second"));
+            }
+            self.closed.set(Some(gap));
+        }
+        if self.extend { Ok(()) } else { Err(short_of("second")) }
+    }
+
+    /// The sides the second surface is extended at, where the first is at `sides`.
+    fn sides(&self, sides: ShortSides) -> ShortSides {
+        if self.cap.is_some() { ShortSides::Nearest } else { sides }
+    }
+}
+
 /// Two surface bodies trimmed by each other, `a` keeping what `keep_a` says and `b` what `keep_b`
 /// says. Each is cut where the other meets it, on every face it crosses: by the other's surface
 /// (extended) when the other is one face, or several faces all on one surface (coplanar stitched
@@ -1586,15 +1746,59 @@ pub fn mutual_trim_noted_telling(
     extend: bool,
     sides: ShortSides,
 ) -> Result<(Body, Body, Vec<FurtherSide>, Vec<UnprovedSide>)> {
+    trim_noted(a, b, keep_a, keep_b, extend, &SecondRule::new(extend, None), sides)
+}
+
+/// As [`mutual_trim_noted_telling`], except `b` is extended only when its gap all along its nearest
+/// boundary edge(s) is at most `max_second_gap` mm (`0.0` never extends `b`), and there alone.
+/// Gives [`SecondTrim::Short`] with the measured gap when `b` stops short past that: of `a` as it
+/// is once extended itself, where it can be (main's #39121).
+#[allow(clippy::too_many_arguments)]
+pub fn mutual_trim_extending_first_telling(
+    a: &Body,
+    b: &Body,
+    keep_a: TrimKeep,
+    keep_b: TrimKeep,
+    extend_a: bool,
+    max_second_gap: f64,
+    sides: ShortSides,
+) -> Result<(SecondTrim, Vec<UnprovedSide>)> {
+    if !max_second_gap.is_finite() || max_second_gap < 0.0 {
+        return Err(KernelError::Invalid("maximum gap must be finite and non-negative".into()));
+    }
+    let second = SecondRule::new(max_second_gap > 0.0, Some(max_second_gap));
+    match trim_noted(a, b, keep_a, keep_b, extend_a, &second, sides) {
+        Ok((ta, tb, further, unproved)) => Ok((SecondTrim::Trimmed { a: ta, b: tb, further, extended_second: second.closed.get() }, unproved)),
+        Err(e) => match second.short.get() {
+            Some(gap) if !work_stopped(&e) => Ok((SecondTrim::Short { gap }, Vec::new())),
+            _ => Err(e),
+        },
+    }
+}
+
+/// [`mutual_trim_noted_telling`], the first surface extended with `extend`, the second as `second` says.
+#[allow(clippy::too_many_arguments)]
+fn trim_noted(
+    a: &Body,
+    b: &Body,
+    keep_a: TrimKeep,
+    keep_b: TrimKeep,
+    extend: bool,
+    second: &SecondRule,
+    sides: ShortSides,
+) -> Result<(Body, Body, Vec<FurtherSide>, Vec<UnprovedSide>)> {
     let mut further = Vec::new();
-    let refused = match trimmed(a, b, keep_a, keep_b, extend, sides, &mut further) {
+    let refused = match trimmed(a, b, keep_a, keep_b, extend, second, sides, &mut further) {
         Ok((ta, tb, unproved)) => return Ok((ta, tb, further, unproved)),
         Err(e) => e,
     };
     if work_stopped(&refused) || further.iter().all(|side| side.left_short.is_some()) {
         return Err(refused);
     }
-    match trimmed(a, b, keep_a, keep_b, extend, ShortSides::Nearest, &mut Vec::new()) {
+    // The second try is judged by its own gaps; the first one's stands where that fails too.
+    let short = second.short.take();
+    second.closed.set(None);
+    match trimmed(a, b, keep_a, keep_b, extend, second, ShortSides::Nearest, &mut Vec::new()) {
         Ok((ta, tb, unproved)) => {
             let why = format!("extended there too, the two can't be trimmed by each other: {}", said(&refused));
             for side in further.iter_mut().filter(|side| side.left_short.is_none()) {
@@ -1603,7 +1807,10 @@ pub fn mutual_trim_noted_telling(
             Ok((ta, tb, further, unproved))
         }
         Err(e) if work_stopped(&e) => Err(e),
-        Err(_) => Err(refused),
+        Err(_) => {
+            second.short.set(short);
+            Err(refused)
+        }
     }
 }
 
@@ -2014,6 +2221,7 @@ fn trimmed(
     keep_a: TrimKeep,
     keep_b: TrimKeep,
     extend: bool,
+    second: &SecondRule,
     sides: ShortSides,
     told: &mut Vec<FurtherSide>,
 ) -> Result<(Body, Body, Vec<UnprovedSide>)> {
@@ -2031,7 +2239,7 @@ fn trimmed(
         return Err(KernelError::Invalid("a surface cannot trim itself".into()));
     }
     if a.face_count() == 1 && b.face_count() == 1 {
-        let (ta, tb, further) = mutual_trim_faces(a, b, keep_a, keep_b, extend, sides, read)?;
+        let (ta, tb, further) = mutual_trim_faces(a, b, keep_a, keep_b, extend, second, sides, read)?;
         told.extend(further);
         return Ok((ta, tb, unproved));
     }
@@ -2044,21 +2252,44 @@ fn trimmed(
     let (a_short, b_short) = (short(&ma, &mb), short(&mb, &ma));
     let ma = if a_short { Meet::Short } else { ma };
     let mb = if b_short { Meet::Short } else { mb };
-    for (m, name) in [(&ma, "first"), (&mb, "second")] {
-        if matches!(m, Meet::Short) && !extend {
-            return Err(short_of(name));
+    if matches!(ma, Meet::Short) && !extend {
+        return Err(short_of("first"));
+    }
+    // A second surface that may only close a small gap is measured against the first as that is
+    // once extended, which then goes first. Where the first can't be extended because the second
+    // is short of it too, the gap between them as they are decides.
+    let (mut grown_a, mut mb, mut one_grown) = (None, mb, one_a);
+    if second.cap.is_some() && matches!(ma, Meet::Short) {
+        let before = told.len();
+        match reach(a, &ma, b, one_b, b, sides, "first", told) {
+            Ok(Some(g)) => {
+                one_grown = on_one_surface(&g.body);
+                // Only how the second meets it as extended counts from here on.
+                read.retain(|u| u.of_first);
+                mb = meet(b, &g.body, one_grown, keep_b, "second", read)?;
+                grown_a = Some(g);
+            }
+            Ok(None) => {}
+            Err(KernelError::Invalid(_)) if matches!(mb, Meet::Short) => told.truncate(before),
+            Err(e) => return Err(e),
         }
     }
+    let met_grown = grown_a.is_some();
+    if matches!(mb, Meet::Short) {
+        second.check(b, grown_a.as_ref().map_or(a, |g| &g.body), one_grown)?;
+    }
+    let sides_b = second.sides(sides);
     // A surface short of one surface is extended up to that surface, which nothing here changes;
     // one short of a sheet, up to that sheet as it is once extended itself. So the surface whose
     // tool is one surface goes first (`a` when both are sheets).
-    let a_first = one_b || !one_a;
+    let a_first = met_grown || one_b || !one_a;
     let (ea, eb) = if a_first {
-        let ea = reach(a, &ma, b, one_b, b, sides, "first", told)?;
-        let eb = reach(b, &mb, a, one_a, ea.as_ref().map_or(a, |g| &g.body), sides, "second", told)?;
+        let ea = if met_grown { grown_a } else { reach(a, &ma, b, one_b, b, sides, "first", told)? };
+        let now = ea.as_ref().map_or(a, |g| &g.body);
+        let eb = reach(b, &mb, if met_grown { now } else { a }, one_grown, now, sides_b, "second", told)?;
         (ea, eb)
     } else {
-        let eb = reach(b, &mb, a, one_a, a, sides, "second", told)?;
+        let eb = reach(b, &mb, a, one_a, a, sides_b, "second", told)?;
         let ea = reach(a, &ma, b, one_b, eb.as_ref().map_or(b, |g| &g.body), sides, "first", told)?;
         (ea, eb)
     };
@@ -2070,13 +2301,41 @@ fn trimmed(
     // does not move, so it stands. One on several surfaces cut the other only where it reaches,
     // and was grown at every end already ([`reach`]).
     let (sheet_a, sheet_b) = if a_first { (b, ea.as_ref().map_or(a, |g| &g.body)) } else { (eb.as_ref().map_or(b, |g| &g.body), a) };
-    let (to_b, to_a) = (SplitTool::Face { body: b, face: 0 }, SplitTool::Face { body: a, face: 0 });
-    let (ta, tb, further_a) = match &ea {
-        Some(g) if one_a => every_short_side(a, g, &Target { one: one_b, tool: &to_b, sheet: sheet_a }, b, tb, None, sides, "first", read)?,
-        _ => (ta, tb, None),
+    let to_b = SplitTool::Face { body: b, face: 0 };
+    let again = |x: &Body, other: &Body, one: bool, keep: TrimKeep, name: &'static str, read: &mut Vec<UnprovedSide>| match meet(
+        x, other, one, keep, name, read,
+    )? {
+        Meet::Cut(cut) => Ok(*cut),
+        Meet::Ends => Ok(whole(x)),
+        Meet::Reaches | Meet::Short => Err(short_of(name)),
     };
+    // One that crossed the other as it is can still stop short of it between two of its ends.
+    let target = Target { one: one_b, tool: &to_b, sheet: sheet_a };
+    let (ta, tb, further_a, grown_a) = match &ea {
+        Some(g) if one_a => {
+            let (ta, tb, further) = every_short_side(a, g, &target, b, tb, None, sides, "first", read)?;
+            (ta, tb, further, None)
+        }
+        None if one_a => {
+            let trim = |grown: &Body, read: &mut Vec<UnprovedSide>| again(grown, b, one_b, keep_a, "first", read);
+            let crossed = Crossed { x: a, name: "first", trimmed: ta, cut: tb, other: b, target, trim: &trim, recut: None };
+            let done = crossed.close_slots(extend, sides, read)?;
+            (done.trimmed, done.cut, done.told, done.grown)
+        }
+        _ => (ta, tb, None, None),
+    };
+    // The second is trimmed against the first as that was grown.
+    let (a, sheet_b) = grown_a.as_ref().map_or((a, sheet_b), |g| (g, g));
+    let to_a = SplitTool::Face { body: a, face: 0 };
+    let target = Target { one: one_a, tool: &to_a, sheet: sheet_b };
     let (tb, ta, further_b) = match &eb {
-        Some(g) if one_b => every_short_side(b, g, &Target { one: one_a, tool: &to_a, sheet: sheet_b }, a, ta, None, sides, "second", read)?,
+        Some(g) if one_b => every_short_side(b, g, &target, a, ta, None, sides_b, "second", read)?,
+        None if one_b => {
+            let trim = |grown: &Body, read: &mut Vec<UnprovedSide>| again(grown, a, one_a, keep_b, "second", read);
+            let crossed = Crossed { x: b, name: "second", trimmed: tb, cut: ta, other: a, target, trim: &trim, recut: None };
+            let done = crossed.close_slots(second.extend, sides_b, read)?;
+            (done.trimmed, done.cut, done.told)
+        }
         _ => (tb, ta, None),
     };
     told.extend(further_a.into_iter().chain(further_b));
@@ -2095,6 +2354,7 @@ fn mutual_trim_faces(
     keep_a: TrimKeep,
     keep_b: TrimKeep,
     extend: bool,
+    second: &SecondRule,
     sides: ShortSides,
     unproved: &mut Vec<UnprovedSide>,
 ) -> Result<(Body, Body, Vec<FurtherSide>)> {
@@ -2103,7 +2363,14 @@ fn mutual_trim_faces(
     let ra = relation(a, &on_a, "first", unproved)?;
     if matches!(ra, Relation::Short) {
         let ga = grown(a, &on_a, extend, "first")?;
-        let recut = |g: &Body, unproved: &mut Vec<UnprovedSide>| cut_by(b, &SplitTool::Face { body: g, face: 0 }, keep_b, extend, "second", unproved);
+        let recut = |g: &Body, unproved: &mut Vec<UnprovedSide>| {
+            let on_g = SplitTool::Face { body: g, face: 0 };
+            let r = relation(b, &on_g, "second", unproved)?;
+            if matches!(r, Relation::Short) {
+                second.check(b, g, true)?;
+            }
+            acted(b, &on_g, r, keep_b, second.extend, "second", unproved)
+        };
         let tb = recut(&ga.body, unproved)?;
         let target = Target { one: true, tool: &on_a, sheet: b };
         let (ga, tb, further) = every_short_side(a, &ga, &target, b, tb, Some(&recut), sides, "first", unproved)?;
@@ -2111,16 +2378,38 @@ fn mutual_trim_faces(
     }
     let rb = relation(b, &on_b, "second", unproved)?;
     if matches!(rb, Relation::Short) {
-        let gb = grown(b, &on_b, extend, "second")?;
+        second.check(b, a, true)?;
+        let gb = grown(b, &on_b, second.extend, "second")?;
         let recut = |g: &Body, unproved: &mut Vec<UnprovedSide>| cut_by(a, &SplitTool::Face { body: g, face: 0 }, keep_a, extend, "first", unproved);
         let ta = recut(&gb.body, unproved)?;
         let target = Target { one: true, tool: &on_b, sheet: a };
-        let (gb, ta, further) = every_short_side(b, &gb, &target, a, ta, Some(&recut), sides, "second", unproved)?;
+        let (gb, ta, further) = every_short_side(b, &gb, &target, a, ta, Some(&recut), second.sides(sides), "second", unproved)?;
         return Ok((ta, gb, further.into_iter().collect()));
     }
     let ta = acted(a, &on_a, ra, keep_a, extend, "first", unproved)?;
-    let tb = acted(b, &on_b, rb, keep_b, extend, "second", unproved)?;
-    Ok((ta, tb, Vec::new()))
+    let tb = acted(b, &on_b, rb, keep_b, second.extend, "second", unproved)?;
+    // Two that cross as they are: either can still stop short of the other between two of its ends.
+    let mut further = Vec::new();
+    let trim = |grown: &Body, unproved: &mut Vec<UnprovedSide>| cut_by(grown, &on_a, keep_a, false, "first", unproved);
+    let recut =
+        |grown: &Body, unproved: &mut Vec<UnprovedSide>| cut_by(b, &SplitTool::Face { body: grown, face: 0 }, keep_b, false, "second", unproved);
+    let target = Target { one: true, tool: &on_a, sheet: b };
+    let first = Crossed { x: a, name: "first", trimmed: ta, cut: tb, other: b, target, trim: &trim, recut: Some(&recut) };
+    let first = first.close_slots(extend, sides, unproved)?;
+    further.extend(first.told);
+    let was = a;
+    let a = first.grown.as_ref().unwrap_or(was);
+    let on_b = SplitTool::Face { body: a, face: 0 };
+    let trim = |grown: &Body, unproved: &mut Vec<UnprovedSide>| cut_by(grown, &on_b, keep_b, false, "second", unproved);
+    let recut = |grown: &Body, unproved: &mut Vec<UnprovedSide>| {
+        let cut = cut_by(a, &SplitTool::Face { body: grown, face: 0 }, keep_a, false, "first", unproved)?;
+        Ok(if std::ptr::eq(a, was) { cut } else { crate::record::after(cut, a, &crate::record::counts(&[was])) })
+    };
+    let target = Target { one: true, tool: &on_b, sheet: a };
+    let crossed = Crossed { x: b, name: "second", trimmed: first.cut, cut: first.trimmed, other: a, target, trim: &trim, recut: Some(&recut) };
+    let done = crossed.close_slots(second.extend, second.sides(sides), unproved)?;
+    further.extend(done.told);
+    Ok((done.cut, done.trimmed, further))
 }
 
 /// Tells the feature running on this thread that what was kept of `body` hangs on `sides`, each
@@ -3130,6 +3419,54 @@ fn run_edges(b: &Boundary, first: usize) -> Vec<usize> {
     run
 }
 
+/// Maximum distance (mm) along the nearest boundary edge run of `x` by `gap`, sampling 9 evenly
+/// spaced points (including both endpoints) on each edge in the run.
+fn edge_run_max_gap(x: &Body, gap: impl Fn(Vec3) -> Result<f64>) -> Result<f64> {
+    let rim = boundary(x)?;
+    let (_, first) = nearest_of(&rim.edges, &gap)?;
+    let edges = edges_in_order(x)?;
+    let mut worst = 0.0_f64;
+    let mut any = false;
+    for k in run_edges(&rim, first).iter().filter_map(|k| rim.edge_ids.get(*k)) {
+        let Some((_, edge)) = edges.iter().find(|(i, _)| i == k) else { continue };
+        let EdgeShape::Curve { curve, interval } = edge.shape() else { continue };
+        for step in 0..=8 {
+            let p = curve.point(interval.min() + interval.length() * (f64::from(step) / 8.0));
+            let d = gap(Vec3::new(p.x, p.y, p.z))?;
+            if !d.is_finite() {
+                return Err(unmeasured());
+            }
+            worst = worst.max(d);
+            any = true;
+        }
+    }
+    if !any {
+        return Err(unmeasured());
+    }
+    Ok(worst)
+}
+
+/// Maximum gap (mm) all along `b`'s nearest boundary run to `target` (to its surface when `one`,
+/// else to its faces).
+fn second_edge_gap(b: &Body, target: &Body, one: bool) -> Result<f64> {
+    if one {
+        let tool = SplitTool::Face { body: target, face: 0 };
+        let side = ToolSide::of(&tool, b)?;
+        edge_run_max_gap(b, |p| Ok(side.at(p).abs()))
+    } else {
+        let faces: Vec<usize> = (0..target.face_count()).collect();
+        edge_run_max_gap(b, |p| {
+            Ok(crate::distance::point_closest(p, target, crate::distance::Members::Faces(&faces))?.ok_or_else(unmeasured)?.distance)
+        })
+    }
+}
+
+/// Whether `gap` is within the caller's allowed extension cap `max_gap` (allowing tiny
+/// floating-point noise so an exact `0.01 mm` gap passes while anything above it is refused).
+fn within_gap(gap: f64, max_gap: f64) -> bool {
+    max_gap > 0.0 && gap <= max_gap * (1.0 + 1e-6) + 1e-9
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3147,6 +3484,25 @@ mod tests {
         let met = super::meet(x, other, one, keep, name, &mut unproved)?;
         assert!(unproved.is_empty(), "{unproved:?}");
         Ok(met)
+    }
+
+    /// Forty picks on a sheet of forty faces each find the face they lie on, and one pick that is no
+    /// point refuses them all.
+    // Test change: main leaves that one pick without a face.
+    #[test]
+    fn many_picks_take_the_faces_they_lie_on() {
+        let n = 40_usize;
+        let at = |i: usize| Vec2::new(10.0 * i as f64, if i.is_multiple_of(2) { 0.0 } else { 5.0 });
+        let chain: Vec<Seg2> = (0..n).map(|i| Seg2::Line { a: at(i), b: at(i + 1) }).collect();
+        let sheet = extrude_sheet(&Plane::XY, &[chain], 0.0, 20.0).unwrap();
+        assert_eq!(sheet.face_count(), n);
+        let tenth = |i: usize| at(i) + (at(i + 1) - at(i)) * 0.1;
+        let mut picks: Vec<Vec3> = (0..n).map(|i| Vec3::new(tenth(i).x, tenth(i).y, 10.0)).collect();
+        let on: Vec<usize> = picks.iter().map(|p| sheet.face_at_point(*p).unwrap().unwrap()).collect();
+        assert_eq!(on.iter().collect::<std::collections::BTreeSet<_>>().len(), n, "a face each");
+        assert_eq!(nearest_faces(&sheet, &picks).unwrap(), on);
+        picks.push(Vec3::new(f64::NAN, 0.0, 0.0));
+        assert!(nearest_faces(&sheet, &picks).is_err());
     }
 
     /// The pieces [`kept_faces`] keeps.
@@ -3903,15 +4259,15 @@ mod tests {
     fn a_drafted_wall_to_next_ends_at_the_first_body_however_far_it_would_run() {
         let line = [Vec3::ZERO, Vec3::new(20.0, 0.0, 0.0)];
         let wall = solidcraft_math::plane_geom::DirectedWall::new(line, Vec3::new(3.0, 4.0, 0.0), false).unwrap();
-        let (neutral, pull) = wall.draft_section().draft_plane(&wall.plane, None).unwrap();
+        let (_, pull) = wall.draft_section().draft_plane(&wall.plane, None).unwrap();
         let slab = |y: f64| crate::box_solid(Vec3::new(-20.0, y, -5.0), Vec3::new(60.0, y + 2.0, 5.0)).unwrap();
         let (near, behind) = (slab(10.0), slab(13.0));
         for (degrees, travel, ends) in
             [(2.0_f64, 60.0, [1, 0]), (-2.0, 20.0, [1, 0]), (-2.0, 28.6, [1, 1]), (-2.0, 60.0, [0, 1]), (0.0, 60.0, [1, 0])]
         {
             let angle = degrees.to_radians();
-            let lean = (angle != 0.0).then_some((&neutral, pull, angle));
-            let (prism, faces, end) = wall_to_next(&wall.planes(travel, 2.0), lean, &[&near, &behind]).unwrap();
+            let lean = (angle != 0.0).then_some((pull, angle));
+            let (prism, faces, end) = wall_to_next(&wall, travel, 2.0, lean, &[&near, &behind]).unwrap();
             let far = faces.iter().filter(|f| **f == WallFace::Far).count();
             let sides = |f: &usize| matches!(faces[*f], WallFace::Below | WallFace::Above);
             let tips = (0..prism.edge_count()).filter(|e| prism.topology().edge_faces(*e).iter().all(sides)).count();
@@ -3933,17 +4289,17 @@ mod tests {
     fn a_drafted_wall_that_closes_before_a_body_or_at_its_start_is_no_wall_to_next() {
         let line = [Vec3::ZERO, Vec3::new(20.0, 0.0, 0.0)];
         let wall = solidcraft_math::plane_geom::DirectedWall::new(line, Vec3::new(3.0, 4.0, 0.0), false).unwrap();
-        let (neutral, pull) = wall.draft_section().draft_plane(&wall.plane, None).unwrap();
+        let (_, pull) = wall.draft_section().draft_plane(&wall.plane, None).unwrap();
         let slab = |y: f64| crate::box_solid(Vec3::new(-20.0, y, -5.0), Vec3::new(80.0, y + 2.0, 5.0)).unwrap();
         let beyond = slab(40.0);
         let beside = crate::box_solid(Vec3::new(-20.0, 1.0, -0.1), Vec3::new(3.0, 3.0, 0.1)).unwrap();
-        let lean = |degrees: f64| Some((&neutral, pull, degrees.to_radians()));
-        let (_, _, end) = wall_to_next(&wall.planes(60.0, 2.0), lean(-2.0), &[&beyond]).unwrap();
+        let lean = |degrees: f64| Some((pull, degrees.to_radians()));
+        let (_, _, end) = wall_to_next(&wall, 60.0, 2.0, lean(-2.0), &[&beyond]).unwrap();
         assert!(matches!(end, ToNextEnd::NoBody | ToNextEnd::Missed { .. }), "{end:?}");
-        let (_, _, end) = wall_to_next(&wall.planes(60.0, 2.0), lean(-2.0), &[&beyond, &beside]).unwrap();
+        let (_, _, end) = wall_to_next(&wall, 60.0, 2.0, lean(-2.0), &[&beyond, &beside]).unwrap();
         assert!(matches!(end, ToNextEnd::Missed { .. }), "{end:?}");
         for degrees in [12.0, -12.0] {
-            let e = wall_to_next(&wall.planes(60.0, 2.0), lean(degrees), &[&slab(10.0)]).unwrap_err();
+            let e = wall_to_next(&wall, 60.0, 2.0, lean(degrees), &[&slab(10.0)]).unwrap_err();
             assert!(e.to_string().contains("closes the wall"), "{degrees}: {e}");
         }
     }
@@ -4175,6 +4531,139 @@ mod tests {
             })
             .sum();
         assert!((shared - 120.0).abs() < 1e-5, "{shared}");
+    }
+
+    /// The open cone about the z axis from radius `r0` at z = 0 to `r1` at z = `h` (down for a
+    /// negative one).
+    fn cone(r0: f64, r1: f64, h: f64) -> Body {
+        let xz = Plane::new(Vec3::ZERO, Vec3::X, Vec3::Z).unwrap();
+        let line = Seg2::Line { a: Vec2::new(r0, 0.0), b: Vec2::new(r1, h) };
+        crate::revolve_sheet(&xz, &[vec![line]], Vec2::ZERO, Vec2::Y, 0.0, 2.0 * PI).unwrap()
+    }
+
+    /// The sheet on x = `x`, y from -`y` to `y`, z from `z0` to `z1`, drawn from its bottom corner
+    /// up, or (`down`) from its top corner down: the point inside a piece of it that says which
+    /// side the piece is on is another one then.
+    fn upright_sheet(x: f64, y: f64, z0: f64, z1: f64, down: bool) -> Body {
+        let plane = if down {
+            Plane::new(Vec3::new(x, y, z1), Vec3::Y * -1.0, Vec3::Z * -1.0).unwrap()
+        } else {
+            Plane::new(Vec3::new(x, -y, z0), Vec3::Y, Vec3::Z).unwrap()
+        };
+        rect(&plane, 0.0, 0.0, 2.0 * y, z1 - z0)
+    }
+
+    /// The part of a sheet on x = `x` inside a cone of radius `r` at the sheet's foot, `s` narrower
+    /// each mm up: its half width at the cone's radius q is √(q² - x²), and q falls from r to x at
+    /// the cut's top, so the area is ∫ 2√(q² - x²) dq / s = (r√(r² - x²) - x² arcosh(r/x)) / s.
+    fn inside_cone(r: f64, x: f64, s: f64) -> f64 {
+        let tip = if x > 0.0 { x * x * (r / x).det_acosh() } else { 0.0 };
+        (r * (r * r - x * x).sqrt() - tip) / s
+    }
+
+    /// A sheet that reaches past a cone's tip is cut by the cone as far as the tip and keeps the
+    /// part its point is on (#38589). Above the tip the side of the cone was turned round: a point
+    /// there kept the piece inside, and a sheet whose outer piece was judged at a point there was
+    /// left whole, or lost a face that lies there. The cone from radius 20 to 2 over 40 has its
+    /// tip at 20 / 0.45 = 44.44; the others reach theirs, end just short of it, or narrow downwards.
+    /// In the 45° one the point to keep, 1 from the axis and 1 above the tip, is as near the tip
+    /// as any point of the cone.
+    #[test]
+    fn a_sheet_past_a_cones_tip_keeps_the_part_its_point_is_on() {
+        // The cone (radii at the bottom and top, height), the sheet's x and its height range.
+        for (name, r0, r1, h, x, z0, z1) in [
+            ("past the tip", 20.0, 2.0, 40.0, 1.0, 0.0, 100.0),
+            ("from below the cone", 20.0, 2.0, 40.0, 1.0, -50.0, 100.0),
+            ("its tip in the sheet", 20.0, 0.0, 40.0, 0.0, 0.0, 100.0),
+            ("just short of its tip", 20.0, 0.01, 44.4, 1.0, 0.0, 100.0),
+            ("narrowing down", 20.0, 2.0, -40.0, 1.0, 0.0, 100.0),
+            ("45 degrees", 20.0, 2.0, 18.0, 1.0, 0.0, 50.0),
+            ("nearly a cylinder", 20.0, 19.9, 40.0, 1.0, 0.0, 16000.0),
+        ] {
+            let tool = cone(r0, r1, h);
+            let (up, s) = (h.signum(), (r0 - r1) / h.abs());
+            let tip = r0 / s;
+            let inner = inside_cone(r0 - s * z0, x, s);
+            let on_cone = TrimKeep::Side(Vec3::new(-(r0 + r1) / 2.0, 0.0, h / 2.0));
+            for down in [false, true] {
+                let (lo, hi) = if up > 0.0 { (z0, z1) } else { (-z1, -z0) };
+                let sheet = upright_sheet(x, 60.0, lo, hi, down);
+                let outer = 120.0 * (z1 - z0) - inner;
+                for (y, z, want) in [
+                    (0.0, tip - 0.5 * x / s, outer),
+                    (0.0, tip + 1.0, outer),
+                    (0.0, z1, outer),
+                    (30.0, z1, outer),
+                    (50.0, 0.0, outer),
+                    (0.0, 0.0, inner),
+                ] {
+                    let at = Vec3::new(x, y, up * z);
+                    // On the cut itself: the cone's tip in the sheet.
+                    if x + (z - tip).abs() < 1e-9 {
+                        continue;
+                    }
+                    let what = format!("{name}, down {down}, keeping {at:?}");
+                    let (cut, _) = mutual_trim(&sheet, &tool, TrimKeep::Side(at), on_cone, false).unwrap_or_else(|e| panic!("{what}: {e}"));
+                    assert!(rel(area(&cut), want) < 1e-6, "{what}: {} vs {want}", area(&cut));
+                    let cut = trim(&sheet, &SplitTool::Face { body: &tool, face: 0 }, at).unwrap_or_else(|e| panic!("{what}, one tool: {e}"));
+                    assert!(rel(area(&cut), want) < 1e-6, "{what}, one tool: {} vs {want}", area(&cut));
+                }
+            }
+        }
+    }
+
+    /// Next to the cases above, the cone from radius 20 to 2 over 40 (tip at 44.44). A sheet of
+    /// two faces, split at z = 60, keeps the face wholly past the tip with the rest outside. One
+    /// that ends at z = 40, below the top of the cut (42.22, where the cone's radius is 1), is cut
+    /// in two outside, its inner part that of the whole cut less the part above z = 40. One
+    /// wholly above the tip isn't reached; extended, its lower edge (y -5 to 5, z = 50) runs down
+    /// to the cone's cut, z = 44.44 - √(y² + 1) / 0.45: 55.556 + (5√26 + arsinh 5) / 0.45 more.
+    #[test]
+    fn a_sheet_split_past_a_cones_tip_short_of_it_or_above_it() {
+        let (tool, s) = (cone(20.0, 2.0, 40.0), 0.45);
+        let on_cone = TrimKeep::Side(Vec3::new(-11.0, 0.0, 20.0));
+        let side = |y: f64, z: f64| TrimKeep::Side(Vec3::new(1.0, y, z));
+        let above = Plane::new(Vec3::new(0.0, 0.0, 60.0), Vec3::X, Vec3::Y).unwrap();
+        for down in [false, true] {
+            let two = crate::split_faces(&upright_sheet(1.0, 40.0, 0.0, 100.0, down), &[0], &SplitTool::Plane(above)).unwrap();
+            assert_eq!(two.face_count(), 2);
+            for (keep, want) in [
+                (side(30.0, 10.0), 8000.0 - inside_cone(20.0, 1.0, s)),
+                (side(0.0, 90.0), 8000.0 - inside_cone(20.0, 1.0, s)),
+                (side(0.0, 10.0), inside_cone(20.0, 1.0, s)),
+            ] {
+                let (cut, _) = mutual_trim(&two, &tool, keep, on_cone, false).unwrap();
+                assert!(rel(area(&cut), want) < 1e-6, "two faces, down {down}: {} vs {want}", area(&cut));
+            }
+            let (cut, _) = mutual_trim(&upright_sheet(1.0, 60.0, -50.0, 40.0, down), &tool, side(50.0, 0.0), on_cone, false).unwrap();
+            let want = 120.0 * 90.0 - (inside_cone(42.5, 1.0, s) - inside_cone(2.0, 1.0, s));
+            assert!(rel(area(&cut), want) < 1e-6 && cut.face_count() == 2, "below the cut's top, down {down}: {} vs {want}", area(&cut));
+            let high = upright_sheet(1.0, 5.0, 50.0, 100.0, down);
+            let e = mutual_trim(&high, &tool, side(0.0, 90.0), on_cone, false).unwrap_err().to_string();
+            assert!(e.contains("does not reach the other one"), "{e}");
+            let (grown, _) = mutual_trim(&high, &tool, side(0.0, 90.0), on_cone, true).unwrap();
+            let want = 500.0 + 10.0 * (50.0 - 20.0 / s) + (5.0 * 26.0_f64.sqrt() + 5.0_f64.det_asinh()) / s;
+            assert!(rel(area(&grown), want) < 1e-6, "above the tip, down {down}: {} vs {want}", area(&grown));
+        }
+    }
+
+    /// Split Face names a piece by its side of the tool, and designs hold those names: the sheet
+    /// x = 1 cut by the cone from radius 20 to 2 over 40 (tip at 44.44) keeps the sides it has
+    /// had, `true` outside the tool, whichever corner it is drawn from.
+    /// Test change: solidcore named the outer piece as inside (`false`) when the sheet was drawn from its top
+    /// corner, as it judged the piece at a point past the tip. The piece holds (1, 50, 0), which lies
+    /// 50 from the axis where the cone's radius is 20, so outside is right, and every design saved on scx
+    /// has that name.
+    #[test]
+    fn split_pieces_past_a_cones_tip_keep_the_sides_designs_name_them_by() {
+        let tool = cone(20.0, 2.0, 40.0);
+        let tool = SplitTool::Face { body: &tool, face: 0 };
+        for down in [false, true] {
+            let split = crate::split_faces(&upright_sheet(1.0, 60.0, -50.0, 100.0, down), &[0], &tool).unwrap();
+            let at = |y: f64| split.face_at(Vec3::new(1.0, y, 0.0), 1e-6).unwrap();
+            let sides = crate::split_piece_sides(&split, &[at(0.0), at(50.0)], &tool).unwrap().sides;
+            assert_eq!((sides[0][0], sides[1][0]), (Some(false), Some(true)), "down {down}");
+        }
     }
 
     /// Mutual Trim says why when the surface that ends inside can't be continued: the cone of
@@ -4951,23 +5440,27 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
-    /// A point whose side the tool does not give is refused with its place, not taken as behind it.
-    /// The nearest point of the cone to one on its axis past its apex is the apex, which has no
-    /// normal.
+    /// A point on a cone's axis past its tip, where no way out from the axis is its own, is outside the
+    /// cone as every other point past the tip is. The cone r = z + 1 cuts z = 1 along the circle of
+    /// radius 2: the square 10 by 10 keeps 100 - 4π of its area for the point (0, 0, -4), and 4π for
+    /// (0, 0, 2), on the axis inside.
+    /// Test change: this was `a_side_that_cant_be_read_is_refused_at_the_pick`, which had the point (0, 0, -4)
+    /// refused, as the tip it is nearest to has no normal. The cone ends at its tip (0, 0, -1), so the point is
+    /// outside it, and the part kept is the square less the disc, 100 - 4π = 87.4336.
     #[test]
-    fn a_side_that_cant_be_read_is_refused_at_the_pick() {
+    fn a_side_on_a_cones_axis_past_its_tip_is_the_outside() {
         let line = Seg2::Line { a: Vec2::new(1.0, 0.0), b: Vec2::new(3.0, 2.0) };
         let cone =
             crate::revolve_sheet(&Plane::new(Vec3::ZERO, Vec3::X, Vec3::Z).unwrap(), &[vec![line]], Vec2::ZERO, Vec2::new(0.0, 1.0), 0.0, 2.0 * PI)
                 .unwrap();
         let sheet = rect(&Plane { origin: Vec3::new(0.0, 0.0, 1.0), ..Plane::XY }, -5.0, -5.0, 5.0, 5.0);
-        // The cone, r = z + 1, cuts z = 1 along the circle of radius 2.
-        let e = match meet(&sheet, &cone, true, TrimKeep::Side(Vec3::new(0.0, 0.0, -4.0)), "first") {
-            Err(e) => e.to_string(),
-            Ok(Meet::Cut(kept)) => panic!("{} kept", area(&kept)),
-            Ok(_) => panic!("not cut"),
-        };
-        assert!(e.contains("(0, 0, -4) is on can't be told"), "{e}");
+        for (z, want) in [(-4.0, 100.0 - 4.0 * PI), (2.0, 4.0 * PI)] {
+            match meet(&sheet, &cone, true, TrimKeep::Side(Vec3::new(0.0, 0.0, z)), "first") {
+                Ok(Meet::Cut(kept)) => assert!(rel(area(&kept), want) < 1e-9, "{z}: {} vs {want}", area(&kept)),
+                Ok(_) => panic!("{z}: not cut"),
+                Err(e) => panic!("{z}: {e}"),
+            }
+        }
     }
 
     /// The side a face leaves a cut on is read along the face itself. The sheet on the x, z polyline
@@ -5911,5 +6404,126 @@ mod tests {
             let sewn = stitch(&[&ts, &tp], 0.0).unwrap();
             assert_eq!(crate::sewn_seams(&sewn).unwrap().len(), 2, "{swapped}");
         }
+    }
+
+    /// Test change (scx port): main's words hold the reason of its record's distance; scx's distance has
+    /// none, so the port says that there is no face there. The trim is refused either way.
+    #[test]
+    fn an_unmeasurable_keep_pick_refuses_the_trim() {
+        let sheet = rect(&Plane::XY, 0.0, 0.0, 100.0, 100.0);
+        let cut = SplitTool::Plane(Plane::new(Vec3::new(0.0, 1.0, 0.0), Vec3::X, Vec3::Z).unwrap());
+        let near = Vec3::new(50.0, 2.0, 0.0);
+        let kept = trim_keep(&sheet, &cut, TrimKeep::Regions(&[near])).unwrap();
+        assert_eq!((kept.face_count(), kept.edge_count(), kept.vertex_count(), kept.shell_count()), (1, 4, 4, 1));
+        assert!(kept.planar_face(0).is_some());
+        let bounds = kept.exact_bounds().unwrap();
+        assert!(bounds.min.dist(Vec3::new(0.0, 1.0, 0.0)) < 1e-6, "{bounds:?}");
+        assert!(bounds.max.dist(Vec3::new(100.0, 100.0, 0.0)) < 1e-6, "{bounds:?}");
+        assert!((area(&kept) - 9_900.0).abs() < 1e-6);
+
+        // Both coordinates are finite, but the diagonal distance to the sheet exceeds f64::MAX.
+        let far = Vec3::new(-f64::MAX, -f64::MAX, 0.0);
+        let error = trim_keep(&sheet, &cut, TrimKeep::Regions(&[near, far])).unwrap_err();
+        assert!(matches!(&error, KernelError::Invalid(why) if why.contains("no face there")), "{error:?}");
+    }
+
+    /// [`mutual_trim_extending_first_telling`], which here must hang on no unproved side.
+    fn extending_first(
+        a: &Body,
+        b: &Body,
+        keep_a: TrimKeep,
+        keep_b: TrimKeep,
+        extend_a: bool,
+        max_second_gap: f64,
+        sides: ShortSides,
+    ) -> Result<SecondTrim> {
+        let (made, unproved) = mutual_trim_extending_first_telling(a, b, keep_a, keep_b, extend_a, max_second_gap, sides)?;
+        assert!(unproved.is_empty(), "{unproved:?}");
+        Ok(made)
+    }
+
+    /// #39121: `mutual_trim_extending_first` extends only the first surface when `extend_a` is
+    /// set and refuses whenever the second surface stops short past `max_second_gap` (returning
+    /// `SecondTrim::Short { gap }` with the measured gap), while still extending the second
+    /// surface when its gap all along the nearest boundary edge(s) is at most `max_second_gap`.
+    #[test]
+    fn mutual_trim_extending_first_never_extends_the_second_surface() {
+        let floor = rect(&Plane::XY, -10.0, -10.0, 10.0, 10.0);
+        let short_wall = wall_at(0.0, -10.0, 10.0, 3.0, 10.0);
+        let kf = TrimKeep::Side(Vec3::new(-5.0, 0.0, 0.0));
+        let kw = TrimKeep::Side(Vec3::new(0.0, 0.0, 6.0));
+        let SecondTrim::Short { gap } = extending_first(&floor, &short_wall, kf, kw, true, 0.01, ShortSides::Every).unwrap() else {
+            panic!("expected Short");
+        };
+        assert!((gap - 3.0).abs() < 1e-9, "gap={gap}");
+        let SecondTrim::Short { gap } = extending_first(&floor, &short_wall, kf, kw, false, 0.0, ShortSides::Every).unwrap() else {
+            panic!("expected Short");
+        };
+        assert!((gap - 3.0).abs() < 1e-9, "gap={gap}");
+
+        // Tiny gap at 0.01 mm is extended when `max_second_gap = 0.01`, refused when `0.0`.
+        let hairline_wall = wall_at(0.0, -10.0, 10.0, 0.01, 10.0);
+        let SecondTrim::Trimmed { a: tf, b: tw, extended_second, .. } =
+            extending_first(&floor, &hairline_wall, kf, kw, true, 0.01, ShortSides::Every).unwrap()
+        else {
+            panic!("expected Trimmed at 0.01 mm");
+        };
+        assert!(extended_second.is_some_and(|g| (g - 0.01).abs() < 1e-9), "extended_second={extended_second:?}");
+        assert!(rel(area(&tf), 200.0) < 1e-6 && rel(area(&tw), 200.0) < 1e-6, "{} {}", area(&tf), area(&tw));
+        assert!(
+            matches!(extending_first(&floor, &hairline_wall, kf, kw, false, 0.0, ShortSides::Every).unwrap(), SecondTrim::Short { gap } if (gap - 0.01).abs() < 1e-9)
+        );
+
+        // Just above 0.01 mm (0.015 mm) is refused with the measured gap.
+        let just_over_wall = wall_at(0.0, -10.0, 10.0, 0.015, 10.0);
+        let SecondTrim::Short { gap } = extending_first(&floor, &just_over_wall, kf, kw, true, 0.01, ShortSides::Every).unwrap() else {
+            panic!("expected Short at 0.015 mm");
+        };
+        assert!((gap - 0.015).abs() < 1e-9, "gap={gap}");
+
+        // Multi-face second surface stopping short of the floor: also `Short`.
+        let split_wall = stitch(&[&wall_at(0.0, -10.0, 0.0, 3.0, 10.0), &wall_at(0.0, 0.0, 10.0, 3.0, 10.0)], 0.0).unwrap();
+        assert!(
+            matches!(extending_first(&floor, &split_wall, kf, kw, true, 0.01, ShortSides::Every).unwrap(), SecondTrim::Short { gap } if (gap - 3.0).abs() < 1e-9)
+        );
+
+        // Both short: extending the first alone still leaves the second short -> `Short`.
+        let short_floor = rect(&Plane::XY, -10.0, -10.0, -2.0, 10.0);
+        assert!(
+            matches!(extending_first(&short_floor, &short_wall, kf, kw, true, 0.01, ShortSides::Every).unwrap(), SecondTrim::Short { gap } if (gap - 3.0).abs() < 1e-9)
+        );
+
+        // First short, second reaches: `extend_a = true` extends the first and succeeds with `extended_second = None`.
+        let reaching_wall = wall_at(0.0, -10.0, 10.0, 0.0, 10.0);
+        let SecondTrim::Trimmed { a: tf, b: tw, extended_second, .. } =
+            extending_first(&short_floor, &reaching_wall, kf, kw, true, 0.01, ShortSides::Every).unwrap()
+        else {
+            panic!("expected Trimmed");
+        };
+        assert!(extended_second.is_none());
+        assert!(rel(area(&tf), 200.0) < 1e-6 && rel(area(&tw), 200.0) < 1e-9, "{} {}", area(&tf), area(&tw));
+
+        // Multi-face non-coplanar first surface short of the wall: extends the first surface first,
+        // succeeding when the fixed wall reaches the grown surface and returning `Short` when
+        // the fixed wall still stops short.
+        let l_floor = stitch(&[&short_floor, &wall_at(-10.0, -10.0, 10.0, 0.0, 5.0)], 0.0).unwrap();
+        let SecondTrim::Trimmed { a: tf, b: tw, extended_second, .. } =
+            extending_first(&l_floor, &reaching_wall, kf, kw, true, 0.01, ShortSides::Every).unwrap()
+        else {
+            panic!("expected Trimmed");
+        };
+        assert!(extended_second.is_none());
+        assert!(rel(area(&tf), 300.0) < 1e-6 && rel(area(&tw), 200.0) < 1e-9, "{} {}", area(&tf), area(&tw));
+        assert!(
+            matches!(extending_first(&l_floor, &short_wall, kf, kw, true, 0.01, ShortSides::Every).unwrap(), SecondTrim::Short { gap } if (gap - 3.0).abs() < 1e-9)
+        );
+
+        // Multi-face non-coplanar second surface stopping short while the first is also short:
+        // returns `Short` instead of failing to extend the first up to the unreachable corner.
+        let xz = Plane::new(Vec3::ZERO, Vec3::X, Vec3::Z).unwrap();
+        let short_corner = stitch(&[&wall_at(0.0, -10.0, 0.0, 3.0, 10.0), &rect(&xz, 0.0, 3.0, 10.0, 10.0)], 0.0).unwrap();
+        assert!(
+            matches!(extending_first(&short_floor, &short_corner, kf, kw, true, 0.01, ShortSides::Every).unwrap(), SecondTrim::Short { gap } if (gap - 3.0).abs() < 1e-9)
+        );
     }
 }

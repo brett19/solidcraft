@@ -17,10 +17,15 @@ mod metadata;
 use metadata::writer_label;
 pub mod p21;
 pub(crate) mod part;
+#[cfg(test)]
+mod pmi_tests;
 mod read_as;
 pub mod records;
+mod review;
 mod shapes;
 mod store;
+mod tasks;
+mod uncertainty;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -36,7 +41,8 @@ pub use checks::ImportCheckWait;
 pub use checks::ImportChecks;
 pub use checks::ImportHeals;
 use p21::{Exchange, Param};
-pub use read_as::StepReadAs;
+pub use read_as::{StepReadAs, names_alternatives};
+pub use review::{CalloutEvidence, CalloutText, step_read_callout_text};
 use scx_p21::product::representation_params;
 use scx_p21::units::{UndefinedPrefix, UnitKind};
 pub use shapes::PartShape;
@@ -178,6 +184,8 @@ pub struct StepImport {
     /// left out; empty for a file that names none, and for a design's import from before they were
     /// known.
     pub representations: Vec<PartShape>,
+    /// Work instructions as supplied, for inspection only. Empty for other imports.
+    pub step_tasks: Vec<StepTaskRecord>,
     /// FILE_SCHEMA (e.g. `AUTOMOTIVE_DESIGN`, `CONFIG_CONTROL_DESIGN`, `AP242_…`).
     pub schema: String,
     /// FILE_NAME originating system.
@@ -211,6 +219,64 @@ impl StepImport {
         self.warnings.extend(report.issues.iter().skip(self.report.issues.len()).map(|i| i.detail.clone()));
         self.report = report;
         Ok(self)
+    }
+}
+
+/// One record of a STEP work instruction. References are file-local entity numbers,
+/// never design IDs. A SET is reported in entity-number order, without implying precedence.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepTaskRecord {
+    pub id: u64,
+    pub kind: String,
+    pub text: BTreeMap<String, String>,
+    pub references: BTreeMap<String, Vec<u64>>,
+    /// Marks a link out of a loop back into its body, or a cycle without such a link.
+    pub cycle: Option<String>,
+    /// What could not be followed from this record.
+    pub issues: Vec<String>,
+}
+
+/// Most letters of a component's, an occurrence's, a body's or its faces' common name that are kept:
+/// each instance has a copy of its own, so this bounds what an assembly's names take together.
+const MAX_NAME_LETTERS: usize = 1_000;
+/// Most bytes of text the instances of one import keep in copies of their own: the names of the
+/// products each body lies in, and each component's properties.
+const MAX_INSTANCE_TEXT: usize = 256 << 20;
+
+/// `name` as each instance keeps it: past [`MAX_NAME_LETTERS`] letters cut there, with "…" after.
+fn kept_name(name: &str) -> String {
+    match name.char_indices().nth(MAX_NAME_LETTERS) {
+        Some((end, _)) => name.get(..end).unwrap_or(name).to_string() + "…",
+        None => name.to_string(),
+    }
+}
+
+/// Whether `name`, one [`kept_name`] gave, was cut: only then has it more letters than are kept.
+fn is_cut(name: &str) -> bool {
+    name.len() > MAX_NAME_LETTERS && name.chars().nth(MAX_NAME_LETTERS).is_some()
+}
+
+/// Whether a name in `nodes` was cut ([`is_cut`]).
+fn names_cut(nodes: &[StepNode]) -> bool {
+    nodes.iter().any(|n| is_cut(&n.name) || n.occurrence.as_deref().is_some_and(is_cut) || names_cut(&n.children))
+}
+
+/// The text the instances of an import have taken so far, of the `most` bytes they may.
+struct InstanceText {
+    most: usize,
+    taken: usize,
+}
+
+impl InstanceText {
+    /// Whether one more instance may keep `bytes` of text. Not once the limit is passed: what passes
+    /// it is left out with all that comes after.
+    fn takes(&mut self, bytes: usize) -> bool {
+        self.taken = self.taken.saturating_add(bytes);
+        !self.passed()
+    }
+
+    fn passed(&self) -> bool {
+        self.taken > self.most
     }
 }
 
@@ -796,6 +862,9 @@ impl Reading {
         if !read_as.main_shapes_only {
             read_as::forget_layers_and_alternatives(&mut ex);
         }
+        if !read_as.complex_unit_factors {
+            read_as::forget_complex_factors(&mut ex);
+        }
         let ex = Arc::new(ex);
         let pres = scx_step::presentation::presentation(&ex);
         let outside = outside_styles(&ex);
@@ -842,13 +911,16 @@ impl Reading {
     /// gap proved to the file's own stated accuracy (`ProvedTo::Source`: what the file's
     /// uncertainty already covers is not searched tighter, as solidcore read a file to its
     /// uncertainty), a solid no B-rep can be made of kept as surfaces of the faces that can (as
-    /// solidcore imported it), and the import's check healing a part it faults when `heal`.
-    fn options(heal: bool) -> scx_step::ReadOptions {
+    /// solidcore imported it), and the import's check healing a part it faults when `heal`. Bodies
+    /// and faces are numbered by their places in the file when `file_numbers`, else as scx 0.8.0 did,
+    /// by which older designs hold their picks of an import ([`StepReadAs::file_numbers`]).
+    fn options(heal: bool, file_numbers: bool) -> scx_step::ReadOptions {
         let opts = scx_step::ReadOptions::default()
             .assuming_units(scx_p21::units::Units::default())
             .closing_gaps()
             .keeping_refused_as_surfaces()
-            .proving_to(scx_step::ProvedTo::Source);
+            .proving_to(scx_step::ProvedTo::Source)
+            .numbering_by(if file_numbers { scx_step::Numbering::File } else { scx_step::Numbering::V0_8 });
         if heal { opts.healing() } else { opts }
     }
 
@@ -856,7 +928,7 @@ impl Reading {
     /// tessellated items.
     fn build(&mut self, heal: bool, workers: usize) -> Result<()> {
         let _span = solidcraft_profile::span("import", "step.convert");
-        let mut opts = Self::options(heal);
+        let mut opts = Self::options(heal, self.read_as.file_numbers);
         // scx reads a surface model of closed shells as the solid it encloses unless told that
         // the file's writer means the surface (PF7473): a solid of ours is written as one.
         if self.read_as.closed_surface_models && own_file(&self.ex) {
@@ -917,6 +989,25 @@ impl Reading {
 
     fn note(&mut self, kind: IssueKind, item: Option<u64>, faces: usize, detail: String) {
         self.warnings.entry(detail).or_insert(Noted { kind, item, faces, times: 0 }).times += 1;
+    }
+
+    /// The `findings` of the uncertainty check, each with its part only where the finding's context
+    /// is that of one of `bodies` alone: a shared or unused context's stay findings of the file.
+    fn note_uncertainties(&mut self, findings: Vec<uncertainty::Finding>, bodies: &[scx_step::ImportedBody]) {
+        if findings.is_empty() {
+            return;
+        }
+        let mut owners: HashMap<u64, BTreeSet<u64>> = HashMap::new();
+        for b in bodies {
+            let representation = b.representation.and_then(|r| self.ex.get(r)).and_then(representation_params);
+            if let Some(context) = representation.and_then(|p| p.get(2)).and_then(Param::as_ref_id) {
+                owners.entry(context).or_default().insert(b.entity);
+            }
+        }
+        for finding in findings {
+            let item = finding.context.and_then(|id| owners.get(&id)).filter(|items| items.len() == 1).and_then(|items| items.first().copied());
+            self.note(IssueKind::File, item, 0, finding.detail);
+        }
     }
 
     /// The name the file gives entity `id` (its first parameter), trimmed.
@@ -1046,12 +1137,13 @@ impl Reading {
         let of_alternative = |shape: usize| products.shapes.get(shape).is_some_and(|s| s.alternative);
         let main_meshes: HashSet<u64> = products.meshes.iter().filter(|m| !of_alternative(m.shape)).map(|m| m.mesh).collect();
         alternatives.extend(products.meshes.iter().filter(|m| of_alternative(m.shape) && !main_meshes.contains(&m.mesh)).map(|m| m.mesh));
-        let mut tess_reps: Vec<(u64, u64)> = scx_step::tessellated::tessellated(&self.ex, &Self::options(false), &scx_brep::Document::default())
-            .iter()
-            // Nor is the mesh of a composite part's layer a body.
-            .filter(|t| t.of.is_none())
-            .map(|t| (t.entity, t.representation))
-            .collect();
+        let mut tess_reps: Vec<(u64, u64)> =
+            scx_step::tessellated::tessellated(&self.ex, &Self::options(false, self.read_as.file_numbers), &scx_brep::Document::default())
+                .iter()
+                // Nor is the mesh of a composite part's layer a body.
+                .filter(|t| t.of.is_none())
+                .map(|t| (t.entity, t.representation))
+                .collect();
         let own_meshes: HashSet<u64> = tess_reps.iter().map(|(item, _)| *item).collect();
         tess_reps.retain(|(item, _)| !alternatives.contains(item));
         // A tessellated representation no placed body shares is a part's shape of its own: it
@@ -1153,6 +1245,7 @@ impl Reading {
         let mut materials = Materials::read(&self.ex);
         materials.pass_on(&imp.pieces);
         let mut bodies: Vec<ImportedBody> = Vec::new();
+        let mut instance_text = InstanceText { most: MAX_INSTANCE_TEXT, taken: 0 };
         // Where each slot's body went, or why it did not.
         let mut made: Vec<Option<usize>> = Vec::with_capacity(slots.len());
         let mut parts: Vec<(u64, Arc<part::Part>)> = Vec::new();
@@ -1222,7 +1315,7 @@ impl Reading {
                 continue;
             };
             let item = slot.item;
-            let path = slot.instance.map(path_of).unwrap_or_default();
+            let mut path = slot.instance.map(path_of).unwrap_or_default();
             let product = path.last().cloned().unwrap_or_else(|| "Import".to_string());
             let instance =
                 slot.instance.and_then(|i| products.instances.get(i)).and_then(|i| i.by.as_ref()).and_then(|u| occurrence_name(&u.name, &u.id));
@@ -1242,7 +1335,7 @@ impl Reading {
                     continue;
                 }
             };
-            let own = self.own_name(item);
+            let own = kept_name(&self.own_name(item));
             let name = if own.is_empty() { product.clone() } else { own };
             // A part the check faults cannot be modelled on: every operation that checks its
             // result (booleans, sweeps, blends) refuses it. The check is of the body placed, as
@@ -1264,7 +1357,7 @@ impl Reading {
                     }
                 }
             }
-            let common_face_name = self.ex.common_face_name(&part.face_origin).map(str::to_owned);
+            let common_face_name = self.ex.common_face_name(&part.face_origin).map(kept_name);
             let color = self.colors.get(&item).copied();
             let body = dress_with(&self.colors, &self.color_names, &self.opacity, body, item, &part.face_origin);
             // Every instance of a part placed more than once shows its first instance's mesh,
@@ -1278,6 +1371,9 @@ impl Reading {
                 }
                 None => body,
             };
+            if !instance_text.takes(path.iter().map(String::len).sum()) {
+                path = Vec::new();
+            }
             made.push(Some(bodies.len()));
             bodies.push(ImportedBody {
                 source_item: item,
@@ -1294,7 +1390,7 @@ impl Reading {
                 refused: part.refused.clone(),
                 hidden: self.invisible.contains(&item),
                 // On the layer that lists it, else the one that lists its representation.
-                layer: self.layers.get(&item).or_else(|| rep_of.get(&item).and_then(|r| self.layers.get(r))).cloned(),
+                layer: self.layers.get(&item).or_else(|| rep_of.get(&item).and_then(|r| self.layers.get(r))).map(|l| kept_name(l)),
                 material: slot
                     .instance
                     .and_then(|i| products.instances.get(i))
@@ -1318,11 +1414,12 @@ impl Reading {
             .map(|(i, inst)| {
                 let parent = inst.parent.and_then(|p| world.get(p)).copied().unwrap_or(IDENTITY);
                 let own = world.get(i).copied().unwrap_or(IDENTITY);
+                let metadata = metas.get(inst.part).filter(|m| instance_text.takes(metadata::bytes(m)));
                 StepNode {
                     name: products.parts.get(inst.part).map(part_name).unwrap_or_else(|| "Import".into()),
                     occurrence: inst.by.as_ref().and_then(|u| occurrence_name(&u.name, &u.id)),
                     transform: mat_mul(&placement_inverse(&parent), &own),
-                    metadata: metas.get(inst.part).cloned().unwrap_or_default(),
+                    metadata: metadata.cloned().unwrap_or_default(),
                     bodies: Vec::new(),
                     items: Vec::new(),
                     left_out: Vec::new(),
@@ -1374,8 +1471,20 @@ impl Reading {
         tree.push(loose);
         tree.retain_mut(prune);
         // What the file as a whole says.
-        let duplicates: Vec<u64> =
-            self.parse_warnings.iter().filter_map(|w| if let scx_p21::Warning::DuplicateId { id } = w { Some(*id) } else { None }).collect();
+        if instance_text.passed() {
+            self.note(
+                IssueKind::File,
+                None,
+                0,
+                "the components' properties and the names of the products each body lies in take too much memory: further parts come in whole but without them"
+                    .to_string(),
+            );
+        }
+        let cut = |b: &ImportedBody| [Some(&b.name), b.common_face_name.as_ref(), b.layer.as_ref()].into_iter().flatten().any(|n| is_cut(n));
+        if names_cut(&tree) || bodies.iter().any(cut) {
+            self.note(IssueKind::File, None, 0, format!("a name of more than {MAX_NAME_LETTERS} letters: cut there"));
+        }
+        let duplicates = p21::duplicates(&self.parse_warnings);
         if let Some(first) = duplicates.first() {
             self.note(
                 IssueKind::File,
@@ -1384,6 +1493,28 @@ impl Reading {
                 format!("{} entity ids are defined twice (first #{first}); the first definitions were used", duplicates.len()),
             );
         }
+        let protocol = scx_p21::protocol::of_exchange(&self.ex).protocol;
+        if matches!(protocol, scx_p21::protocol::Protocol::Ap242(Some(_))) {
+            self.note_uncertainties(uncertainty::check(&self.ex, &duplicates), &imp.read.bodies);
+        }
+        let mut tasks = tasks::Index::default();
+        for (id, entity) in self.ex.in_id_order().iter() {
+            tasks.observe(id, entity);
+        }
+        let step_tasks = match tasks.read(&self.ex, &duplicates, protocol) {
+            Ok(records) => {
+                let broken = records.iter().filter(|r| !r.issues.is_empty()).count();
+                if broken > 0 {
+                    let said = format!("STEP work instructions: {broken} records have unresolved links or conditions (see step_tasks)");
+                    self.note(IssueKind::File, None, 0, said);
+                }
+                records
+            }
+            Err(reason) => {
+                self.note(IssueKind::File, None, 0, format!("STEP work instructions omitted: {reason}"));
+                Vec::new()
+            }
+        };
         let mut not_reached = None;
         // Whether a body read in each representation has an angle to read, and the representations
         // whose angle unit is already said.
@@ -1451,7 +1582,27 @@ impl Reading {
                         self.note(IssueKind::File, None, 0, w.to_string());
                     }
                 }
-                scx_step::ImportWarning::Protocol(doubt) => self.note(IssueKind::File, None, 0, doubt.to_string()),
+                // Open shells beside closed ones: each is a body, and how the closed ones lie wasn't looked at.
+                scx_step::ImportWarning::ClosedShellsApart { shells, .. } => {
+                    let said = format!(
+                        "a surface model of the file has open surfaces beside {shells} closed ones: each was imported as a body of its own, without a check whether one lies inside another. If one was meant as a hollow, cut it out with Combine"
+                    );
+                    self.note(IssueKind::File, None, 0, said);
+                }
+                scx_step::ImportWarning::ShellLeftOut { model, shell } => {
+                    let said = format!(
+                        "one closed surface (#{shell}) of a surface model (#{model}) could not be made a body and is missing. If it was meant as a hollow, the body around it was imported solid"
+                    );
+                    self.note(IssueKind::File, None, 0, said);
+                }
+                scx_step::ImportWarning::Protocol(doubt) => {
+                    let unchecked = if matches!(protocol, scx_p21::protocol::Protocol::Ap242(None)) {
+                        ". No edition for consistent_uncertainty WR1, so it was not checked"
+                    } else {
+                        ""
+                    };
+                    self.note(IssueKind::File, None, 0, format!("{doubt}{unchecked}"));
+                }
                 scx_step::ImportWarning::SeveralUncertainties { representation } => self.note(
                     IssueKind::File,
                     None,
@@ -1602,6 +1753,7 @@ impl Reading {
             warnings,
             report,
             representations,
+            step_tasks,
             schema: header.schemas().join(", "),
             system: file_name.originating_system,
             preprocessor: file_name.preprocessor_version,
@@ -1710,7 +1862,13 @@ impl Reading {
                 self.note(IssueKind::Repaired, Some(item), 0, format!("{label}: {said}"));
             }
             if let Some(s) = &refused {
-                self.note(IssueKind::ImportedAsSurfaces, Some(item), 0, format!("{label}: imported as surfaces: {s}"));
+                let lost = b.surfaces.as_ref().map_or(0, |s| s.left_out.len());
+                let short = match (lost, shut) {
+                    (0, _) | (_, true) => String::new(),
+                    (1, false) => format!(" (the body is open: 1 of its {} faces left out)", b.faces.len() + 1),
+                    (n, false) => format!(" (the body is open: {n} of its {} faces left out)", b.faces.len() + n),
+                };
+                self.note(IssueKind::ImportedAsSurfaces, Some(item), 0, format!("{label}: imported as surfaces: {s}{short}"));
             }
             for f in b.surfaces.iter().flat_map(|s| &s.left_out) {
                 self.note(IssueKind::FaceLeftOut, Some(item), 1, format!("{label}: left out: face #{}: {}", f.entity, build_error(&f.why)));
@@ -1803,6 +1961,34 @@ fn unsettled(notes: &[scx_step::Note]) -> usize {
     faces.len()
 }
 
+/// What is said of the closed shells that may be hollows ([`scx_step::Note::ClosedShellWithin`]), after their number.
+const MAY_BE_HOLLOWS: &str = "closed shells lie in or against another, and the file does not say whether they are hollows: each was read as solid, \
+     so this body may hold the same space twice, check its shape and volume";
+
+/// How many closed shells of `notes` were read as solids though they may be hollows.
+fn may_be_hollows(notes: &[scx_step::Note]) -> usize {
+    let shells: HashSet<u64> =
+        notes.iter().filter_map(|n| if let scx_step::Note::ClosedShellWithin { shell, .. } = n { Some(*shell) } else { None }).collect();
+    shells.len()
+}
+
+/// What is said of the near corners of a closed edge that were left two ([`scx_step::Note::EndsKeptApart`]),
+/// with their number: the faces are then sewn at no more than half the least distance between two.
+fn ends_kept_apart(notes: &[scx_step::Note]) -> Option<String> {
+    let found: Vec<([u64; 2], f64)> = notes
+        .iter()
+        .filter_map(|n| if let scx_step::Note::EndsKeptApart { vertices, apart, .. } = n { Some((*vertices, *apart)) } else { None })
+        .collect();
+    let pairs: HashSet<[u64; 2]> = found.iter().map(|(v, _)| *v).collect();
+    let least = found.iter().map(|(_, apart)| *apart).min_by(f64::total_cmp)?;
+    Some(format!(
+        "{} pairs of corners on closed edges left as two, though they lie as near each other as the gaps being closed: \
+         a gap wider than {:.1e} mm elsewhere in this body may have stayed open",
+        pairs.len(),
+        0.5 * least
+    ))
+}
+
 /// What the build of `b` changed in the file's data, in words, each kind once with its count.
 /// Left unsaid: what reads the file as written (a surface recognized as the quadric it is, a
 /// spline patch continued to its edges, a pcurve fitted within the edge's accuracy, a shell
@@ -1856,6 +2042,7 @@ fn notes_said(b: &scx_step::Built) -> Vec<String> {
         }
     };
     say(unsettled(&b.notes), POSSIBLY_WRONG);
+    say(may_be_hollows(&b.notes), MAY_BE_HOLLOWS);
     say(faces, "faces turned over: their loops disagree with their same_sense");
     say(edges, "edges turned: their vertices disagree with their same_sense");
     say(loops, "faces whose loops touch at a vertex joined into one loop");
@@ -1874,6 +2061,7 @@ fn notes_said(b: &scx_step::Built) -> Vec<String> {
             "faces on a locally refined spline read as an ordinary one of the same shape, within {rounded:.1e} mm: the local refinement was given up"
         ),
     );
+    out.extend(ends_kept_apart(&b.notes));
     if let Some(by) = swept {
         out.push(format!("the pipe swept along its path lies within {by:.1e} mm of the one the file describes"));
     }
@@ -1905,7 +2093,7 @@ fn split_edges(built: &HashMap<u64, &scx_step::Built>, slots: &[Slot]) -> usize 
 /// A product's name: its name, else its id, else `Import`.
 fn part_name(p: &scx_step::Part) -> String {
     let n = if p.name.trim().is_empty() { p.id.trim() } else { p.name.trim() };
-    if n.is_empty() { "Import".into() } else { n.to_string() }
+    if n.is_empty() { "Import".into() } else { kept_name(n) }
 }
 
 /// The name of an assembly occurrence: the usage's name, else its id, the first that is no
@@ -1914,7 +2102,7 @@ fn part_name(p: &scx_step::Part) -> String {
 fn occurrence_name(name: &str, id: &str) -> Option<String> {
     let usable = |n: &&str| !metadata::placeholder_occurrence(n);
     let (name, id) = (name.trim(), id.trim());
-    Some(name).filter(usable).or_else(|| Some(id).filter(usable).filter(|id| !generated_usage_id(id))).map(str::to_string)
+    Some(name).filter(usable).or_else(|| Some(id).filter(usable).filter(|id| !generated_usage_id(id))).map(kept_name)
 }
 
 /// Some STEP writers number their usage IDs `NAUO1`, `NAUO2`, and so on: `NAUO` and a nonempty
@@ -1937,7 +2125,7 @@ fn prune(n: &mut StepNode) -> bool {
 pub fn step_orientation_errors(text: &str) -> std::result::Result<Vec<String>, String> {
     let parsed = p21::parse(text)?;
     // As the file wrote them: a solid no B-rep can be made of is not read as surfaces here.
-    let mut opts = Reading::options(false);
+    let mut opts = Reading::options(false, true);
     opts.surfaces_of_refused = false;
     let imp = crate::scx::with_cx(|cx| scx_step::import(&parsed.exchange, &opts, cx)).map_err(|e| e.one_line().to_string())?;
     if imp.built.is_empty() {
@@ -2137,6 +2325,7 @@ struct ReadMode<'a> {
 }
 
 fn step_import_selection_with_workers(text: &str, workers: usize, body_index: Option<usize>, mode: ReadMode) -> Result<std::sync::Arc<StepImport>> {
+    let mode = ReadMode { read_as: mode.read_as.of_text(text), ..mode };
     let (key, heal) = (text_key_mode(text, body_index, mode), crate::heals_tolerance_defects());
     if let Some(imp) = recent(key, heal) {
         return Ok(imp);
@@ -2331,6 +2520,7 @@ impl StepReading {
     /// As [`Self::new_selection`], read as `read_as` says.
     pub fn new_selection_as(text: &str, body_index: Option<usize>, read_as: StepReadAs) -> Result<StepReading> {
         let _span = solidcraft_profile::span("import", "step.read_structure");
+        let read_as = read_as.of_text(text);
         Ok(StepReading {
             reading: Reading::new(text, read_as)?,
             built: false,

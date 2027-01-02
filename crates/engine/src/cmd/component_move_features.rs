@@ -1,8 +1,8 @@
 //! Moving timeline features (sketches included) into another component.
 //!
 //! It is an organisational change: ids, names and timeline positions stay, nothing is copied, and
-//! the geometry stays where it is in the world (a moved feature's picks, planes and directions are
-//! re-expressed in the new component's frame). Bodies follow the feature that made them. The move
+//! the geometry stays where it is in the world. Picks, planes and directions are re-expressed in
+//! the frame that owns them: the feature's or the edited body's. Bodies follow the feature that made them. The move
 //! is made on a scratch copy and the whole timeline is evaluated; the result is adopted only when
 //! no feature, moved or left behind, gained an error and every body is where it was in the world.
 //! Otherwise nothing changes.
@@ -80,9 +80,9 @@ pub(super) fn move_features(s: &mut Session, p: &Value) -> Result<Value> {
     let dest_path = s.doc.first_path(dest);
     let before_errors: BTreeMap<u64, bool> = s.doc.features.iter().map(|f| (f.id, s.model.result(f.id).is_some_and(|r| r.error.is_some()))).collect();
 
-    // Points kept on a body (an extension's, #32918; a surface fillet's, #37978) move with that body, whichever feature
-    // moves: re-expressed in the new component where the body moves (its origin moves), left as
-    // they are where it stays.
+    // Points kept on a body (an extension's, #32918; a surface fillet's, #37978; a surface match's,
+    // #36313) move with that body, whichever feature moves: re-expressed in the new component where
+    // the body moves (its origin moves), left as they are where it stays.
     let body_delta = |name: &str| -> Option<solidcraft_doc::Mat> {
         let origin = origins.get(name).filter(|id| moving.contains(*id))?;
         let from = s.doc.feature(*origin)?.component;
@@ -102,11 +102,10 @@ pub(super) fn move_features(s: &mut Session, p: &Value) -> Result<Value> {
     };
 
     let turned: Vec<Turned> = {
-        let state = s.model.state();
         let of = |old: &Feature| Turned {
             id: old.id,
             original: old.kind.clone(),
-            before: CopiedProfile::of(&s.doc, &state, old),
+            before: CopiedProfile::of(s, &s.doc, old),
             moved: mat_mul(&to_dest, &s.doc.component_transform(old.component)),
         };
         moved.iter().filter(|old| old.kind.turning_axis().is_some()).map(of).collect()
@@ -127,9 +126,15 @@ pub(super) fn move_features(s: &mut Session, p: &Value) -> Result<Value> {
                 }
                 _ => {}
             }
-            f.kind.transform_geometry_with_bodies(&delta, &body_delta);
+            s.model.state_before(old.id).reframe_feature_geometry(&mut f.kind, &delta, &body_delta);
+            // A Form that follows its source is rebuilt from it where the target component sees it.
+            if let (FeatureKind::Form { definition, .. }, FeatureKind::Form { definition: was, .. }) = (&mut f.kind, &old.kind)
+                && was.pipe.as_ref().is_some_and(|pipe| pipe.follow_path)
+            {
+                definition.placement = was.placement.moved_after_rebuild(&delta, &delta)?;
+            }
         } else if f.kind.keeps_picks_on_bodies() {
-            f.kind.transform_geometry_with_bodies(&solidcraft_doc::IDENTITY, &body_delta);
+            s.model.state_before(f.id).reframe_feature_geometry(&mut f.kind, &solidcraft_doc::IDENTITY, &body_delta);
         }
         // A Boundary Fill's cells are in its first tool's frame: they move with the tool, below.
         if let (FeatureKind::BoundaryFill { cells, .. }, FeatureKind::BoundaryFill { cells: kept, .. }) = (&mut f.kind, &old.kind) {
@@ -162,7 +167,7 @@ pub(super) fn move_features(s: &mut Session, p: &Value) -> Result<Value> {
             continue;
         }
         if f.kind.keeps_picks_on_bodies() {
-            f.kind.transform_geometry_with_bodies(&solidcraft_doc::IDENTITY, &body_delta);
+            s.model.state_before(f.id).reframe_feature_geometry(&mut f.kind, &solidcraft_doc::IDENTITY, &body_delta);
         }
         if let Some(bodies) = scaled_delta(f) {
             f.kind.transform_geometry_on_bodies(&solidcraft_doc::IDENTITY, &bodies);
@@ -343,6 +348,25 @@ pub(super) fn move_features(s: &mut Session, p: &Value) -> Result<Value> {
             _ => {}
         }
     }
+    // A kept measurement of a body whose maker moves goes with it (#39287): the point picked, which
+    // is where the maker put it, and the component and placement it was picked in.
+    let placed_name = |path: &[u64]| {
+        let last = path.last().and_then(|id| s.doc.occurrences.iter().find(|o| o.id == *id));
+        last.map(|o| o.name.clone()).unwrap_or_default()
+    };
+    for item in doc.measurements.iter_mut().flat_map(|m| m.items.iter_mut()) {
+        let Some(maker) = moved.iter().find(|f| f.id == item.maker) else { continue };
+        let delta = mat_mul(&to_dest, &s.doc.component_transform(maker.component));
+        if let Some(at) = item.at.as_mut().filter(|_| !is_identity(&delta)) {
+            *at = solidcraft_doc::apply_point(&delta, (*at).into()).into();
+        }
+        if item.component == maker.component
+            && let Some(path) = carried_path(&s.doc, &item.path, maker.component, dest)
+        {
+            item.placed = placed_name(&path);
+            (item.component, item.path) = (dest, path);
+        }
+    }
     let sketches: Vec<_> = doc.features.iter().filter(|f| matches!(f.kind, FeatureKind::Sketch { .. })).map(|f| f.id).collect();
     for sketch in sketches {
         solidcraft_doc::project::capture_missing_sketch_references(doc, sketch, None)?;
@@ -434,9 +458,12 @@ fn displaced_body(before: &Session, after: &Session, errors: &BTreeMap<u64, bool
         let (times, frame) = shown.get(&doc.model_body_component(body)).copied()?;
         Some((times, doc.model_body_offset(body).map_or(frame, |offset| mat_mul(&frame, offset))))
     };
+    // A body that measures the same in the same place did not move, also where the comparison of its
+    // faces could not decide.
+    use super::super::component_link::{Likeness, moved_likeness};
     let stays = |a: &&ModelBody| {
         new.body(&a.name).is_some_and(|b| match (place(&before.doc, &old_shown, a), place(&after.doc, &new_shown, b)) {
-            (Some((was, from)), Some((is, to))) => was == is && super::super::component_link::same_shape(a, &from, b, &to).unwrap_or(true),
+            (Some((was, from)), Some((is, to))) => was == is && moved_likeness(a, &from, b, &to).map_or(true, |found| found != Likeness::Different),
             // A body that no placement showed before the move has no place in the world to keep.
             (was, _) => was.is_none(),
         })

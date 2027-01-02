@@ -340,7 +340,7 @@ pub fn fillet_hold_line(body: &Body, edges: &[Vec3], hold: &[Vec3], first: usize
     if hold.len() < 2 {
         return Err(KernelError::Invalid("a hold line needs its points".into()));
     }
-    Err(crate::scx::gaps::unported(crate::scx::gaps::Gap::Helper, "a round whose edge follows a hold line: give the round a radius instead").into())
+    Err(crate::scx::told::not_yet("a round whose edge follows a hold line: give the round a radius instead").into())
 }
 
 /// A straight edge between two planar faces as the variable blend sees it: the body's record,

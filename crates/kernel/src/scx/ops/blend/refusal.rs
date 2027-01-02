@@ -3,7 +3,7 @@
 //!
 //! Decision 38 (`docs/scx-behaviour-decisions.md`): a refusal of the input's geometry is shown
 //! as a refusal with scx's own reason (a blend too large for its faces, a knife edge, faces that
-//! fold, a rail that grazes an edge); "unported" is kept for what scx does not build yet.
+//! fold, a rail that grazes an edge); "not supported yet" is kept for what scx does not build.
 
 use scx_blend::{GeomError, InsertError, PlanError, TraceError};
 use scx_num::error::ErrorKind;
@@ -21,7 +21,7 @@ pub(super) enum Refusal {
     /// The input's geometry refuses the blend, in scx's own words.
     Refused(String),
     /// What scx does not build yet.
-    Unported(String),
+    Unsupported(String),
     /// Stopped.
     Cancelled,
     /// scx's budget ran out.
@@ -50,15 +50,44 @@ fn trace_cause(e: &InsertError) -> Option<&TraceError> {
     }
 }
 
+/// Why scx's refusal `e` of a `what` has no room, where that is one of [`NO_ROOM_REASONS`], by the
+/// refusal's type: what is said in place of scx's words. `None` for any other refusal, also
+/// [`InsertError::TooLarge`], which doesn't tell which of main's reasons it stands for.
+///
+/// [`NO_ROOM_REASONS`]: crate::blend::NO_ROOM_REASONS
+fn no_room(what: &str, e: &InsertError) -> Option<String> {
+    use crate::blend::{AS_WIDE_AS_A_FACE, BREAKS_THROUGH, CUTS_THE_PART, INTO_MATERIAL, KEEPS_NO_EDGE};
+    let trace = |cause: &TraceError| match cause {
+        TraceError::OffsetCollapses { .. } if what.contains("chamfer") => {
+            Some(format!("the offset {AS_WIDE_AS_A_FACE} it runs along, so the chamfer cannot end at the edge's end"))
+        }
+        TraceError::OffsetCollapses { .. } => {
+            Some(format!("the ball {AS_WIDE_AS_A_FACE} it rolls on, so its centre stays put and the round cannot end at the edge's end"))
+        }
+        TraceError::StandsStill { .. } => Some(format!("the ball {AS_WIDE_AS_A_FACE} it rolls on, so its centre stays put")),
+        _ => None,
+    };
+    match e {
+        InsertError::BreaksThrough(_) => Some(BREAKS_THROUGH.into()),
+        InsertError::RimPinch { .. } => Some(CUTS_THE_PART.into()),
+        InsertError::IntoMaterial { .. } => Some(INTO_MATERIAL.into()),
+        InsertError::RimCone { cause: scx_blend::RimConeError::RunsIntoMaterial { at }, .. } => {
+            Some(format!("{INTO_MATERIAL}, at ({:.3}, {:.3}, {:.3})", at.x, at.y, at.z))
+        }
+        InsertError::Unrolled { why: scx_blend::RollWhy::KeepsNothing { .. }, .. } => Some(KEEPS_NO_EDGE.into()),
+        _ => trace_cause(e).and_then(trace),
+    }
+}
+
 /// Whether a trace cause scx files as not built ([`ErrorKind::Unsupported`]) is the input's
 /// geometry all the same: a round that fades where the faces touch, a face with no normal at
 /// the edge, faces that meet tangentially at an end, a closed rail across a face's own seam,
 /// stations' planes that fold, setbacks not shown to stay in their wedge, and a rail that
 /// leaves its face where no boundary edge is crossed cleanly or that grazes one. scx files the
 /// other geometric causes (a knife edge, osculating faces, a wedge that turns over, ...) as
-/// [`ErrorKind::Refused`] itself since PF3727. The rest (a roll-on piece, a crease on a closed
-/// chain, a procedural face, a station or rail span not certified, a march that stalls, ...)
-/// stay unported.
+/// [`ErrorKind::Refused`] itself since PF3727. Those scx only couldn't tell are [`not_worked_out`].
+/// The rest (a roll-on piece, a crease on a closed chain, a procedural face, ...) stay not supported
+/// yet.
 fn geometric(cause: &TraceError) -> bool {
     matches!(
         cause,
@@ -73,6 +102,50 @@ fn geometric(cause: &TraceError) -> bool {
     )
 }
 
+/// Whether scx files `e` as not built ([`ErrorKind::Unsupported`]) where it only couldn't tell: what it
+/// asked of the part was not decided, not proved or not read. That is a failure to work it out, and
+/// nothing scx doesn't do. By the variant, never by its words. A variant that stands for both (as
+/// [`InsertError::SeamUndecided`], also a seam cut that would part the face) stays as scx files it.
+fn not_worked_out(e: &InsertError) -> bool {
+    let traced = trace_cause(e).is_some_and(|cause| {
+        matches!(
+            cause,
+            TraceError::ClosingUndecided { .. }
+                | TraceError::RegionUnproved { .. }
+                | TraceError::Station { .. }
+                | TraceError::EndBall { .. }
+                | TraceError::Rail { .. }
+                | TraceError::Stalled { .. }
+                | TraceError::WedgeUnbounded { .. }
+                | TraceError::Undecided { .. }
+        )
+    });
+    traced
+        || match e {
+            InsertError::PastSeamEndUndecided { .. }
+            | InsertError::StepFace { .. }
+            | InsertError::BallCorner { .. }
+            | InsertError::OneCurve { .. }
+            | InsertError::Side { .. }
+            | InsertError::Geom { cause: GeomError::HoldUndecided { .. }, .. } => true,
+            InsertError::Unrolled { why, .. } => roll_not_worked_out(why),
+            _ => false,
+        }
+}
+
+/// [`not_worked_out`] of a blend that runs on past a face.
+fn roll_not_worked_out(why: &scx_blend::RollWhy) -> bool {
+    use scx_blend::{RollWhy, SeamsHeld};
+    matches!(
+        why,
+        RollWhy::ReachUndecided { .. }
+            | RollWhy::BesideUndecided { .. }
+            | RollWhy::WallFoot { .. }
+            | RollWhy::Level { .. }
+            | RollWhy::AcrossSeams { held: SeamsHeld::Unsettled }
+    )
+}
+
 /// scx's refusal `e` of a blend (`what`: "fillet", "chamfer", "chord fillet", …), recorded as
 /// this thread's failed call. `scale`: a chamfer by two sides, whose largest fit is a scale of its
 /// distances rather than one size. `brep` is the body blended, for the place of the edge that a
@@ -84,7 +157,7 @@ pub(super) fn sort_on(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e:
     if let Refusal::TooLarge { why, .. }
     | Refusal::TooSmall(why)
     | Refusal::Refused(why)
-    | Refusal::Unported(why)
+    | Refusal::Unsupported(why)
     | Refusal::Exhausted(why)
     | Refusal::Failed(why) = &refusal
     {
@@ -99,13 +172,18 @@ fn sort(what: &str, scale: bool, e: &InsertError) -> Refusal {
     sort_on(None, what, scale, e)
 }
 
-/// A size (mm) scx names, as it is told: down to its first four digits, as the sizes SolidCraft's main
-/// names lie (its search tries no others), and never up: a size above the limit is refused when it
-/// is typed. The refusal keeps the size itself beside its words.
+/// A size (mm) scx names, as it is told: down to the six decimals shown, never up: a size above the
+/// limit is refused when it is typed, and the Fillet dialog's button reads it back off the words. The
+/// refusal keeps the size itself beside its words.
 fn readable(limit: f64) -> f64 {
-    let step = scx_blend::fit_search::fit_step(limit).max(1e-6);
-    let down = (limit / step * (1.0 + 1e-12)).floor() * step;
+    let down = (limit * 1e6 * (1.0 + 1e-12)).floor() / 1e6;
     if down.is_finite() && down > 0.0 { down } else { limit }
+}
+
+/// A size (mm) from which on a blend builds, as it is told: up to the six decimals shown, never down.
+fn readable_up(least: f64) -> f64 {
+    let up = (least * 1e6 * (1.0 - 1e-12)).ceil() / 1e6;
+    if up.is_finite() { up } else { least }
 }
 
 /// Which edge of `brep` is meant, in the words the application reads its place from:
@@ -151,18 +229,26 @@ fn log_refused(what: &str, e: &InsertError) {
 fn sorted(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e: &InsertError) -> Refusal {
     // scx's plan row stays in the log and the failure's code, never in the user's words.
     log_refused(what, e);
-    let shown = without_row_codes(&e.to_string());
+    let shown = no_room(what, e).unwrap_or_else(|| without_row_codes(&e.to_string()));
     let word = size_word(what);
     let fit = |fits: f64| (!scale).then_some(fits);
     let too_large = |why: String, largest: Option<f64>| Refusal::TooLarge { why, largest };
     match e {
-        InsertError::TooLarge { edge, fits, .. } => {
+        InsertError::TooLarge { edge, fits, site } => {
             // scx names 0 where it knows no size that builds: then none is offered.
             let builds = (*fits > 0.0).then_some(*fits);
             let note = match builds {
                 Some(size) if scale => format!("; {} on the larger side", crate::blend::built_fit_note("size", size)),
                 Some(size) => format!("; {}", crate::blend::built_fit_note(word, readable(size))),
                 None => String::new(),
+            };
+            // A ball stuck in a rounded corner: from the corner's own radius up it builds again.
+            let again = site.and_then(|s| s.from).filter(|from| !scale && *from > 0.0);
+            let note = match again {
+                Some(from) => {
+                    format!("{note}; at {} mm, as large as the rounded corner beside it, it builds too", crate::blend::trimmed_mm(readable_up(from)))
+                }
+                None => note,
             };
             let (at, _) = at_edge(brep, *edge);
             too_large(format!("the {what} is larger than the faces beside its edges allow{at}{note}"), builds)
@@ -178,12 +264,7 @@ fn sorted(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e: &InsertErro
             let note = largest.map(|f| format!("; {}", crate::blend::built_fit_note(word, readable(f)))).unwrap_or_default();
             let at = b.at();
             let at = format!("({:.3}, {:.3}, {:.3})", at.x, at.y, at.z);
-            too_large(
-                format!(
-                    "the {what} is larger than the faces beside its edges allow, at {at}: the blend would break through a wall into the hollow behind it and open the part ({shown}){note}"
-                ),
-                largest,
-            )
+            too_large(format!("the {what} is larger than the faces beside its edges allow, at {at}: {shown} and open the part{note}"), largest)
         }
         InsertError::TooSmall { .. } => Refusal::TooSmall(format!("the {what} is too small to change the part ({shown})")),
         // A blend wider than a face curving tighter than it, or than a face as wide as it, or
@@ -238,14 +319,14 @@ fn sorted(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e: &InsertErro
         // cause as; a stop or a spent budget stays what it is.
         InsertError::KeptEdge { .. } => match e.kind() {
             ErrorKind::Cancelled => Refusal::Cancelled,
-            ErrorKind::Exhausted => Refusal::Exhausted(failed_words(what, e, e.name())),
+            ErrorKind::Exhausted => Refusal::Exhausted(crate::scx::told::too_much_work(&format!("the {what}"))),
             ErrorKind::Refused | ErrorKind::Unsupported | ErrorKind::Defect => Refusal::Refused(refused_words(what, e, e.name())),
         },
         // A smaller round whose edge the larger rounds beside it take whole runs on along their
         // mitre (scx PF10876): where that does not finish, the part's shape there refuses it.
         InsertError::EdgeUsedUp { .. } => match e.kind() {
             ErrorKind::Cancelled => Refusal::Cancelled,
-            ErrorKind::Exhausted => Refusal::Exhausted(failed_words(what, e, e.name())),
+            ErrorKind::Exhausted => Refusal::Exhausted(crate::scx::told::too_much_work(&format!("the {what}"))),
             ErrorKind::Refused | ErrorKind::Unsupported | ErrorKind::Defect => Refusal::Refused(format!(
                 "the larger blends beside one of the {what}'s edges take that edge whole, and the {what} could not be carried on past it: leave that edge out, or use a smaller {word} on the edges beside it ({shown}, {})",
                 e.name()
@@ -259,9 +340,35 @@ fn sorted(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e: &InsertErro
             at.z,
             e.name()
         )),
+        // By less than the coordinates tell: two blends side by side, or one across the flat (scx PF13149).
+        InsertError::FlatTouch { edges, .. } => {
+            let [(a, _), (b, _)] = edges.map(|edge| at_edge(brep, edge));
+            Refusal::Refused(format!(
+                "the {what}s of two edges just touch on the narrow flat face between them, too closely to tell whether they are two or one{a}{b}; make the {word} a little smaller or larger ({})",
+                e.name()
+            ))
+        }
+        // Past a wall or post that stands beside the edge, where scx knows no size that stays clear of it:
+        // one that widens upwards, mostly (scx #3967). Where it knows one, the refusal is `TooLarge`.
+        InsertError::IntoMaterial { edge, .. } => {
+            let (at, _) = at_edge(brep, *edge);
+            Refusal::Refused(format!(
+                "the {what} {}, and can't end there{at}; try a smaller {word}, or make the {what} before that wall or post is joined ({})",
+                crate::blend::WALL_BESIDE_EDGE,
+                e.name()
+            ))
+        }
+        // Where the blend ends, more is in the way than the one face: another blend, a notch, a post or a web.
+        InsertError::EndFaceCrossed { edge, .. } => {
+            let (at, _) = at_edge(brep, *edge);
+            Refusal::Refused(format!(
+                "the {what} ends on a face where something else is in the way, such as another round or chamfer, a second notch or the foot of a post, and can't be built there{at}; try a smaller {word}, or make the {what} before the other feature ({})",
+                e.name()
+            ))
+        }
         // What a chamfer leaves of the part would hold together at points alone.
         InsertError::RimPinch { at, .. } => Refusal::Refused(format!(
-            "the {what} is too large here: what it leaves of the part would hold together only at points, as at ({:.3}, {:.3}, {:.3}); use a smaller {word} ({})",
+            "the {what} is too large here: {shown}, or what it leaves would hold together only at points, as at ({:.3}, {:.3}, {:.3}); use a smaller {word} ({})",
             at.x,
             at.y,
             at.z,
@@ -289,12 +396,43 @@ fn sorted(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e: &InsertErro
         // The rule asked for an end (scx PF9234, decision 206): the end's place goes with the refusal.
         InsertError::EndStyle { why, .. } => Refusal::Refused(format!("the {what} can't end as asked there: {} ({})", end_words(why), why.code())),
         InsertError::RunOn { why, .. } => Refusal::Refused(format!(
-            "the {what} can't run on past the end of this edge: {}; choose Stop at Edge's End there ({})",
-            run_on_words(*why),
+            "the {what} can't run on past the end of this edge: {}choose Stop at Edge's End there ({})",
+            run_on_words(what, *why),
             why.code()
+        )),
+        // What stands on the material the blend takes (scx PF8065), and a peg or a rib that stands out of
+        // a cut the blend reaches (scx PF12377).
+        InsertError::Kept { cause: scx_blend::KeepError::SupportTaken { .. }, .. }
+        | InsertError::WholeRim { cause: scx_blend::KeepError::SupportTaken { .. }, .. } => {
+            let why = format!(
+                "the {what} would take away all the material under the boss that stands beside the edge; use a smaller {word}, or add the boss after the {what}"
+            );
+            if what.contains("chamfer") {
+                Refusal::Refused(why)
+            } else {
+                too_large(format!("the {what} is larger than the faces beside its edges allow: {why}"), None)
+            }
+        }
+        InsertError::Kept { cause: scx_blend::KeepError::StandsInCut { .. }, .. } => Refusal::Refused(format!(
+            "the {what} reaches a part that stands out of a cut beside the edge: use a smaller {word}, or make the {what} before that part ({})",
+            e.name()
+        )),
+        // An upper bound, so no size that fits is promised (scx's RollWhy::Outgrown).
+        InsertError::Unrolled { why: scx_blend::RollWhy::Outgrown { most, .. }, .. } => Refusal::Refused(format!(
+            "the {what} is too large for the face it would run on to past a smooth edge: no {word} above {} mm touches both sides there ({})",
+            crate::blend::trimmed_mm(*most),
+            e.name()
+        )),
+        InsertError::Unrolled { why: scx_blend::RollWhy::EndUnread { .. }, .. } => Refusal::Refused(format!(
+            "it can't be told where the {what} ends at the face past the end of its edge: use a slightly different {word} ({})",
+            e.name()
         )),
         InsertError::Unrolled { why: scx_blend::RollWhy::FarEdge { .. }, .. } => Refusal::Refused(format!(
             "the {what} is wider than a face beside its edge, and can't keep that face's far edge where it also stops at the edge's end: let it roll past the far edge, or use a smaller {word} ({})",
+            e.name()
+        )),
+        InsertError::Unrolled { why: scx_blend::RollWhy::Interacts { .. }, .. } => Refusal::Refused(format!(
+            "the {what} of an edge runs past a face that the {what} of another picked edge changes too: leave this edge out, or use a smaller {word} ({})",
             e.name()
         )),
         InsertError::CornerPick { why, .. } => {
@@ -311,9 +449,10 @@ fn sorted(brep: Option<&scx_brep::Brep>, what: &str, scale: bool, e: &InsertErro
             match e.kind() {
                 ErrorKind::Refused => Refusal::Refused(refused_words(what, e, name)),
                 ErrorKind::Unsupported if cause.is_some_and(geometric) => Refusal::Refused(refused_words(what, e, name)),
-                ErrorKind::Unsupported => Refusal::Unported(failed_words(what, e, name)),
+                ErrorKind::Unsupported if not_worked_out(e) => Refusal::Failed(open_words(what, e, name)),
+                ErrorKind::Unsupported => Refusal::Unsupported(missing_words(what, e, name)),
                 ErrorKind::Cancelled => Refusal::Cancelled,
-                ErrorKind::Exhausted => Refusal::Exhausted(failed_words(what, e, name)),
+                ErrorKind::Exhausted => Refusal::Exhausted(crate::scx::told::too_much_work(&format!("the {what}"))),
                 ErrorKind::Defect => Refusal::Failed(failed_words(what, e, name)),
             }
         }
@@ -329,21 +468,32 @@ fn end_words(why: &scx_blend::EndAtWhy) -> String {
         EndAtWhy::Closed => "the edge runs round in a loop, so it has no end".into(),
         EndAtWhy::NotAnEnd => "another picked edge goes on from that point, so nothing ends there".into(),
         EndAtWhy::NoChoice(NoChoice::EndsOnFace) => {
-            "Run On would change nothing, as the part does not go on past the end: leave that end at Automatic or Stop at Edge's End".into()
+            "Run On would change nothing, as the part does not go on past the end: leave that end at Stop at Edge's End".into()
         }
         EndAtWhy::NoChoice(NoChoice::SheetEdge) => "Run On would change nothing, as the surface ends there".into(),
+        EndAtWhy::NoChoice(NoChoice::EndsOnWall) => "Run On would change nothing, as a wall ends the edge there".into(),
+        EndAtWhy::NoChoice(NoChoice::NotFollowed) => "the opening widens behind the wall there, and Run On can't follow it with this blend: choose Stop at Edge's End there. Run On takes one constant size on an edge without a seam at its end".into(),
+        EndAtWhy::NoChoice(NoChoice::BehindUnread) => "what is behind the wall there could not be read, so Run On can't be used: choose Stop at Edge's End there".into(),
+        EndAtWhy::NoChoice(NoChoice::RiseNotFollowed) => "the top rises beside that end, and Run On can't follow it with this blend: choose Stop at Edge's End there. Run On takes one constant size, and a top that is flat where the blend reaches it".into(),
         EndAtWhy::Unread(cause) => format!("what is past the end could not be read ({})", without_row_codes(&cause.to_string())),
         EndAtWhy::RuleBefore(_) => {
-            "it is set to Automatic, whose shape there neither Stop at Edge's End nor Run On gives, while another end is set to one of them: set this end too, or leave all of them at Automatic".into()
+            "it is set to Automatic, whose shape there neither Stop at Edge's End nor Run On gives, while another end is set to one of them: set this end too".into()
         }
         other => without_row_codes(&other.to_string()),
     }
 }
 
-/// Why a blend can't run on past an end, in the user's words.
-fn run_on_words(why: scx_blend::RunOnWhy) -> String {
+/// Why a `what` can't run on past an end, in the user's words, up to the advice to stop there: with what
+/// else helps, where something does.
+fn run_on_words(what: &str, why: scx_blend::RunOnWhy) -> String {
     use scx_blend::RunOnWhy;
-    match why {
+    let instead = match why {
+        RunOnWhy::NotCut => format!("give each picked edge a {what} of its own, or "),
+        RunOnWhy::OverOpening => format!("make a {what} of its own for each of the two, or "),
+        RunOnWhy::TakesOtherEnd => "give every end the same setting, or ".into(),
+        _ => String::new(),
+    };
+    let reason = match why {
         RunOnWhy::NotStraight => "that takes a straight edge between two flat faces".into(),
         RunOnWhy::Unbacked => "this inside edge is filled, and past its end the part does not stand behind the fill on both sides".into(),
         RunOnWhy::Section => "that takes a chamfer or a round of one constant radius, small enough for the faces there".into(),
@@ -353,15 +503,23 @@ fn run_on_words(why: scx_blend::RunOnWhy) -> String {
         RunOnWhy::MeetsWall => "a wall or a boss stands in its way".into(),
         RunOnWhy::NoOuterSide => "the part widens there, with no outer side for the cut to end at".into(),
         RunOnWhy::NotCut => "the cut past the end could not be made".into(),
+        RunOnWhy::OverOpening => format!("one end would follow an opening and another go straight on, and one {what} can't do both"),
+        RunOnWhy::TakesOtherEnd => "running on at another end would change the cut there".into(),
+        RunOnWhy::RiseNotCut => "the top rises beside the end, and an opening in the wall under it is in the way".into(),
         other => without_row_codes(&other.to_string()),
-    }
+    };
+    format!("{reason}; {instead}")
 }
 
 /// The refusal of a blend on an edge where three faces or more meet: scx's own refusal names
-/// the edge and that it is not between two faces. `None` for any other refusal.
+/// the edge and that it is not between two faces, or that its faces (a sheet's) bound no wedge a
+/// blend could be on. `None` for any other refusal.
 pub(super) fn of_many_faces(brep: &scx_brep::Brep, what: &str, e: &InsertError) -> Option<String> {
-    let Some(TraceError::NotTwoFaces { edge }) = trace_cause(e) else { return None };
-    let faces = crate::scx::many_faces::on(brep, *edge)?;
+    let edge = match (e, trace_cause(e)) {
+        (InsertError::Wedge { edge, why: scx_blend::WedgeWhy::NoOrder }, _) | (_, Some(TraceError::NotTwoFaces { edge })) => *edge,
+        _ => return None,
+    };
+    let faces = crate::scx::many_faces::on(brep, edge)?;
     Some(format!("This edge joins {faces}. The {what} needs an edge between two faces only."))
 }
 
@@ -378,6 +536,7 @@ fn refused_words(what: &str, e: &InsertError, name: &str) -> String {
         );
     }
     let reason = match e {
+        _ if no_room(what, e).is_some() => no_room(what, e).unwrap_or_default(),
         // The cause itself, without the plan's "a chain of ask 0: ".
         InsertError::Plan(PlanError::Trace { cause, .. }) => cause.to_string(),
         e => e.to_string(),
@@ -386,11 +545,28 @@ fn refused_words(what: &str, e: &InsertError, name: &str) -> String {
     format!("the {what} cannot be built on the faces beside its edge: {reason} ({name})")
 }
 
-/// What scx does not build, or failed at, and its name. The plan row that builds it is for
+/// What scx does not build, and its name for it, as said after "not supported yet: ".
+fn missing_words(what: &str, e: &InsertError, name: &str) -> String {
+    format!("this {what}: {} ({name})", without_row_codes(&e.to_string()))
+}
+
+/// What scx couldn't tell, and its name for it, as said after "the operation failed: ".
+fn open_words(what: &str, e: &InsertError, name: &str) -> String {
+    let reason = match e {
+        InsertError::Plan(PlanError::Trace { cause, .. }) => cause.to_string(),
+        // Without scx's "the overflow is not built: ".
+        InsertError::Unrolled { why, .. } => why.to_string(),
+        e => e.to_string(),
+    };
+    format!("the {what}: {} ({name})", without_row_codes(&reason))
+}
+
+/// What scx failed at, and its name. The plan row that builds it is for
 /// scx and the log (and the failure's code, [`crate::failure::record_blend`]), not the user's
 /// words.
 fn failed_words(what: &str, e: &InsertError, name: &str) -> String {
-    format!("scx refuses the {what} ({name}): {}", without_row_codes(&e.to_string()))
+    let reason = no_room(what, e).unwrap_or_else(|| without_row_codes(&e.to_string()));
+    format!("scx refuses the {what} ({name}): {reason}")
 }
 
 /// `text` without scx's plan-row codes (" (row BL16)"): a row says where scx's plan builds a
@@ -435,7 +611,7 @@ mod tests {
     }
 
     /// Every geometric trace cause is a refusal naming scx's reason and the cause's own name,
-    /// never "unported" or "not supported"; what scx truly does not build stays unported.
+    /// never "not supported yet", which stays for what scx truly does not build.
     #[test]
     fn geometric_trace_causes_are_refusals_in_scxs_words() {
         let edge = an_edge();
@@ -468,12 +644,32 @@ mod tests {
                 let Refusal::Refused(words) = sort("fillet", false, &e) else { panic!("{cause:?}: {:?}", sort("fillet", false, &e)) };
                 assert!(words.contains(&cause.to_string()), "{words}");
                 assert!(words.contains(cause.name()), "{words}");
-                assert!(!words.contains("unported") && !words.contains("not supported") && !words.contains("ask 0"), "{words}");
+                assert!(!words.contains("not supported") && !words.contains("ask 0"), "{words}");
             }
         }
         for cause in [TraceError::RollOn { edge, boundary: edge, face }, TraceError::Procedural { face }] {
-            assert!(matches!(sort("fillet", false, &traced(cause)), Refusal::Unported(_)), "{cause:?}");
+            assert!(matches!(sort("fillet", false, &traced(cause)), Refusal::Unsupported(_)), "{cause:?}");
         }
+    }
+
+    /// What scx couldn't tell is a failure, though scx files it as not built: "not supported yet" is for
+    /// what scx knows it doesn't do.
+    #[test]
+    fn what_scx_could_not_tell_is_a_failure() {
+        let edge = an_edge();
+        let cube = crate::box_solid(solidcraft_values::Vec3::new(0.0, 0.0, 0.0), solidcraft_values::Vec3::new(1.0, 1.0, 1.0)).unwrap();
+        let face = cube.scx().unwrap().faces().next().unwrap().id();
+        for cause in [TraceError::Undecided { edge, boundary: edge }, TraceError::RegionUnproved { face }] {
+            let e = traced(cause);
+            assert_eq!(e.kind(), ErrorKind::Unsupported, "{e}");
+            let Refusal::Failed(words) = sort("fillet", false, &e) else { panic!("{e}: {:?}", sort("fillet", false, &e)) };
+            assert!(words.contains(cause.name()) && !words.contains("not supported") && !words.contains("ask 0"), "{words}");
+        }
+        use scx_blend::RollWhy;
+        for why in [RollWhy::Level { face }, RollWhy::WallFoot { edge }] {
+            assert!(roll_not_worked_out(&why) && !why.refuses(), "{why}");
+        }
+        assert!(!roll_not_worked_out(&RollWhy::NotLine { edge }));
     }
 
     /// A chamfer that can't run on past its edge's end (PF7133) is a refusal of the part's shape in
@@ -485,11 +681,11 @@ mod tests {
         let e = InsertError::StripLift { face, edge: an_edge() };
         let Refusal::Refused(words) = sort("chamfer", false, &e) else { panic!("{:?}", sort("chamfer", false, &e)) };
         assert!(words.starts_with("the chamfer can't be carried on past the end of this edge"), "{words}");
-        assert!(words.contains(e.name()) && !words.contains("unported"), "{words}");
+        assert!(words.contains(e.name()) && !words.contains("not supported"), "{words}");
     }
 
     /// Every refusal of an end's style and of a run-on (scx PF9234, decision 206) is worded for the
-    /// user, with its code, never as something unported; the settings are called what the window
+    /// user, with its code, never as something not supported yet; the settings are called what the window
     /// calls them.
     #[test]
     fn a_refused_end_says_why_in_plain_words() {
@@ -506,6 +702,10 @@ mod tests {
             (EndAtWhy::NotAnEnd, "nothing ends there"),
             (EndAtWhy::NoChoice(NoChoice::EndsOnFace), "does not go on past the end"),
             (EndAtWhy::NoChoice(NoChoice::SheetEdge), "the surface ends there"),
+            (EndAtWhy::NoChoice(NoChoice::EndsOnWall), "a wall ends the edge"),
+            (EndAtWhy::NoChoice(NoChoice::NotFollowed), "choose Stop at Edge's End there"),
+            (EndAtWhy::NoChoice(NoChoice::BehindUnread), "behind the wall there could not be read"),
+            (EndAtWhy::NoChoice(NoChoice::RiseNotFollowed), "the top rises beside that end"),
             (EndAtWhy::Unread(Box::new(unread)), "could not be read"),
             (EndAtWhy::RuleBefore(OldRule::NoEquivalent { nearest: EndStyle::Square }), "set this end too"),
         ] {
@@ -523,7 +723,10 @@ mod tests {
             (RunOnWhy::NotFlat, "read as flat"),
             (RunOnWhy::MeetsWall, "a wall or a boss"),
             (RunOnWhy::NoOuterSide, "no outer side"),
-            (RunOnWhy::NotCut, "could not be made"),
+            (RunOnWhy::NotCut, "give each picked edge a fillet of its own, or choose"),
+            (RunOnWhy::OverOpening, "make a fillet of its own for each of the two, or choose"),
+            (RunOnWhy::TakesOtherEnd, "give every end the same setting, or choose"),
+            (RunOnWhy::RiseNotCut, "the top rises beside the end"),
         ] {
             let e = InsertError::RunOn { edge, vertex, why };
             let Refusal::Refused(words) = sort("fillet", false, &e) else { panic!("{why:?}") };
@@ -545,7 +748,7 @@ mod tests {
         assert!(e.to_string().contains("(row PF3892)"), "scx writes the row into its message: {e}");
         let Refusal::Refused(words) = sort("fillet", false, &e) else { panic!("{:?}", sort("fillet", false, &e)) };
         assert!(words.contains("blend_kept_edge") && !words.contains("PF3892") && !words.contains("(row"), "{words}");
-        assert!(!words.contains("unported") && !words.contains("scx refuses"), "{words}");
+        assert!(!words.contains("not supported") && !words.contains("scx refuses"), "{words}");
         let stopped = InsertError::KeptEdge { chain: 0, cause: scx_blend::CreaseError::Stopped };
         assert_eq!(sort("fillet", false, &stopped), Refusal::Cancelled);
     }
@@ -557,19 +760,56 @@ mod tests {
     fn rounds_that_use_up_an_edge_or_touch_are_refused_in_plain_words() {
         let cube = crate::box_solid(solidcraft_values::Vec3::new(0.0, 0.0, 0.0), solidcraft_values::Vec3::new(1.0, 1.0, 1.0)).unwrap();
         let vertex = cube.scx().unwrap().vertices().next().unwrap().id();
+        let face = cube.scx().unwrap().faces().next().unwrap().id();
         let edge = an_edge();
         let at = scx_num::vector3d::Point3::new(1.0, 2.0, 3.5);
         for (what, e, says) in [
             ("fillet", InsertError::EdgeUsedUp { edge, cause: scx_blend::CreaseError::NoRound }, "leave that edge out"),
             ("fillet", InsertError::TouchLine { vertex, at }, "(1.000, 2.000, 3.500)"),
             ("chamfer", InsertError::RimPinch { edge, at }, "(1.000, 2.000, 3.500)"),
+            ("fillet", InsertError::FlatTouch { face, edges: [edge, edge] }, "just touch on the narrow flat face"),
+            ("fillet", InsertError::EndFaceCrossed { edge, wall: face }, "make the fillet before the other feature"),
+            ("chamfer", InsertError::IntoMaterial { edge, across: edge, face }, "make the chamfer before that wall or post is joined"),
         ] {
             let Refusal::Refused(words) = sort(what, false, &e) else { panic!("{:?}", sort(what, false, &e)) };
             assert!(words.contains(says) && words.contains(e.name()), "{words}");
-            assert!(!words.contains("(row") && !words.contains("unported"), "{words}");
+            assert!(!words.contains("(row") && !words.contains("not supported"), "{words}");
         }
         let stopped = InsertError::EdgeUsedUp { edge, cause: scx_blend::CreaseError::Stopped };
         assert_eq!(sort("fillet", false, &stopped), Refusal::Cancelled);
+    }
+
+    /// scx's refusals that stand for one of main's reasons of too little room give that reason, by their
+    /// type; a blend scx only calls too large gives none, and neither does one whose rail leaves its face.
+    /// A blend that runs into a wall or post beside its edge says that instead (decision 312).
+    #[test]
+    fn a_blend_that_takes_too_much_of_the_part_says_so_by_its_type() {
+        use crate::blend::{AS_WIDE_AS_A_FACE, CUTS_THE_PART, INTO_MATERIAL, NO_ROOM_REASONS, WALL_BESIDE_EDGE};
+        let cube = crate::box_solid(solidcraft_values::Vec3::new(0.0, 0.0, 0.0), solidcraft_values::Vec3::new(1.0, 1.0, 1.0)).unwrap();
+        let face = cube.scx().unwrap().faces().next().unwrap().id();
+        let (edge, at) = (an_edge(), Point3::new(1.0, 2.0, 3.5));
+        let words = |what: &str, e: &InsertError| match sort(what, false, e) {
+            Refusal::TooLarge { why, .. } | Refusal::Refused(why) | Refusal::Unsupported(why) => why,
+            other => panic!("{other:?}"),
+        };
+        let cone = InsertError::RimCone { edge, cause: scx_blend::RimConeError::RunsIntoMaterial { at } };
+        for (e, reason) in [
+            (InsertError::RimPinch { edge, at }, CUTS_THE_PART),
+            (InsertError::IntoMaterial { edge, across: edge, face }, WALL_BESIDE_EDGE),
+            (cone, INTO_MATERIAL),
+            (traced(TraceError::OffsetCollapses { edge, face, fits: 0.0 }), AS_WIDE_AS_A_FACE),
+            (traced(TraceError::OffsetCollapses { edge, face, fits: 2.0 }), AS_WIDE_AS_A_FACE),
+        ] {
+            for what in ["fillet", "chamfer"] {
+                let said = words(what, &e);
+                assert!(said.contains(reason) && !said.contains("(row"), "{what}: {said}");
+            }
+        }
+        let large = InsertError::TooLarge { edge, fits: 0.5, site: None };
+        for e in [large, traced(TraceError::BallFolds { edge, radius: 3.0, fits: Some(1.5) })] {
+            let said = words("fillet", &e);
+            assert!(NO_ROOM_REASONS.iter().all(|r| !said.contains(r)), "{said}");
+        }
     }
 
     /// A ball that folds over itself, scx naming the radius that fits, is too large and names
@@ -602,12 +842,18 @@ mod tests {
         }
     }
 
-    /// The size told is rounded down, never up, to four digits; the refusal keeps scx's own.
+    /// The size told is rounded down, never up, to six decimals; the refusal keeps scx's own.
     #[test]
     fn the_size_a_blend_builds_at_is_told_rounded_down() {
-        for (limit, told) in
-            [(2.960499, "2.96"), (6.388525, "6.388"), (3.0, "3"), (2.9999, "2.999"), (0.3, "0.3"), (11.996, "11.99"), (123.96, "123.9")]
-        {
+        for (limit, told) in [
+            (2.9604993, "2.960499"),
+            (10.0 / 3.0, "3.333333"),
+            (20.0 / 3.0, "6.666666"),
+            (3.0, "3"),
+            (2.9999999, "2.999999"),
+            (0.3, "0.3"),
+            (123.96, "123.96"),
+        ] {
             let e = InsertError::TooLarge { edge: an_edge(), fits: limit, site: None };
             let Refusal::TooLarge { why, largest } = sort("fillet", false, &e) else { panic!() };
             assert!(why.ends_with(&format!("it builds at a radius of {told} mm")), "{limit}: {why}");
@@ -615,10 +861,26 @@ mod tests {
         }
     }
 
+    /// A round whose ball is stuck beside a rounded corner is told both sizes that build: the smaller one,
+    /// which stays the one offered, and the corner's own radius.
+    #[test]
+    fn a_round_stuck_beside_a_rounded_corner_is_told_both_sizes() {
+        let cube = crate::box_solid(solidcraft_values::Vec3::new(0.0, 0.0, 0.0), solidcraft_values::Vec3::new(2.0, 2.0, 2.0)).unwrap();
+        let face = cube.scx().unwrap().faces().next().unwrap().id();
+        let too_large =
+            |fits: f64| InsertError::TooLarge { edge: an_edge(), fits, site: Some(scx_blend::FitSite { face, at: None, from: Some(3.0) }) };
+        let Refusal::TooLarge { why, largest } = sort("fillet", false, &too_large(45.8125 / 19.0)) else { panic!() };
+        assert!(why.ends_with("it builds at a radius of 2.411184 mm; at 3 mm, as large as the rounded corner beside it, it builds too"), "{why}");
+        assert_eq!((largest, crate::named_fit(&why)), (Some(45.8125 / 19.0), Some(2.411184)), "{why}");
+        let Refusal::TooLarge { why, largest } = sort("fillet", false, &too_large(0.0)) else { panic!() };
+        assert!(why.ends_with("; at 3 mm, as large as the rounded corner beside it, it builds too"), "{why}");
+        assert_eq!((largest, crate::named_fit(&why)), (None, None), "{why}");
+    }
+
     /// scx's plan row is kept out of the words a timeline shows for a failed blend (the feature's
     /// error and Copy details), and kept in the failure's code: a refusal scx writes "(row BL14g)"
-    /// into reads "unported (scx ScxRefuses): scx refuses the fillet (blend_crowded): ...", with
-    /// no row (round 24, from the BL16 user report).
+    /// into reads "not supported yet: this fillet: ... (blend_crowded)", with no row (round 24, from
+    /// the BL16 user report).
     #[test]
     fn the_timeline_error_of_a_refused_blend_has_no_row_code() {
         let cube = crate::box_solid(solidcraft_values::Vec3::new(0.0, 0.0, 0.0), solidcraft_values::Vec3::new(1.0, 1.0, 1.0)).unwrap();
@@ -628,6 +890,7 @@ mod tests {
         crate::failure::clear();
         let error = super::super::imp::refusal(cube.scx().unwrap(), "fillet", false, &e);
         let words = error.to_string();
+        assert!(words.starts_with("not supported yet: this fillet: "), "{words}");
         assert!(words.contains("blend_crowded") && words.contains("more than three edges"), "{words}");
         assert!(!words.contains("(row") && !words.contains("BL14g"), "no row code in the user's words: {words}");
         let code = crate::failure::code_for(&error).expect("the failure's code");

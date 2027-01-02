@@ -319,6 +319,7 @@ impl Walk<'_, '_> {
                                 mesh: None,
                                 copy_of: Some(original),
                                 sheet: u.record.sheet,
+                                own_form: None,
                             },
                             None => {
                                 self.first.insert(i, at);

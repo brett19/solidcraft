@@ -9,7 +9,8 @@
 //! that cannot be read becomes a warning.
 
 use solidcraft_math::det::DetMath;
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -121,6 +122,10 @@ struct De {
     lines: usize,
     form: i64,
     label: String,
+    /// Status number, digits 1 and 2: the entity is blanked, hidden in the system that wrote it.
+    blank: bool,
+    /// Status number, digits 7 and 8: 1 leaves an entity's status to each of its members.
+    hierarchy: i64,
 }
 
 /// The parsed file: directory entries (by DE sequence number) and their parameter tokens.
@@ -306,6 +311,8 @@ fn parse(bytes: &[u8], decode: &dyn Fn(&[u8]) -> String) -> R<Iges> {
     for (k, pair) in d_lines.chunks(2).enumerate() {
         let [a, b] = pair else { break };
         let number = |card: &[u8], i: usize| std::str::from_utf8(&card[i * 8..i * 8 + 8]).ok().and_then(int).unwrap_or(0);
+        // The status number: four numbers of two digits (columns 65 to 72 of the first line).
+        let status = |i: usize| std::str::from_utf8(&a[64 + 2 * i..66 + 2 * i]).ok().and_then(int).unwrap_or(0);
         let de = De {
             typ: number(a, 0),
             pd: number(a, 1).max(0) as usize,
@@ -314,6 +321,8 @@ fn parse(bytes: &[u8], decode: &dyn Fn(&[u8]) -> String) -> R<Iges> {
             lines: number(b, 3).clamp(0, 1_000_000) as usize,
             form: number(b, 4),
             label: decode(b[56..64].trim_ascii()),
+            blank: status(0) == 1,
+            hierarchy: status(3),
         };
         des.insert(2 * k + 1, de);
     }
@@ -551,6 +560,47 @@ impl Nurbs {
     }
 }
 
+/// How far a start or end value may lie from a knot, as a fraction of the spline's range, and
+/// still be that knot: files write them rounded, some to seven digits.
+const RANGE_ROUNDING: f64 = 1e-7;
+
+/// What the start and end values of a B-spline name of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Used {
+    Whole,
+    Part(f64, f64),
+    /// No part of it: a value is missing or outside the range, or they do not increase.
+    Unclear,
+}
+
+/// The part of a B-spline over `knots`, of the range `(lo, hi)`, that its start and end values
+/// `given` name. A value a rounding away from a knot is that knot, so a cut leaves no sliver.
+fn used_part(knots: &[f64], (lo, hi): (f64, f64), given: [Option<f64>; 2]) -> Used {
+    let near = RANGE_ROUNDING * (hi - lo);
+    let at = |t: f64| {
+        let knots = knots.iter().copied().filter(|k| (lo..=hi).contains(k) && (k - t).abs() <= near);
+        knots.min_by(|x, y| (x - t).abs().total_cmp(&(y - t).abs())).unwrap_or(t)
+    };
+    let [Some(a), Some(b)] = given.map(|t| t.map(at)) else { return Used::Unclear };
+    if !(lo <= a && a < b && b <= hi) {
+        Used::Unclear
+    } else if a == lo && b == hi {
+        Used::Whole
+    } else {
+        Used::Part(a, b)
+    }
+}
+
+/// The piece of a B-spline from `a` to `b` of its range, cut exactly by scx
+/// ([`scx_nurbs::NurbsCurve::trimmed`]) in homogeneous coordinates: a clamped B-spline with the
+/// same points at the same parameters.
+fn cut_to(nb: &Nurbs, a: f64, b: f64) -> Option<Nurbs> {
+    let knots = scx_nurbs::KnotVector::new(nb.deg, nb.knots.clone()).ok()?;
+    let whole = scx_nurbs::NurbsCurve::<4>::new(knots, nb.pts.clone(), None).ok()?;
+    let part = whole.trimmed(scx_num::extent1d::Extent1d::new(a, b)?).and_then(|c| c.clamped()).ok()?;
+    part.points().iter().all(|h| h[3] > 0.0).then(|| Nurbs { deg: nb.deg, knots: part.knots().to_vec(), pts: part.points().to_vec() })
+}
+
 /// A B-spline surface's control net: `pts[i][j]` and `weights[i][j]`, `i` along u.
 struct Net {
     m1: usize,
@@ -587,6 +637,24 @@ impl Net {
         let n = self.pts.first()?.len();
         let column = (0..n).map(|j| self.row(j)?.eval_h(u)).collect::<Option<Vec<_>>>()?;
         Nurbs { deg: self.m2, knots: self.t_knots.clone(), pts: column }.eval(v)
+    }
+    /// The piece over `u` by `v` of its range, cut exactly by scx ([`cut_to`]): a clamped surface
+    /// with the same points at the same parameters.
+    fn piece(&self, u: (f64, f64), v: (f64, f64)) -> Option<Net> {
+        let width = self.pts.first().map_or(0, Vec::len);
+        let across = (0..width).map(|j| cut_to(&self.row(j)?, u.0, u.1)).collect::<Option<Vec<_>>>()?;
+        let s_knots = across.first()?.knots.clone();
+        let count = across.first()?.pts.len();
+        let along = (0..count)
+            .map(|i| {
+                let pts = across.iter().map(|row| row.pts.get(i).copied()).collect::<Option<Vec<_>>>()?;
+                cut_to(&Nurbs { deg: self.m2, knots: self.t_knots.clone(), pts }, v.0, v.1)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let t_knots = along.first()?.knots.clone();
+        let pts = along.iter().map(|row| row.pts.iter().map(|h| [h[0] / h[3], h[1] / h[3], h[2] / h[3]]).collect()).collect();
+        let weights = along.iter().map(|row| row.pts.iter().map(|h| h[3]).collect()).collect();
+        Some(Net { m1: self.m1, m2: self.m2, s_knots, t_knots, pts, weights })
     }
     /// The ruled surface `(1 - v) a(u) + v b(u)`, `u` the same fraction of each curve's range: the
     /// two curves made compatible exactly (`scx_nurbs::CompatibleCurves::from_curves`) are the net's
@@ -661,6 +729,10 @@ struct Tr<'a> {
     composites: Vec<i64>,
     /// The B-splines of segments ([`Shape::Spline`]).
     splines: Vec<Nurbs>,
+    /// Read B-spline curves whole: while an edge of a B-rep is read, which its vertices bound.
+    whole: bool,
+    /// The B-splines (126, 128) that could not be cut to their start and end values.
+    unclear: RefCell<BTreeSet<i64>>,
 }
 
 fn xf_key(x: &Xf) -> [u64; 12] {
@@ -903,6 +975,7 @@ impl<'a> Tr<'a> {
     fn nurbs_curve(&self, seq: i64, x: &Xf) -> R<Nurbs> {
         self.nurbs_curve_in(seq, x, self.f.unit)
     }
+    /// A B-spline curve (126), as the part of it between its start and end values.
     fn nurbs_curve_in(&self, seq: i64, x: &Xf, unit: f64) -> R<Nurbs> {
         /// Knot spans shorter than this are moved onto (0, 1).
         const MIN_KNOT_SPAN: f64 = 1e-4;
@@ -936,6 +1009,16 @@ impl<'a> Tr<'a> {
         if !(b > a) {
             return Err(format!("entity {seq}: empty parameter range"));
         }
+        if !self.whole {
+            let end = base_p + 3 * (k + 1);
+            let part = match used_part(&nb.knots, (a, b), [end, end + 1].map(|i| self.n(seq, i).ok())) {
+                Used::Whole => None,
+                Used::Part(a, b) => cut_to(&nb, a, b).or_else(|| self.note_unclear(seq)),
+                Used::Unclear => self.note_unclear(seq),
+            };
+            nb = part.unwrap_or(nb);
+        }
+        let (a, b) = nb.range();
         // Some exporters write a curve over a knot span of 1e-7 or less. The STEP side reads a
         // span that small as a single value and refused the curve, losing the faces it bounds.
         // Moving and scaling the knots onto (0, 1) leaves the curve's shape as it is; nothing
@@ -947,6 +1030,12 @@ impl<'a> Tr<'a> {
             }
         }
         Ok(nb)
+    }
+
+    /// Remember that B-spline `seq` is read whole for want of a usable part of it.
+    fn note_unclear<T>(&self, seq: i64) -> Option<T> {
+        self.unclear.borrow_mut().insert(seq);
+        None
     }
 
     fn knot_text(knots: &[f64]) -> (String, String) {
@@ -1215,8 +1304,8 @@ impl<'a> Tr<'a> {
             110 => made(1, vec![0.0, 0.0, 1.0, 1.0], vec![cx.point(self.pt(c, 1)?), cx.point(self.pt(c, 4)?)], None),
             126 => {
                 let nb = self.nurbs_curve(c, &cx)?;
-                // The curve is V(0)..V(1) of its knot range (§4.23); a part of it is not cut
-                // here, so it is refused rather than read whole.
+                // The curve is V(0)..V(1) of its knot range (§4.23); a curve that is
+                // only a part of it is refused here.
                 let (k, m) = (self.i(c, 1)?, self.i(c, 2)?);
                 let ends = (|| {
                     let (k, m) = (usize::try_from(k).ok()?, usize::try_from(m).ok()?);
@@ -1238,6 +1327,23 @@ impl<'a> Tr<'a> {
             }
             t => Err(format!("entity {seq}: a ruled surface's curve of type {t} is not read yet")),
         }
+    }
+
+    /// The part of the B-spline surface `net` (entity `seq`) between its start and end values;
+    /// `None` when that is the whole of it.
+    fn used_net(&self, seq: i64, net: &Net) -> Option<Net> {
+        let count: usize = net.pts.iter().map(Vec::len).sum();
+        let end = 10 + net.s_knots.len() + net.t_knots.len() + 4 * count;
+        let (u_range, v_range) = (net.u_range(), net.v_range());
+        let given = |i: usize| [end + i, end + i + 1].map(|i| self.n(seq, i).ok());
+        let part = match (used_part(&net.s_knots, u_range, given(0)), used_part(&net.t_knots, v_range, given(2))) {
+            (Used::Whole, Used::Whole) => return None,
+            (Used::Unclear, _) | (_, Used::Unclear) => None,
+            (Used::Part(a, b), Used::Whole) => net.piece((a, b), v_range),
+            (Used::Whole, Used::Part(a, b)) => net.piece(u_range, (a, b)),
+            (Used::Part(a, b), Used::Part(c, d)) => net.piece((a, b), (c, d)),
+        };
+        part.or_else(|| self.note_unclear(seq))
     }
 
     /// The control net written as a STEP B-spline surface.
@@ -1320,14 +1426,21 @@ impl<'a> Tr<'a> {
         *s
     }
 
-    /// The natural boundary of a B-spline (128) or ruled (118) surface (its four edge curves),
-    /// for trimmed surfaces with no outer curve and for untrimmed ones.
-    fn natural_boundary(&mut self, seq: i64, xf: &Xf) -> R<Vec<Seg>> {
+    /// A B-spline (128) or ruled (118) surface with no trim curves of its own, and its natural
+    /// boundary (its four edge curves): a B-spline as the part of it between its start and end
+    /// values, a ruled surface whole, as it has none.
+    fn untrimmed(&mut self, seq: i64, xf: &Xf) -> R<(u64, Vec<Seg>)> {
         let typ = self.de(seq)?.typ;
         if typ != 128 && typ != 118 {
+            self.surface(seq, xf)?;
             return Err(format!("entity {seq}: an untrimmed {typ} surface has no boundary"));
         }
-        let net = self.net(seq, xf)?;
+        let whole = self.net(seq, xf)?;
+        let part = if typ == 128 { self.used_net(seq, &whole) } else { None };
+        let (surface, net) = match part {
+            Some(part) => (self.write_net(&part), part),
+            None => (self.surface(seq, xf)?, whole),
+        };
         let (k1, k2) = (net.pts.len().saturating_sub(1), net.pts.first().map_or(0, |r| r.len().saturating_sub(1)));
         // Clamped knot vectors: the boundary rows are the boundary curves.
         let row = |j: usize| -> R<Nurbs> { net.row(j).ok_or_else(|| "boundary cannot be evaluated".into()) };
@@ -1347,7 +1460,7 @@ impl<'a> Tr<'a> {
             self.splines.push(nb.clone());
             out.push(if rev { seg.reversed() } else { seg });
         }
-        Ok(out)
+        Ok((surface, out))
     }
 }
 
@@ -1369,6 +1482,8 @@ struct FaceB {
     color: Option<[f32; 3]>,
     /// The name of the surface it was read from, when it is a surface of its own (#30372).
     name: Option<String>,
+    /// The surface it was read from is a surface of its own that the file hides.
+    hidden: bool,
 }
 
 struct Sewer {
@@ -1606,6 +1721,8 @@ fn translate(bytes: &[u8], decode: &dyn Fn(&[u8]) -> String) -> std::result::Res
         curve_work: 0,
         composites: Vec::new(),
         splines: Vec::new(),
+        whole: false,
+        unclear: RefCell::default(),
     };
     // Header: units and context.
     let mm = t.o.add("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))");
@@ -1660,6 +1777,7 @@ fn translate(bytes: &[u8], decode: &dyn Fn(&[u8]) -> String) -> std::result::Res
     }
     assembly.write(&mut t, &seqs, &solids, &mut styles, ctx)?;
     note_free_wireframe(&mut t, &seqs);
+    note_unclear_parts(&mut t);
     for (item, c) in styles {
         let rgb = t.o.add(format!("COLOUR_RGB('',{},{},{})", r(c[0] as f64), r(c[1] as f64), r(c[2] as f64)));
         let fasc = t.o.add(format!("FILL_AREA_STYLE_COLOUR('',#{rgb})"));
@@ -1681,6 +1799,16 @@ fn translate(bytes: &[u8], decode: &dyn Fn(&[u8]) -> String) -> std::result::Res
     }
     s.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
     Ok((s, t.warnings))
+}
+
+/// Says which B-splines were read whole because their start and end values name no part of them,
+/// or scx refused the cut: one line for the whole file, kept past the cap on warnings.
+fn note_unclear_parts(t: &mut Tr) {
+    let unclear = t.unclear.take();
+    let Some(first) = unclear.first().and_then(|s| usize::try_from(*s).ok()) else { return };
+    let (count, whose) = if unclear.len() == 1 { ("1 B-spline".into(), "its") } else { (format!("{} B-splines", unclear.len()), "their") };
+    let note = format!("{count} could not be cut to {whose} start and end values and came in whole (the first is {})", t.describe(first));
+    t.warnings.push(note);
 }
 
 /// Says what the file holds that this reader has no use for: curves, points and annotations that
@@ -1728,7 +1856,8 @@ fn note_free_wireframe(t: &mut Tr, seqs: &[usize]) {
     t.warnings.push(note);
 }
 
-/// Sew surfaces within their owning group, keeping different parts separate.
+/// Sew surfaces within their owning group, keeping different parts separate: each body made, and
+/// whether the file hides all its surfaces.
 fn sew_surfaces(
     t: &mut Tr,
     seqs: impl Iterator<Item = usize>,
@@ -1736,7 +1865,7 @@ fn sew_surfaces(
     styles: &mut Vec<(u64, [f32; 3])>,
     faces: &mut Vec<FaceB>,
     sw: &mut Sewer,
-) -> R<Vec<u64>> {
+) -> R<Vec<(u64, bool)>> {
     faces.clear();
     sw.verts.clear();
     sw.grid.clear();
@@ -1773,12 +1902,14 @@ fn sew_surfaces(
             None if k == 0 => group.clone(),
             None => format!("{group} {}", k + 1),
         };
-        items.push(if closed {
+        let hidden = piece.iter().all(|f| f.hidden);
+        let item = if closed {
             t.o.add(format!("MANIFOLD_SOLID_BREP('{name}',#{shell})"))
         } else {
             t.warn("the surfaces do not close into a solid: imported as an open body");
             t.o.add(format!("SHELL_BASED_SURFACE_MODEL('{name}',(#{shell}))"))
-        });
+        };
+        items.push((item, hidden));
     }
     Ok(items)
 }
@@ -1825,6 +1956,8 @@ struct Draft {
     color: Option<[f32; 3]>,
     /// The surface entity's name, or else its underlying surface's ([`assembly::entity_name`]).
     name: Option<String>,
+    /// The file hides the surface entity.
+    hidden: bool,
 }
 
 /// Gaps between the pieces of a trim loop wider than this (mm) are left open: past it, the ends
@@ -1921,7 +2054,7 @@ fn sew(t: &mut Tr, sw: &mut Sewer, faces: Vec<Draft>) -> Vec<FaceB> {
                         .collect()
                 })
                 .collect();
-            FaceB { surface: f.surface, sense: true, loops, color: f.color, name: f.name }
+            FaceB { surface: f.surface, sense: true, loops, color: f.color, name: f.name, hidden: f.hidden }
         })
         .collect()
 }
@@ -1937,11 +2070,12 @@ fn trimmed(t: &mut Tr, tol: f64, seq: i64) -> R<Draft> {
     match de.typ {
         144 => {
             let surf_seq = t.i(seq, 1)?;
-            let surface = t.surface(surf_seq, &xf)?;
             let n1 = t.i(seq, 2)?;
             let n2 = t.i(seq, 3)?.clamp(0, MAX_LIST as i64) as usize;
             let mut loops = Vec::new();
-            let outer = if n1 == 0 { t.natural_boundary(surf_seq, &xf)? } else { cos_curve(t, t.i(seq, 4)?, &xf, surf_seq)? };
+            // Trim curves bound the face, whatever part of the surface its own values name.
+            let (surface, outer) =
+                if n1 == 0 { t.untrimmed(surf_seq, &xf)? } else { (t.surface(surf_seq, &xf)?, cos_curve(t, t.i(seq, 4)?, &xf, surf_seq)?) };
             loops.push(loop_of(outer));
             for k in 0..n2 {
                 let segs = cos_curve(t, t.i(seq, 5 + k)?, &xf, surf_seq)?;
@@ -1951,7 +2085,7 @@ fn trimmed(t: &mut Tr, tol: f64, seq: i64) -> R<Draft> {
             if loops.is_empty() {
                 return Err("no boundary".into());
             }
-            Ok(Draft { surface, loops, color, name: named(seq).or_else(|| named(surf_seq)) })
+            Ok(Draft { surface, loops, color, name: named(seq).or_else(|| named(surf_seq)), hidden: de.blank })
         }
         143 => {
             let surf_seq = t.i(seq, 2)?;
@@ -1967,13 +2101,12 @@ fn trimmed(t: &mut Tr, tol: f64, seq: i64) -> R<Draft> {
             if loops.is_empty() {
                 return Err("no boundary".into());
             }
-            Ok(Draft { surface, loops, color, name: named(seq).or_else(|| named(surf_seq)) })
+            Ok(Draft { surface, loops, color, name: named(seq).or_else(|| named(surf_seq)), hidden: de.blank })
         }
         _ => {
-            let surface = t.surface(seq, &Xf::ID)?;
-            let outer = t.natural_boundary(seq, &Xf::ID)?;
+            let (surface, outer) = t.untrimmed(seq, &Xf::ID)?;
             let l = loop_of(outer);
-            Ok(Draft { surface, loops: vec![l], color, name: named(seq) })
+            Ok(Draft { surface, loops: vec![l], color, name: named(seq), hidden: de.blank })
         }
     }
 }
@@ -1987,6 +2120,11 @@ fn trimmed(t: &mut Tr, tol: f64, seq: i64) -> R<Draft> {
 /// reversed, so the loop does not close and the face is lost. The pieces are turned to run on,
 /// starting where S(B) starts (the end of the first piece there), so the loop also keeps the
 /// sense the file gives it (outer loop and holes the opposite ways round).
+///
+/// Other exporters list the pieces of both curves from the loop's last to its first, each still
+/// running the way of the loop. Turning them can't mend that: a full circle, whose ends are one
+/// point, shows no side to turn it to. So where the turned pieces don't join and the pieces as
+/// written join when the list is read from its end, the list is read from its end.
 fn cos_curve(t: &mut Tr, seq: i64, xf: &Xf, surface: i64) -> R<Vec<Seg>> {
     let de = t.de(seq)?;
     if de.typ != 142 {
@@ -2000,7 +2138,20 @@ fn cos_curve(t: &mut Tr, seq: i64, xf: &Xf, surface: i64) -> R<Vec<Seg>> {
     let segs = t.curve(c, &x, 0)?;
     let b = t.i(seq, 3).unwrap_or(0);
     let start = if b > 0 { t.param_start(b, 0).and_then(|p| t.surface_point(surface, xf, p[0], p[1])).ok() } else { None };
-    Ok(head_to_tail(segs, start, t.tol))
+    let turned = head_to_tail(segs.clone(), start, t.tol);
+    if !runs_round(&turned, t.tol) {
+        let from_the_end: Vec<Seg> = segs.into_iter().rev().collect();
+        if runs_round(&from_the_end, t.tol) {
+            return Ok(from_the_end);
+        }
+    }
+    Ok(turned)
+}
+
+/// Whether each piece ends where the next one starts, and the last where the first starts,
+/// within `tol`.
+fn runs_round(segs: &[Seg], tol: f64) -> bool {
+    segs.iter().zip(segs.iter().cycle().skip(1)).all(|(s, next)| solidcraft_math::loop_flatten::within(s.b.into(), next.a.into(), tol))
 }
 
 /// Pieces of a composite curve turned so that each starts where the one before ends, the first
@@ -2196,7 +2347,7 @@ fn brep_face(t: &mut Tr, sw: &mut Sewer, done: &mut HashMap<(i64, i64), (usize, 
     if loops.is_empty() {
         return Err("no loops".into());
     }
-    Ok(FaceB { surface, sense: true, loops, color: color_of(t, seq), name: None })
+    Ok(FaceB { surface, sense: true, loops, color: color_of(t, seq), name: None, hidden: false })
 }
 
 /// Edge `ndx` (1-based) of an edge list (504) as a sewn edge.
@@ -2229,7 +2380,11 @@ fn brep_edge(t: &mut Tr, sw: &mut Sewer, list: i64, ndx: i64, xf: &Xf) -> R<(usi
     };
     let a = vertex(t, t.i(list, base + 1)?, t.i(list, base + 2)?)?;
     let b = vertex(t, t.i(list, base + 3)?, t.i(list, base + 4)?)?;
-    let segs = t.curve(curve, xf, 0)?;
+    // The vertices bound the edge, on a curve that may run past them: it is read whole.
+    t.whole = true;
+    let segs = t.curve(curve, xf, 0);
+    t.whole = false;
+    let segs = segs?;
     let [s] = segs.as_slice() else { return Err("composite edge curves are not read".into()) };
     // The edge runs from its start vertex to its end vertex; the curve may run the other way.
     let along = norm(sub(s.a, a)) + norm(sub(s.b, b)) <= norm(sub(s.a, b)) + norm(sub(s.b, a));

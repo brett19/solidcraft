@@ -20,49 +20,7 @@ use solidcraft_values::{MAX_BEZIER_CTRL, MAX_BEZIER_DEGREE, Plane, Region2, Vec3
 use crate::body::Body;
 use crate::{KernelError, PathSeg, Result, SweepControl};
 
-/// The point `t` of the way along polyline `line` (0 its first point, 1 its last), by length; `None`
-/// for a line of no length. A drawing leader's end on an edge (#22195).
-pub fn polyline_point_at(line: &[Vec3], t: f64) -> Option<Vec3> {
-    let total: f64 = line.windows(2).map(|w| w[0].dist(w[1])).sum();
-    if !(total > 0.0 && t.is_finite()) {
-        return None;
-    }
-    let goal = total * t.clamp(0.0, 1.0);
-    let mut acc = 0.0;
-    for w in line.windows(2) {
-        let l = w[0].dist(w[1]);
-        if l > 0.0 && acc + l >= goal {
-            return Some(w[0] + (w[1] - w[0]) * ((goal - acc) / l));
-        }
-        acc += l;
-    }
-    line.last().copied()
-}
-
-/// How far along polyline `line` its point nearest `at` lies, as a part of its length (0 to 1);
-/// `None` when the polyline has no length. A drawing leader picked on an edge keeps this fraction
-/// so it follows the edge when the model changes (#22195).
-pub fn polyline_fraction_at(line: &[Vec3], at: Vec3) -> Option<f64> {
-    let total: f64 = line.windows(2).map(|w| w[0].dist(w[1])).sum();
-    if !(total > 0.0) {
-        return None;
-    }
-    let (mut acc, mut best) = (0.0, None::<(f64, f64)>);
-    for w in line.windows(2) {
-        let (a, d) = (w[0], w[1] - w[0]);
-        let l = a.dist(w[1]);
-        if l > 0.0 {
-            // How far along the segment the pick's foot is.
-            let s = (crate::affine::distance_along(a.into(), d.into(), at.into()) / (l * l)).clamp(0.0, 1.0);
-            let gap = (a + d * s).dist(at);
-            if best.is_none_or(|(g, _)| gap < g) {
-                best = Some((gap, (acc + s * l) / total));
-            }
-        }
-        acc += l;
-    }
-    best.map(|(_, f)| f.clamp(0.0, 1.0))
-}
+pub use solidcraft_math::polyline::{polyline_fraction_at, polyline_point_at};
 
 /// One curve of a [`PointPath`], in the path's direction of travel.
 #[derive(Clone, Debug, PartialEq)]
@@ -431,39 +389,126 @@ pub fn project_onto_face(
     segs: &[solidcraft_values::Seg2],
     direction: Vec3,
 ) -> Result<Vec<(Curve, [f64; 2])>> {
-    pieces_on_face(body, face_at, plane, segs, direction)?.ok_or_else(|| KernelError::Invalid("curve projection: no curve on the face".into()))
+    let path: Vec<PathSeg> = segs.iter().map(|s| PathSeg::of_sketch(plane, s)).collect();
+    project_path_onto_face(body, face_at, &path, direction)
 }
 
-/// [`project_onto_face`]; `None` where no curve falls on the face.
-fn pieces_on_face(
-    body: &Body,
-    face_at: Vec3,
-    plane: &Plane,
-    segs: &[solidcraft_values::Seg2],
-    direction: Vec3,
-) -> Result<Option<Vec<(Curve, [f64; 2])>>> {
-    if !(face_at.is_finite() && direction.is_finite() && direction.len() > 1e-12) || segs.is_empty() || segs.len() > 4096 {
-        return Err(KernelError::Invalid("curve projection: a point, a direction and 1…4096 curves".into()));
+/// The path spans `path` (pieces of sketch curves, or curves in space such as a 3D sketch's)
+/// projected along `direction` onto the face of `body` at `face_at`, as [`project_onto_face`].
+pub fn project_path_onto_face(body: &Body, face_at: Vec3, path: &[PathSeg], direction: Vec3) -> Result<Vec<(Curve, [f64; 2])>> {
+    pieces_on_face(body, face_at, path, direction)?.ok_or_else(|| KernelError::Invalid("curve projection: no curve on the face".into()))
+}
+
+/// How near a point must lie to a face of a body `size` across to pick it.
+fn pick_reach(size: f64) -> f64 {
+    size * 1e-3 + 1e-6
+}
+
+/// The face of `body` nearest `at`, within [`pick_reach`].
+fn picked_face(body: &Body, at: Vec3, what: &str) -> Result<scx_brep::FaceId> {
+    let near = body.nearest_face_measured(at)?.filter(|(away, _)| *away <= pick_reach(body.size().max(1e-9)));
+    let (_, face) = near.ok_or_else(|| KernelError::Invalid(format!("{what}: no face of the body at the point")))?;
+    body.face_id(face)
+}
+
+/// [`project_path_onto_face`]; `None` where no curve falls on the face.
+fn pieces_on_face(body: &Body, face_at: Vec3, path: &[PathSeg], direction: Vec3) -> Result<Option<Vec<(Curve, [f64; 2])>>> {
+    let bad = || KernelError::Invalid("curve projection: a point, a direction and 1…4096 curves".into());
+    if !(face_at.is_finite() && direction.is_finite() && direction.len() > 1e-12) || path.is_empty() || path.len() > 4096 {
+        return Err(bad());
     }
-    let p = |v: Vec3| scx_num::vector3d::Point3::new(v.x, v.y, v.z);
-    let d = |v: Vec3| scx_num::vector3d::Vec3::new(v.x, v.y, v.z);
-    let n = plane.x.cross(plane.y);
-    let frame = scx_num::frame::Frame::new(p(plane.origin), d(n), d(plane.x))
-        .ok_or_else(|| KernelError::Invalid("curve projection: the sketch plane".into()))?;
-    let segments = segs.iter().map(crate::scx::ops::sweeps::segment).collect::<Result<Vec<_>>>()?;
+    let along = scx_num::vector3d::Vec3::new(direction.x, direction.y, direction.z).normalized().ok_or_else(bad)?;
+    let curves = path.iter().map(exact_span).collect::<Result<Vec<_>>>()?;
     let brep = body.scx()?;
-    let projection = crate::scx::with_cx(|cx| {
+    let face = picked_face(body, face_at, "curve projection")?;
+    // A millionth of the body's size, as the pin's curve tolerance.
+    let within = scx_num::units::Length::from_mm((body.size() * 1e-6).max(1e-6));
+    let made = crate::scx::with_cx(|cx| {
         let mut budget = cx.budget();
-        let made = scx_paths::project_onto_face(brep, p(face_at), &frame, &segments, d(direction), &mut budget, cx.stop);
+        let made = curves
+            .iter()
+            .map(|(c, over)| scx_bodyq::project_curve_onto_body(brep, Some(&[face]), c, *over, along, within, &mut budget, cx.stop))
+            .collect::<std::result::Result<Vec<_>, _>>();
         cx.scratch.note_charged(budget.used());
         made
-    });
-    match projection {
-        Ok(p) => Ok(Some(p.pieces.into_iter().map(|o| (o.curve, [o.extent.min(), o.extent.max()])).collect())),
-        Err(scx_paths::ProjectCause::Empty) => Ok(None),
-        Err(scx_paths::ProjectCause::NoFace) => Err(KernelError::Invalid("curve projection: no face of the body at the point".into())),
-        Err(e) => Err(KernelError::Failed(format!("curve projection: {e:?}"))),
+    })
+    .map_err(|e| KernelError::from(crate::scx::told::told("curve projection", e.kind(), e)))?;
+    let pieces: Vec<_> = made.into_iter().flatten().map(|o| (o.curve, [o.extent.min(), o.extent.max()])).collect();
+    Ok((!pieces.is_empty()).then_some(pieces))
+}
+
+/// A path span as its exact curve, over its interval.
+fn exact_span(s: &PathSeg) -> Result<(Curve, scx_num::extent1d::Extent1d)> {
+    let (curve, [a, b]) = crate::scx::ops::sweeps::path_curve(s)?;
+    let over = scx_num::extent1d::Extent1d::new(a, b).filter(|_| a < b);
+    Ok((curve, over.ok_or_else(|| KernelError::Invalid("curve projection: a curve with no length".into()))?))
+}
+
+/// The path spans `path` dropped onto the face of `body` at `face_at` along the face's own
+/// normal: each point goes to its foot on the face's surface (its nearest point there), each curve
+/// on its interval. The whole surface counts, the face's edges aside. scx gives the drop in closed
+/// form (`scx_surface::drop_curve`), fitted (`fit_drop`), or on a free-form surface followed step by
+/// step (`trace_drop`).
+///
+/// # Errors
+/// Where the curve runs off a free-form surface's own edge, or meets a place with no single nearest
+/// point (a cylinder's axis, a sphere's centre): the drop would lack a part.
+pub fn drop_path_onto_face(body: &Body, face_at: Vec3, path: &[PathSeg]) -> Result<Vec<(Curve, [f64; 2])>> {
+    use scx_surface::{DropFitError, ProjectError};
+    const WHAT: &str = "curve drop along the face's normal";
+    if !face_at.is_finite() || path.is_empty() || path.len() > 4096 {
+        return Err(KernelError::Invalid(format!("{WHAT}: a point and 1…4096 curves")));
     }
+    let incomplete = || {
+        KernelError::Invalid(
+            "the curve could not be dropped whole along the face's normal: a part of it would be missing; project it along a direction, or split the curve"
+                .into(),
+        )
+    };
+    let curves = path.iter().map(exact_span).collect::<Result<Vec<_>>>()?;
+    let brep = body.scx()?;
+    let id = picked_face(body, face_at, WHAT)?;
+    let surface = brep.face(id).ok_or_else(|| KernelError::Invalid(format!("{WHAT}: no face of the body at the point")))?.surface().clone();
+    let mut out = Vec::new();
+    for (curve, over) in curves {
+        let pieces = crate::scx::with_cx(|cx| {
+            let res = brep.resolution();
+            let closed = match scx_surface::drop_curve(&curve, over, &surface, res) {
+                Err(ProjectError::NeedsFitter { .. }) => None,
+                // (one point of the surface is no curve of it)
+                Err(ProjectError::Flattened | ProjectError::OnAxis) => return Err(incomplete()),
+                Err(e) => return Err(crate::scx::told::told(WHAT, e.kind(), e).into()),
+                Ok(pieces) => Some(pieces),
+            };
+            if let Some(pieces) = closed {
+                return Ok(pieces);
+            }
+            let mut budget = cx.budget();
+            let fitted = match scx_surface::fit_drop(&curve, over, &surface, res, cx.settings.proofs, &mut budget, cx.stop) {
+                Ok((piece, _)) => Ok(vec![piece]),
+                Err(DropFitError::NoFitter { .. }) => {
+                    scx_surface::trace_drop(&curve, over, &surface, res, &mut budget, cx.stop).map(|(pieces, _)| pieces)
+                }
+                Err(e) => Err(e),
+            };
+            cx.scratch.note_charged(budget.used());
+            fitted.map_err(|e| match e {
+                DropFitError::NoSingleFoot | DropFitError::NotTraced => incomplete(),
+                DropFitError::Fit(scx_nurbs::fit::FitError::Stopped(_)) => KernelError::Stopped(WHAT.into()),
+                e => KernelError::Failed(format!("{WHAT}: {e:?}")),
+            })
+        })?;
+        // What the pieces came from adds up to the whole curve, or a part of it ran off.
+        let covered: f64 = pieces.iter().map(|p| p.from.length()).sum();
+        if covered < over.length() * (1.0 - 1e-9) {
+            return Err(KernelError::Invalid(
+                "the curve dropped along the face's normal runs off the face's edge; project it along a direction, or pick a face it lies over"
+                    .into(),
+            ));
+        }
+        out.extend(pieces.into_iter().map(|p| (p.curve, [p.extent.min(), p.extent.max()])));
+    }
+    Ok(out)
 }
 
 /// The parameters inside `interval` where `curve` (a curve [`project_onto_face`] made), seen along
@@ -575,33 +620,28 @@ pub struct PastFace {
     pub cut: bool,
 }
 
-/// [`project_onto_face`] with each piece on the face continued past the face's edges on the
+/// [`project_path_onto_face`] with each piece on the face continued past the face's edges on the
 /// face's surface extended, untrimmed, until the curve ends (main's #36065). On a flat face: each
 /// sketch curve that meets the face, projected onto the face's whole plane. On a curved face, a
 /// projection that passes no edge is whole as it is ([`whole_on_face`]); scx has no continuation there
 /// for one that does (PF9937), which is refused by name.
-pub fn project_past_face(body: &Body, face_at: Vec3, plane: &Plane, segs: &[solidcraft_values::Seg2], direction: Vec3) -> Result<Vec<PastFace>> {
+pub fn project_past_face(body: &Body, face_at: Vec3, path: &[PathSeg], direction: Vec3) -> Result<Vec<PastFace>> {
     let bad = || KernelError::Invalid("curve projection: a point, a direction and 1…4096 curves".into());
-    if !face_at.is_finite() || !direction.is_finite() || segs.is_empty() || segs.len() > 4096 {
+    if !face_at.is_finite() || !direction.is_finite() || path.is_empty() || path.len() > 4096 {
         return Err(bad());
     }
     let along = direction.normalized().ok_or_else(bad)?;
     let face = crate::surfaces::nearest_face(body, face_at)?;
     let Some(floor) = body.face_plane(face) else {
-        return whole_on_face(body, face_at, plane, segs, direction)?.ok_or_else(|| {
-            crate::scx::gaps::unported(
-                crate::scx::gaps::Gap::CurveSheetTools,
-                "continuing a projected curve past the edge of a face that is not flat",
-            )
-            .into()
-        });
+        return whole_on_face(body, face_at, path, direction)?
+            .ok_or_else(|| crate::scx::told::not_yet("continuing a projected curve past the edge of a face that is not flat").into());
     };
-    let on = segs.iter().map(|seg| pieces_on_face(body, face_at, plane, std::slice::from_ref(seg), direction)).collect::<Result<Vec<_>>>()?;
+    let on = path.iter().map(|seg| pieces_on_face(body, face_at, std::slice::from_ref(seg), direction)).collect::<Result<Vec<_>>>()?;
     // Segments that run on one into the next are one curve (a spline's spans): a span wholly past
     // the edge goes on from the one that met the face.
     let mut run = 0_usize;
     let mut runs = vec![0_usize];
-    for pair in segs.windows(2) {
+    for pair in path.windows(2) {
         if let [a, b] = pair {
             run += usize::from((b.start() - a.end()).len() > 1e-9);
         }
@@ -609,7 +649,7 @@ pub fn project_past_face(body: &Body, face_at: Vec3, plane: &Plane, segs: &[soli
     }
     let met: std::collections::BTreeSet<usize> = runs.iter().zip(&on).filter(|(_, o)| o.is_some()).map(|(r, _)| *r).collect();
     let mut out = Vec::new();
-    for ((seg, on_face), run) in segs.iter().zip(on).zip(&runs) {
+    for ((seg, on_face), run) in path.iter().zip(on).zip(&runs) {
         let one = std::slice::from_ref(seg);
         // A curve that misses the face has nothing to continue; the others may not miss it.
         let on_face = match on_face {
@@ -618,17 +658,16 @@ pub fn project_past_face(body: &Body, face_at: Vec3, plane: &Plane, segs: &[soli
             None => continue,
         };
         // A square of the face's plane that holds the whole curve's shadow with room to spare.
-        let spots = seg
-            .polyline(1e-2)
-            .into_iter()
-            .map(|q| crate::route::points::line_plane_point(&floor, plane.to_world(q), along).map(|p| floor.to_local(p)))
+        let spots = std::iter::once(seg.start())
+            .chain(seg.points_after_start(1e-2))
+            .map(|q| crate::route::points::line_plane_point(&floor, q, along).map(|p| floor.to_local(p)))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| KernelError::Invalid("curve projection: the direction runs along the face".into()))?;
         let reach = spots.iter().map(|q| q.x.abs().max(q.y.abs())).fold(1.0, f64::max) * 2.0;
         let corner = |x: f64, y: f64| solidcraft_values::Vec2::new(x * reach, y * reach);
         let square = solidcraft_values::Loop2::polygon(&[corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)]);
         let sheet = crate::surfaces::patch_region(&floor, &Region2 { outer: square, holes: Vec::new() })?;
-        let mut whole = project_onto_face(&sheet, floor.origin, plane, one, direction)?;
+        let mut whole = project_path_onto_face(&sheet, floor.origin, one, direction)?;
         // The curve as one piece, or no continuation of it.
         let whole = if whole.len() == 1 { whole.pop() } else { None };
         out.push(PastFace { on_face, cut: whole.is_none(), whole });
@@ -642,12 +681,12 @@ pub fn project_past_face(body: &Body, face_at: Vec3, plane: &Plane, segs: &[soli
 /// The projection of `segs` onto a curved face where it passes no edge of it, so nothing is left to
 /// continue: each piece runs back into itself, or from one end of its sketch curve to the other. Cut
 /// where it turns behind the face, each part on its own. `None` where a piece ends anywhere else.
-fn whole_on_face(body: &Body, face_at: Vec3, plane: &Plane, segs: &[solidcraft_values::Seg2], direction: Vec3) -> Result<Option<Vec<PastFace>>> {
+fn whole_on_face(body: &Body, face_at: Vec3, path: &[PathSeg], direction: Vec3) -> Result<Option<Vec<PastFace>>> {
     let Some(along) = direction.normalized() else { return Ok(None) };
     let near = 1e-6 * body.size().max(1.0);
     let mut out = Vec::new();
-    for seg in segs {
-        let ends = [plane.to_world(seg.start()), plane.to_world(seg.end())];
+    for seg in path {
+        let ends = [seg.start(), seg.end()];
         // Whether `p` is on the projecting line through an end of the sketch curve.
         let at_an_end = |p: Vec3| {
             ends.iter().any(|e| {
@@ -655,7 +694,7 @@ fn whole_on_face(body: &Body, face_at: Vec3, plane: &Plane, segs: &[solidcraft_v
                 (off - along * off.dot(along)).len() <= near
             })
         };
-        let Some(pieces) = pieces_on_face(body, face_at, plane, std::slice::from_ref(seg), direction)? else { continue };
+        let Some(pieces) = pieces_on_face(body, face_at, std::slice::from_ref(seg), direction)? else { continue };
         for (curve, [a, b]) in pieces {
             let point = |t: f64| {
                 let p = curve.point(t);
@@ -692,19 +731,13 @@ pub struct Turning {
     pub turns: Vec<f64>,
 }
 
-/// [`project_onto_face`], each curve with its turns, told as a fitted curve's (`fitted_folds`)
+/// [`project_path_onto_face`], each curve with its turns, told as a fitted curve's (`fitted_folds`)
 /// (main's #36958).
 ///
 /// # Errors
-/// As [`project_onto_face`], and where a curve's turns could not all be found.
-pub fn project_onto_face_with_turns(
-    body: &Body,
-    face_at: Vec3,
-    plane: &Plane,
-    segs: &[solidcraft_values::Seg2],
-    direction: Vec3,
-) -> Result<Vec<Turning>> {
-    project_onto_face(body, face_at, plane, segs, direction)?
+/// As [`project_path_onto_face`], and where a curve's turns could not all be found.
+pub fn project_onto_face_with_turns(body: &Body, face_at: Vec3, path: &[PathSeg], direction: Vec3) -> Result<Vec<Turning>> {
+    project_path_onto_face(body, face_at, path, direction)?
         .into_iter()
         .map(|(curve, interval)| {
             let turns = fitted_folds(&curve, interval, direction)?;
@@ -1169,6 +1202,10 @@ mod past_face_tests {
     use crate::{box_solid, cylinder};
     use solidcraft_values::{Seg2, Vec2};
 
+    fn line(plane: &Plane, a: Vec2, b: Vec2) -> [PathSeg; 1] {
+        [PathSeg::of_sketch(plane, &Seg2::Line { a, b })]
+    }
+
     fn span(c: &(Curve, [f64; 2])) -> f64 {
         let (a, b) = (c.0.point(c.1[0]), c.0.point(c.1[1]));
         (b - a).length()
@@ -1179,10 +1216,10 @@ mod past_face_tests {
     #[test]
     fn a_line_past_a_flat_face_is_continued_on_its_plane() {
         let bx = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
-        let line = [Seg2::Line { a: Vec2::new(-5.0, 5.0), b: Vec2::new(15.0, 5.0) }];
         let from = Plane { origin: Vec3::new(0.0, 0.0, 15.0), ..Plane::XY };
+        let line = line(&from, Vec2::new(-5.0, 5.0), Vec2::new(15.0, 5.0));
         let down = Vec3::new(0.0, 0.0, -1.0);
-        let pieces = project_past_face(&bx, Vec3::new(5.0, 5.0, 10.0), &from, &line, down).unwrap();
+        let pieces = project_past_face(&bx, Vec3::new(5.0, 5.0, 10.0), &line, down).unwrap();
         assert_eq!((pieces.len(), pieces[0].on_face.len(), pieces[0].cut), (1, 1, false));
         assert!((span(&pieces[0].on_face[0]) - 10.0).abs() < 1e-9);
         let whole = pieces[0].whole.as_ref().unwrap();
@@ -1201,11 +1238,65 @@ mod past_face_tests {
     fn a_curved_face_is_not_continued() {
         let can = cylinder(Vec3::ZERO, Vec3::Z, 5.0, 10.0).unwrap();
         let from = Plane::new(Vec3::new(0.0, -20.0, 0.0), Vec3::X, Vec3::Z).unwrap();
-        let on = |a: Vec2, b: Vec2| project_past_face(&can, Vec3::new(0.0, -5.0, 5.0), &from, &[Seg2::Line { a, b }], Vec3::Y);
+        let on = |a: Vec2, b: Vec2| project_past_face(&can, Vec3::new(0.0, -5.0, 5.0), &line(&from, a, b), Vec3::Y);
         let e = on(Vec2::new(0.0, 5.0), Vec2::new(0.0, 15.0)).unwrap_err().to_string();
         assert!(e.contains("not flat"), "{e}");
         let round = on(Vec2::new(-2.0, 5.0), Vec2::new(2.0, 5.0)).unwrap();
         assert!(!round.is_empty() && round.iter().all(|p| p.whole.is_some() && !p.cut), "{round:?}");
+    }
+
+    /// A line in space that lies in no plane of a sketch: from (1, 2, 20) to (7, 6, 32), down onto the
+    /// top of a 10 mm box. Its image runs from (1, 2, 10) to (7, 6, 10), √52 long; and down a slant of
+    /// (1, 0, -1) it lands at x + (z - 10), past the box.
+    #[test]
+    fn a_line_in_space_is_projected_onto_a_face() {
+        let bx = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
+        let line = [PathSeg::Line { a: Vec3::new(1.0, 2.0, 20.0), b: Vec3::new(7.0, 6.0, 32.0) }];
+        let top = Vec3::new(5.0, 5.0, 10.0);
+        let made = project_path_onto_face(&bx, top, &line, Vec3::new(0.0, 0.0, -1.0)).unwrap();
+        assert_eq!(made.len(), 1);
+        assert!((span(&made[0]) - 52f64.sqrt()).abs() < 1e-9, "{made:?}");
+        let slant = project_path_onto_face(&bx, top, &line, Vec3::new(1.0, 0.0, -1.0)).unwrap_err().to_string();
+        assert!(slant.contains("no curve on the face"), "{slant}");
+    }
+
+    /// Dropped along the face's own normal. Onto the top of a box, the same line lands straight under
+    /// itself. Onto the wall of a cylinder of radius 5 about Z: a line beside the axis at (8, 6, z), 10
+    /// from it, lands on the ruling through (4, 3); a quarter circle of radius 9 about the axis lands
+    /// on the quarter of radius 5, 5π/2 long; a line from (8, 0, 2) to (0, 8, 6), which has no closed
+    /// form, lands on the wall all along, each point at its own height. A line that meets the axis has
+    /// no one foot there and is refused.
+    #[test]
+    fn a_path_drops_onto_a_face_along_its_normal() {
+        let bx = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
+        let line = |a: [f64; 3], b: [f64; 3]| [PathSeg::Line { a: a.into(), b: b.into() }];
+        let made = drop_path_onto_face(&bx, Vec3::new(5.0, 5.0, 10.0), &line([1.0, 2.0, 20.0], [7.0, 6.0, 32.0])).unwrap();
+        assert_eq!(made.len(), 1);
+        assert!((span(&made[0]) - 52f64.sqrt()).abs() < 1e-9 && (made[0].0.point(made[0].1[0]).z - 10.0).abs() < 1e-9);
+
+        let can = cylinder(Vec3::ZERO, Vec3::Z, 5.0, 10.0).unwrap();
+        let wall = Vec3::new(0.0, -5.0, 5.0);
+        let made = drop_path_onto_face(&can, wall, &line([8.0, 6.0, 2.0], [8.0, 6.0, 7.0])).unwrap();
+        let at = made[0].0.point(made[0].1[0]);
+        assert!(made.len() == 1 && (span(&made[0]) - 5.0).abs() < 1e-9, "{made:?}");
+        assert!((at.x - 4.0).abs() < 1e-9 && (at.y - 3.0).abs() < 1e-9, "{at:?}");
+
+        let quarter =
+            PathSeg::Arc { a: Vec3::new(9.0, 0.0, 4.0), center: Vec3::new(0.0, 0.0, 4.0), axis: Vec3::Z, angle: std::f64::consts::FRAC_PI_2 };
+        let made = drop_path_onto_face(&can, wall, &[quarter]).unwrap();
+        assert!(
+            matches!(made.as_slice(), [(Curve::Circle(c), [a, b])] if ((b - a) * c.radius().mm() - 2.5 * std::f64::consts::PI).abs() < 1e-9),
+            "{made:?}"
+        );
+
+        let made = drop_path_onto_face(&can, wall, &line([8.0, 0.0, 2.0], [0.0, 8.0, 6.0])).unwrap();
+        let [(curve, [a, b])] = made.as_slice() else { panic!("{made:?}") };
+        for i in 0..=8 {
+            let f = f64::from(i) / 8.0;
+            let p = curve.point(a + (b - a) * f);
+            assert!((p.x.det_hypot(p.y) - 5.0).abs() < 1e-5 && (p.z - (2.0 + 4.0 * f)).abs() < 1e-5, "{f}: {p:?}");
+        }
+        assert!(drop_path_onto_face(&can, wall, &line([8.0, 0.0, 2.0], [-8.0, 0.0, 2.0])).is_err_and(|e| e.to_string().contains("dropped whole")));
     }
 }
 

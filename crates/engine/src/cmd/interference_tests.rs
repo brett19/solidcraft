@@ -2477,3 +2477,19 @@ fn a_pin_is_near_its_bore_up_to_the_reach_and_not_past_it() {
         }
     }
 }
+
+/// #43183: the exact query tells a pair far apart from a near one and from one body inside
+/// another, whose boxes overlap either way.
+#[test]
+fn apart_by_tells_far_bodies_from_near_and_enclosed_ones() {
+    let mut s = Session::default();
+    for (name, size, x) in [("A", 10.0, 0.0), ("Near", 10.0, 10.1), ("Far", 10.0, 40.0), ("Inside", 2.0, 4.0)] {
+        run(&mut s, "solid.box", json!({"length": size, "width": size, "height": size, "corner": [x, 4, 4], "operation": "new", "body_name": name}));
+    }
+    let st = s.world_state().unwrap();
+    let a = &st.body("A").unwrap().body;
+    let apart = |other: &str| a.apart_by(&st.body(other).unwrap().body, 0.5).unwrap();
+    assert!(apart("Far"));
+    assert!(!apart("Near"));
+    assert!(!apart("Inside"));
+}

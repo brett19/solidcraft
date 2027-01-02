@@ -6,6 +6,7 @@
 //! breadth-first walk over the joints, each joint followed once, and every subdivision
 //! ([`roots`], [`span_crossings`]) runs on an explicit stack with a budget.
 use solidcraft_math::det::DetMath;
+use solidcraft_math::plate_layout::{clip_half_plane, distances_off_line, inside_convex, outside_convex};
 use solidcraft_math::sketch::{outline_bends, outline_turns, turns_in_within};
 use std::collections::VecDeque;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -33,6 +34,13 @@ const REACH_TOL: f64 = 1e-3;
 
 /// A panel's edge this close (mm) to a bend zone's end ends with it.
 const EDGE_TOL: f64 = 1e-6;
+
+/// Two bends less than twice this apart (mm) are too close to sew apart: well over the kernel's own
+/// tolerance, and far less than any set-back made to part them.
+const CONTACT_GAP: f64 = 1e-4;
+
+/// Two bends meet along more than this (mm); less is a corner's point.
+const CONTACT_REACH: f64 = 1e-2;
 
 /// How far (mm) a rip's cut points may lie off the line through its ends and still be drawn as it.
 const RIP_TOL: f64 = 1e-9;
@@ -273,10 +281,14 @@ pub fn develop(sheet: &Sheet, anchors: &[(usize, Rigid2)]) -> Result<Development
             *flat = cut_by_rips(flat, sides)?;
         }
     }
+    let taken: Vec<TakenBand> = bends
+        .iter()
+        .filter_map(|(j, frame, ..)| Some((*j, sheet.joints.get(*j)?, frame)))
+        .flat_map(|(j, joint, frame)| taken_bands(sheet, j, joint, frame))
+        .collect();
     for (j, frame, a, b) in bends {
         let Some(joint) = sheet.joints.get(j) else { continue };
-        let JointKind::Bend(bend) = &joint.kind else { continue };
-        add_zone(&mut out, sheet, j, joint, bend, &frame, (&a, &b))?;
+        add_zone(&mut out, sheet, j, joint, &taken, &frame, (&a, &b))?;
     }
     out.cuts = sheet.corners.iter().filter_map(|c| corner_cut(&out, c)).collect();
     for cut in &sheet.cuts {
@@ -951,12 +963,18 @@ fn part(s: &Seg2, t0: f64, t1: f64) -> Seg2 {
 /// is the rip's that made the corner: `a`'s where both are rips' and it carries `a` on. `twice`
 /// where `b` runs on round the loop to `a` again, so that the two are joined at both their ends.
 fn join(a: &mut Stretch, b: &mut Stretch, far: f64, twice: bool) {
+    // Each step dropped makes a stretch an edge shorter.
+    while !joined(a, b, far, twice) {}
+}
+
+/// [`join`], until an edge is in its way: false where it only dropped one (see [`short_step`]).
+fn joined(a: &mut Stretch, b: &mut Stretch, far: f64, twice: bool) -> bool {
     let (Some(&(last, from_a)), Some(&(first, from_b))) = (a.last(), b.first()) else {
-        return;
+        return true;
     };
     let (pa, pb) = (last.end(), first.start());
     if pa.dist(pb) <= ON_OUTLINE {
-        return;
+        return true;
     }
     let made = |x: EdgeFrom, y: EdgeFrom| if matches!(x, EdgeFrom::Rip(_)) { x } else { y };
     let gap = pa.dist(pb);
@@ -980,23 +998,35 @@ fn join(a: &mut Stretch, b: &mut Stretch, far: f64, twice: bool) {
     if let Some((ia, u, ib, v, _)) = nearest(crossings(&segs(a), &segs(b)).into_iter().filter(here).collect(), CROSSING_LIMIT) {
         trim_end(a, ia, u);
         trim_start(b, ib, v);
-        return;
+        return true;
+    }
+    // The step a wall's outline takes past the end of a slanted rip runs the way the rip's new edge
+    // is moved, but ends short of it where the wall's top comes first. Joined as it is, the outline
+    // would go out to the new edge and back along the same line; the new edge meets the top instead.
+    let rip = |x: EdgeFrom| matches!(x, EdgeFrom::Rip(_));
+    if b.len() > 1 && rip(from_a) && !rip(from_b) && matches!(first, Seg2::Line { .. }) && short_step(pb, first.end(), pa) {
+        b.remove(0);
+        return false;
+    }
+    if a.len() > 1 && rip(from_b) && !rip(from_a) && matches!(last, Seg2::Line { .. }) && short_step(pa, last.start(), pb) {
+        a.pop();
+        return false;
     }
     let (Some(ta), Some(tb)) = (last.end_tangent().normalized(), first.start_tangent().normalized()) else {
         a.push((Seg2::Line { a: pa, b: pb }, made(from_a, from_b)));
-        return;
+        return true;
     };
     // `a` carried on to `b`'s first edge.
     if let Some((_, _, _, v, x)) = nearest(crossings(&[Seg2::Line { a: pa, b: pa + ta * far }], &[first]), MITER_LIMIT) {
         a.push((Seg2::Line { a: pa, b: x }, made(from_a, from_b)));
         trim_start(b, 0, v);
-        return;
+        return true;
     }
     // `b` carried back to `a`'s last edge.
     if let Some((_, u, _, _, x)) = nearest(crossings(&[last], &[Seg2::Line { a: pb - tb * far, b: pb }]), MITER_LIMIT) {
         trim_end(a, a.len() - 1, u);
         push_front(b, (Seg2::Line { a: x, b: pb }, made(from_b, from_a)));
-        return;
+        return true;
     }
     // Both carried on, to where they meet; else a step across.
     let across = ta.cross(tb);
@@ -1006,10 +1036,19 @@ fn join(a: &mut Stretch, b: &mut Stretch, far: f64, twice: bool) {
             let x = pa + ta * u;
             a.push((Seg2::Line { a: pa, b: x }, made(from_a, from_b)));
             push_front(b, (Seg2::Line { a: x, b: pb }, made(from_b, from_a)));
-            return;
+            return true;
         }
     }
     a.push((Seg2::Line { a: pa, b: pb }, made(from_a, from_b)));
+    true
+}
+
+/// Whether the straight edge from the corner `from` to `to` runs straight toward `across`, the other
+/// end to join there, and stops short of it.
+fn short_step(from: Vec2, to: Vec2, across: Vec2) -> bool {
+    let Some(way) = (across - from).normalized() else { return false };
+    let step = to - from;
+    step.dot(way) > ON_OUTLINE && (across - to).dot(way) > ON_OUTLINE && way.cross(step).abs() <= ON_OUTLINE
 }
 
 /// `a` ending at parameter `u` of its edge `ia`.
@@ -1376,16 +1415,87 @@ pub fn curve_through(points: &[Vec2]) -> Vec<Seg2> {
         .collect()
 }
 
-/// The bend's zone, and what each panel loses to it.
+/// The band a bend takes from one of its panels, in the flat: the metal between the bend's two
+/// ends, from the panel's tangent line to a thickness past its anchor.
+struct TakenBand {
+    joint: usize,
+    panel: usize,
+    /// Counter-clockwise.
+    corners: [Vec2; 4],
+}
+
+/// How far a panel's band runs across the joint from its tangent line: across its anchor, and a
+/// thickness past it so that an edge lying on the anchor leaves no sliver.
+fn band_depth(sheet: &Sheet, bend: &Bend) -> f64 {
+    bend.setback(sheet.thickness) + sheet.thickness.max(REACH_TOL)
+}
+
+/// The bands the bend `joint` takes from its two panels, each end square across the joint where
+/// the zone ends on that panel's tangent line. None for a joint that is no bend.
+fn taken_bands(sheet: &Sheet, j: usize, joint: &Joint, frame: &JointFrame) -> Vec<TakenBand> {
+    let JointKind::Bend(bend) = &joint.kind else { return Vec::new() };
+    let (width, setback, depth) = (bend.allowance(sheet.thickness, sheet.k_factor), bend.setback(sheet.thickness), band_depth(sheet, bend));
+    let far_line = width - setback;
+    // `toward_b` lies to the right of `along`, so each loop starts on its line further that way.
+    let band = |panel, (u0, u1): (f64, f64), hi: f64| TakenBand {
+        joint: j,
+        panel,
+        corners: [frame.at(u0, hi), frame.at(u1, hi), frame.at(u1, hi - depth), frame.at(u0, hi - depth)],
+    };
+    vec![band(joint.a.panel, bend.ends.near, depth - setback), band(joint.b.panel, bend.ends.far, far_line)]
+}
+
+/// Whether all that the panel `region` has past a bend's end, in the bend's band there, lies in
+/// the bands other bends take from it (`others`): the strip a flange's edge moved out by, beside
+/// this bend at a wide corner. Those bends take that metal, so the panel does not run on past the
+/// end. The band past the end is where `(p - point)·way >= 0` for each of `within`. An outline with
+/// a curve other than an arc is not told (`false`).
+fn past_is_taken(region: &Region2, within: [(Vec2, Vec2); 3], others: &[&TakenBand]) -> bool {
+    if others.is_empty() || region.outer.segs.iter().any(|s| !matches!(s, Seg2::Line { .. } | Seg2::Arc { .. })) {
+        return false;
+    }
+    let past = within.iter().fold(region.outer.clone(), |l, &(p, way)| clip_half_plane(&l, p, -way));
+    let mut left = vec![past];
+    for band in others {
+        left = left.iter().flat_map(|l| outside_convex(l, &band.corners, 2.0 * EDGE_TOL)).collect();
+    }
+    left.iter().all(|l| l.segs.is_empty())
+}
+
+/// Whether two bends in the panel `region` need a relief to part them. They do where they take some
+/// of the same metal or one's end lies along the other, for more than [`CONTACT_REACH`], as where
+/// both start inside the edges of a square corner; and where one stops a hair short of the line the
+/// other runs along, which leaves a step in the outline too small to sew. Bends that only meet at
+/// the corner's point need none.
+fn need_parting(region: &Region2, a: &TakenBand, b: &TakenBand) -> bool {
+    let hair = |of: &TakenBand, by: &TakenBand| {
+        // The two sides that run along the joint.
+        let [p, q, r, s] = by.corners;
+        [(p, q), (r, s)]
+            .into_iter()
+            .flat_map(|(from, to)| distances_off_line(&of.corners, from, to))
+            .any(|off| off > EDGE_TOL && off <= 2.0 * CONTACT_GAP)
+    };
+    if hair(a, b) || hair(b, a) {
+        return true;
+    }
+    let both = inside_convex(&inside_convex(&region.outer, &a.corners, CONTACT_GAP), &b.corners, CONTACT_GAP);
+    let bounds: Box2 = both.segs.iter().flat_map(|s| extremes(s, &[Vec2::X, Vec2::Y])).collect();
+    !both.segs.is_empty() && bounds.size().len() > CONTACT_REACH
+}
+
+/// The bend's zone, and what each panel loses to it. `taken` has the bands every bend of the sheet
+/// takes from its panels.
 fn add_zone(
     out: &mut Development,
     sheet: &Sheet,
     j: usize,
     joint: &Joint,
-    bend: &Bend,
+    taken: &[TakenBand],
     frame: &JointFrame,
     placed: (&Rigid2, &Rigid2),
 ) -> Result<(), Refusal> {
+    let JointKind::Bend(bend) = &joint.kind else { return Ok(()) };
     let width = bend.allowance(sheet.thickness, sheet.k_factor);
     let setback = bend.setback(sheet.thickness);
     // Across the joint, from the `a` anchor: the `a` panel's tangent line, then the zone, then
@@ -1433,9 +1543,7 @@ fn add_zone(
             cuts,
         });
     }
-    // A panel's band runs from its tangent line across its anchor, and a thickness past it so
-    // that an edge lying on the anchor leaves no sliver.
-    let depth = setback + sheet.thickness.max(REACH_TOL);
+    let depth = band_depth(sheet, bend);
     let bands = [(joint.a.panel, placed.0, near, near_line, depth, bend.tails.0), (joint.b.panel, placed.1, far, far_line, -depth, bend.tails.1)];
     // Where each end of the zone lies across the joint: on the line from its end on the `a`
     // panel's tangent line to its end on the `b` panel's, carried on across both bands (an end
@@ -1471,11 +1579,30 @@ fn add_zone(
         // corner (#34871). A strip with an end of its own, or what a later cut left there, is not the
         // bend's to trim (#37295).
         let far_outside = band_extent(region, region_place, frame, line + depth + sign * 2.0 * EDGE_TOL, 0.0, 0.0);
+        let kept_end = |out_dir: f64| if out_dir < 0.0 { keeps[0] } else { keeps[1] };
         let origins = out.panels.get(panel).and_then(Option::as_ref).and_then(|flat| flat.origins.first()).map(Vec::as_slice).unwrap_or_default();
         // The bend ends at `u`, and its relief's slot `width` past it.
         let overhang = |width: f64, u: f64, out_dir: f64, slot_depth: f64| {
             let inner = line - sign * (slot_depth + 2.0 * EDGE_TOL);
             Overhang::of(region, origins, region_place, frame, (inner, line + depth), line, u + width * out_dir, out_dir)
+        };
+        // Whether all the panel has in the band past the end at `u` is the strip another flange's edge
+        // moved out by, beside this bend at a wide corner: that flange's bend takes it, so the panel
+        // does not run on there (#34074).
+        let others: Vec<&TakenBand> = taken.iter().filter(|x| x.joint != j && x.panel == panel).collect();
+        let past_taken = |u: f64, out_dir: f64| {
+            let (from, to) = (line + sign * 2.0 * EDGE_TOL, line + depth - sign * 2.0 * EDGE_TOL);
+            let within = [
+                (frame.at(u + out_dir * EDGE_TOL, line), frame.along * out_dir),
+                (frame.at(u, from), frame.toward_b * sign),
+                (frame.at(u, to), frame.toward_b * -sign),
+            ];
+            let region = region_place.region(region);
+            // Bends too close there keep the relief that parts them: without it their faces touch,
+            // and the body does not sew.
+            let own = taken.iter().find(|x| x.joint == j && x.panel == panel);
+            let close = || own.is_some_and(|own| others.iter().any(|x| need_parting(&region, own, x)));
+            !kept_end(out_dir) && past_is_taken(&region, within, &others) && !close()
         };
         let supported = |r: &Relief, u: f64, out_dir: f64| {
             let (w, slot_depth) = match *r {
@@ -1488,7 +1615,7 @@ fn add_zone(
                 (Some(x), None) | (None, Some(x)) => Some(x),
                 (None, None) => None,
             };
-            (if out_dir < 0.0 { keeps[0] } else { keeps[1] })
+            kept_end(out_dir)
                 || overhang(w, u, out_dir, slot_depth).strip
                 || outside.is_some_and(|(klo, khi)| if out_dir < 0.0 { klo < u - w - EDGE_TOL } else { khi > u + w + EDGE_TOL })
         };
@@ -1512,6 +1639,27 @@ fn add_zone(
         };
         let sides = (side(&bend.relief.0, u0, -1.0), side(&bend.relief.1, u1, 1.0));
         if let (Tail::Keep, Some((lo, hi))) = (tail, extent) {
+            for (relief, u, end, run_on) in [(&bend.relief.0, u0, lo, u0 - lo), (&bend.relief.1, u1, hi, hi - u1)] {
+                let width = match *relief {
+                    Relief::Slot { width, .. } | Relief::Obround { width, .. } => width,
+                    Relief::Lean { width, .. } if depth > 0.0 => width,
+                    _ => continue,
+                };
+                if !(run_on > EDGE_TOL && width > 0.0 && run_on < width + EDGE_TOL) {
+                    continue;
+                }
+                let stretch = |from: f64, to: f64| {
+                    let corners = [frame.at(u, from), frame.at(end, from), frame.at(end, to), frame.at(u, to)];
+                    Region2 { outer: Loop2::polygon(&corners).ccw(), holes: Vec::new() }
+                };
+                out.corners.push(Trim {
+                    panel,
+                    joint: j,
+                    region: stretch(line, line + depth),
+                    line: [frame.at(u, line), frame.at(end, line)],
+                    slot: Some(stretch(line, line - sign * width)),
+                });
+            }
             let trimmed = |relief: &Relief, run_on: f64, u: f64, out_dir: f64| {
                 run_on > EDGE_TOL && !relieved(relief) && !narrow(relief, run_on) && !supported(relief, u, out_dir)
             };
@@ -1527,7 +1675,7 @@ fn add_zone(
                     let past = if out_dir < 0.0 { u - lo } else { hi - u };
                     past <= 2.0 * EDGE_TOL * (1.0 + lean.abs())
                 });
-                if !under_bend && !overhang(0.0, u, out_dir, 0.0).closed {
+                if !under_bend && !overhang(0.0, u, out_dir, 0.0).closed && !past_taken(u, out_dir) {
                     out.trimmed_corners.push((j, panel, u));
                 }
                 out.overhangs.push((j, side_no, end));
@@ -1578,7 +1726,7 @@ fn add_zone(
                 frame.at(at_end(0, true), line + depth),
             ];
             let region = Region2 { outer: Loop2::polygon(&corners).ccw(), holes: Vec::new() };
-            out.trims.push(Trim { panel, joint: j, region, line: [corners[0], corners[1]] });
+            out.trims.push(Trim { panel, joint: j, region, line: [corners[0], corners[1]], slot: None });
         }
         // A bend relief where the panel runs on past an end: a slot past the end, from inside
         // the panel's tangent line out through the band, and on beside the zone and the other
@@ -1605,11 +1753,18 @@ fn add_zone(
             if !runs_on {
                 continue;
             }
+            // Nor does another flange's strip: a relief cut there would run into that bend's zone.
+            if past_taken(u, out_dir) {
+                continue;
+            }
             if !(w > 0.0) {
                 out.unrelieved.push((j, panel, u));
                 continue;
             }
             let (s0, s1) = if out_dir < 0.0 { (u - w, u) } else { (u, u + w) };
+            let (from, to) = if out_dir < 0.0 { (lo, s0) } else { (s1, hi) };
+            let run_on = [frame.at(from, line), frame.at(to, line), frame.at(to, line + depth), frame.at(from, line + depth)];
+            let slot = Some(Region2 { outer: Loop2::polygon(&run_on).ccw(), holes: Vec::new() });
             // The other panel's anchor lies its setback back across the zone from its tangent line.
             let past = beyond + depth.signum() * (across - setback + w);
             let l1 = if depth > 0.0 { (line + depth).max(past) } else { (line + depth).min(past) };
@@ -1645,17 +1800,23 @@ fn add_zone(
                 let beside = side.iter().rev().map(|&(x, v, _)| frame.at(x + out_dir * w, v));
                 let strip: Vec<Vec2> = side.iter().map(|&(x, v, under)| frame.at(x - out_dir * under, v)).chain(beside).collect();
                 let ends = [frame.at(s0, l0), frame.at(s1, l0)];
-                out.trims.push(Trim { panel, joint: j, region: Region2 { outer: Loop2::polygon(&strip).ccw(), holes: Vec::new() }, line: ends });
+                out.trims.push(Trim {
+                    panel,
+                    joint: j,
+                    region: Region2 { outer: Loop2::polygon(&strip).ccw(), holes: Vec::new() },
+                    line: ends,
+                    slot: slot.clone(),
+                });
                 if round {
                     let outer = obround(frame, (s0, s1), (l0, line + depth), depth.signum()).ccw();
-                    out.trims.push(Trim { panel, joint: j, region: Region2 { outer, holes: Vec::new() }, line: ends });
+                    out.trims.push(Trim { panel, joint: j, region: Region2 { outer, holes: Vec::new() }, line: ends, slot });
                 }
                 continue;
             }
             let corners = [frame.at(s0, l0), frame.at(s1, l0), frame.at(s1, l1), frame.at(s0, l1)];
             let outer = if round { obround(frame, (s0, s1), (l0, l1), depth.signum()) } else { Loop2::polygon(&corners) };
             let region = Region2 { outer: outer.ccw(), holes: Vec::new() };
-            out.trims.push(Trim { panel, joint: j, region, line: [corners[0], corners[1]] });
+            out.trims.push(Trim { panel, joint: j, region, line: [corners[0], corners[1]], slot });
         }
     }
     Ok(())
@@ -2880,7 +3041,7 @@ mod tests {
     use solidcraft_math::det::DetMath;
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-    use super::{JointFrame, band_extent, crossings, crossings_of, meetings, prune};
+    use super::{EdgeFrom, JointFrame, band_extent, crossings, crossings_of, join, meetings, prune};
     use crate::flat::Rigid2;
     use solidcraft_math::prelude::*;
     use solidcraft_values::Vec2;
@@ -2939,6 +3100,31 @@ mod tests {
         let top = band_extent(&region, &Rigid2::IDENTITY, &frame, -6.0, 1.0, 0.0);
         let reach = 93.0 + (5.0 + 4e-6 - 1e-12) / 3.0;
         assert!(near(&top, (0.0, reach), 1e-9), "{top:?}");
+    }
+
+    /// A wall's side slants 45 degrees up to (10, 10), where its rip ends, and its top is at y = 12. The
+    /// rip's new edge lies 3√2 further out, from (-3, 3) to (7, 13), past the top. So the step out from
+    /// (10, 10) ends on the top, at (8, 12), 1√2 short of the new edge, and the new edge meets the top's
+    /// line at (6, 12): nothing of the wall is above y = 12, and the outline runs along no line twice.
+    /// The same the other way round.
+    #[test]
+    fn a_rips_edge_past_the_walls_top_ends_on_the_top() {
+        let line = |a: (f64, f64), b: (f64, f64)| Seg2::Line { a: Vec2::new(a.0, a.1), b: Vec2::new(b.0, b.1) };
+        let rip = [(line((-3.0, 3.0), (7.0, 13.0)), EdgeFrom::Rip(0))];
+        let wall = [(line((10.0, 10.0), (8.0, 12.0)), EdgeFrom::Own(1)), (line((8.0, 12.0), (30.0, 12.0)), EdgeFrom::Own(2))];
+        let turned = |s: &[(Seg2, EdgeFrom)]| s.iter().rev().map(|(s, from)| (s.reversed(), *from)).collect::<Vec<_>>();
+        for way_back in [false, true] {
+            let (mut a, mut b) = if way_back { (turned(&wall), turned(&rip)) } else { (rip.to_vec(), wall.to_vec()) };
+            join(&mut a, &mut b, 100.0, false);
+            let mut edges: Vec<Seg2> = a.iter().chain(&b).map(|e| e.0).collect();
+            if way_back {
+                edges = edges.iter().rev().map(Seg2::reversed).collect();
+            }
+            let corners: Vec<Vec2> = edges.iter().map(Seg2::start).chain(edges.last().map(Seg2::end)).collect();
+            assert!(edges.windows(2).all(|w| w[0].end().dist(w[1].start()) < 1e-9), "{way_back}: {edges:?}");
+            let want = [(-3.0, 3.0), (6.0, 12.0), (8.0, 12.0), (30.0, 12.0)].map(|(x, y)| Vec2::new(x, y));
+            assert!(corners.len() == want.len() && corners.iter().zip(&want).all(|(p, q)| p.dist(*q) < 1e-9), "{way_back}: {corners:?}");
+        }
     }
 
     /// Two crossings inside one sixteenth of a curve are both found. The parabola from

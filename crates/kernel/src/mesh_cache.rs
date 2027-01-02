@@ -83,6 +83,7 @@ pub(crate) fn bytes(m: &Mesh) -> usize {
         + m.seams.len()
         + m.smooth_edges.len()
         + m.sharp_edges.len()
+        + m.tangent_edges.len()
 }
 
 /// `body`'s mesh at `t`: the one kept for its record, size, split lines and `t` if there is one,

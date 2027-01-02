@@ -42,6 +42,11 @@ fn turn_refused(e: &scx_make::SweepSolidError, angle: f64) -> Option<KernelError
     })
 }
 
+/// scx's words of `e`, without its function's name.
+fn own_words(e: &scx_make::SweepSolidError) -> String {
+    e.to_string().trim_start_matches("sweep_solid: ").to_owned()
+}
+
 /// The swept volume of `b` under `motion`. A turn of a whole turn or more, either way, sweeps what
 /// one whole turn does.
 ///
@@ -49,7 +54,7 @@ fn turn_refused(e: &scx_make::SweepSolidError, angle: f64) -> Option<KernelError
 /// [`KernelError::Invalid`] for a motion or a face scx refuses by name (its reason kept);
 /// [`KernelError::Unsupported`] for a turn it does not build yet ([`WHOLE_TURN_TILTED`],
 /// [`TURN_AXIS_INSIDE`]);
-/// [`KernelError::Failed`] when the build fails. A screw with a rise is unported: scx does not
+/// [`KernelError::Failed`] when the build fails. A screw with a rise is not supported yet: scx does not
 /// build its helical walls yet.
 pub fn swept_volume(b: &Body, motion: &SolidMotion) -> Result<Body> {
     let brep = b.scx()?;
@@ -72,16 +77,15 @@ pub fn swept_volume(b: &Body, motion: &SolidMotion) -> Result<Body> {
         return Err(refused);
     }
     let swept = swept.map_err(|e| match e {
-        scx_make::SweepSolidError::Refused(r) => KernelError::Invalid(format!("swept volume: {r:?}")),
+        e @ scx_make::SweepSolidError::Refused(_) => KernelError::Invalid(format!("swept volume: {}", own_words(&e))),
         scx_make::SweepSolidError::Unsupported(
-            u @ (scx_make::SweepSolidUnsupported::ScrewFace { .. } | scx_make::SweepSolidUnsupported::ScrewCrosses { .. }),
-        ) => KernelError::from(crate::scx::gaps::unported(
-            crate::scx::gaps::Gap::ScxRefuses,
-            format!(
-                "the swept volume of a screw that advances along its axis: scx_make::sweep_solid builds a screw of polygon bodies only, not this one ({u:?})"
-            ),
+            scx_make::SweepSolidUnsupported::ScrewFace { .. } | scx_make::SweepSolidUnsupported::ScrewCrosses { .. },
+        ) => KernelError::from(crate::scx::told::not_yet(
+            "the swept volume of a screw that advances along its axis: only a body of flat faces is built",
         )),
-        scx_make::SweepSolidError::Unsupported(u) => KernelError::from(crate::scx::gaps::unported(crate::scx::gaps::Gap::ScxRefuses, format!("scx_make::sweep_solid: {u:?}"))),
+        e @ scx_make::SweepSolidError::Unsupported(_) => {
+            KernelError::from(crate::scx::told::not_yet(format!("this swept volume: {}", own_words(&e))))
+        }
         e => KernelError::Failed(format!("swept volume: {e:?}")),
     })?;
     crate::scx::warned::say_all("swept volume", None, &swept.warnings);
@@ -98,27 +102,24 @@ pub fn swept_volume_direct(b: &Body, motion: &SolidMotion) -> Result<Body> {
 }
 
 /// The parts of [`swept_volume`], apart: `b` where it starts and what each of its leading faces
-/// sweeps, whether or not they join into one solid. Unported: scx gives the joined volume only.
+/// sweeps, whether or not they join into one solid. Not supported yet: scx gives the joined volume only.
 ///
 /// # Errors
 /// A mesh body; else always.
 pub fn swept_parts(b: &Body, _motion: &SolidMotion) -> Result<Vec<Body>> {
     b.require_brep("swept volume")?;
-    Err(KernelError::from(crate::scx::gaps::unported(
-        crate::scx::gaps::Gap::ScxRefuses,
-        "the parts of a swept volume, apart: scx_make::sweep_solid gives the joined volume only",
-    )))
+    Err(KernelError::from(crate::scx::told::not_yet("the parts of a swept volume, apart")))
 }
 
 /// The swept volume of `b` carried along `path` without turning (#33511, scx row PF6722). A path that runs on in
 /// one straight line, one way, is a slide, built exactly ([`swept_volume`]). Any other path is
-/// unported: main carries a ball or an upright solid of revolution along it only once the path is
+/// not supported yet: main carries a ball or an upright solid of revolution along it only once the path is
 /// certified to bend no tighter than the body and to come back nowhere within its size, and scx
 /// has neither that certificate nor the sweep.
 ///
 /// # Errors
 /// [`KernelError::Invalid`] for an empty path, a path with no length or one that is not finite;
-/// those of [`swept_volume`] for a straight path; unported for a bent or curved one.
+/// those of [`swept_volume`] for a straight path; not supported yet for a bent or curved one.
 pub fn swept_volume_along(b: &Body, path: &[crate::PathSeg]) -> Result<Body> {
     b.require_brep("swept volume")?;
     if path.is_empty() {
@@ -127,10 +128,7 @@ pub fn swept_volume_along(b: &Body, path: &[crate::PathSeg]) -> Result<Body> {
     if let Some(by) = straight_run(path)? {
         return swept_volume(b, &SolidMotion::Slide { by });
     }
-    Err(KernelError::from(crate::scx::gaps::unported(
-        crate::scx::gaps::Gap::ScxRefuses,
-        "the swept volume of a body carried along a bent or curved path: scx has no sweep of a solid along a curve, nor the certificate that the path stays clear of itself",
-    )))
+    Err(KernelError::from(crate::scx::told::not_yet("the swept volume of a body carried along a bent or curved path")))
 }
 
 /// The way from start to end of a path of lines that runs on in one straight line, one way;
@@ -241,9 +239,9 @@ mod tests {
     }
 
     /// A box carried along two lines that run on in one is the box slid from end to end: 10 by 6 by
-    /// 4 slid 20 along x is 30 by 6 by 4, 720 exactly. A path that bends is unported, never built.
+    /// 4 slid 20 along x is 30 by 6 by 4, 720 exactly. A path that bends is not supported yet, never built.
     #[test]
-    fn a_straight_path_is_a_slide_and_a_bent_one_is_unported() {
+    fn a_straight_path_is_a_slide_and_a_bent_one_is_not_supported_yet() {
         let v = solidcraft_values::Vec3::new;
         let b = crate::box_solid(v(0.0, 0.0, 0.0), v(10.0, 6.0, 4.0)).unwrap();
         let line = |a, b| crate::PathSeg::Line { a, b };
@@ -253,5 +251,23 @@ mod tests {
         let bent = [line(v(0.0, 0.0, 0.0), v(20.0, 0.0, 0.0)), line(v(20.0, 0.0, 0.0), v(20.0, 20.0, 0.0))];
         assert!(crate::swept_volume_along(&b, &bent).is_err());
         assert!(crate::swept_volume_along(&b, &[]).is_err());
+    }
+
+    /// A box turned a hair less than half a turn: refused with a crossing the kernel adds, built
+    /// without it, and built by the other ways round as well. The way 0.71.0 took comes first: 16
+    /// faces, where the motion taken back or halved divides the same solid into 22. A design saved
+    /// with those 16 finds them again.
+    #[test]
+    fn a_turn_keeps_its_faces_where_it_builds_without_the_added_crossing() {
+        let v = solidcraft_values::Vec3::new;
+        let [x, y, z] = [-12.092880237089158, -3.699951763203579, 6.071192542056156];
+        let [l, w, h] = [3.5891469340385926, 5.580142940768555, 4.723224702999758];
+        let b = crate::box_solid(v(x, y, z), v(x + l, y + w, z + h)).unwrap();
+        let axis = v(0.05365046517286898, -1.3239887305355837, -0.05223460090771384);
+        let motion = SolidMotion::Turn { point: v(0.0, 0.0, 0.0), axis, angle: 179.999_f64.to_radians() };
+        let swept = crate::swept_volume(&b, &motion).unwrap();
+        assert_eq!(swept.face_count(), 16);
+        let volume = crate::measure(&swept).unwrap().volume;
+        assert!((volume - 1447.72721).abs() < 1e-3, "{volume}");
     }
 }

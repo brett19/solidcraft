@@ -18,15 +18,16 @@
 //! through every station where the kernel will not join them), and both parts cut away, so the
 //! bead sits on the skins. Nothing writes to a part.
 //!
-//! Cut faces a gap apart (parallel, Alexander 18 Dec): the bead is centred on the gap's middle,
+//! Cut faces a gap apart (parallel, AlexanderMech 18 Dec): the bead is centred on the gap's middle,
 //! each toe its half of the width out from its own part's edge, and the gap is filled through,
 //! flush with both inner skins. How wide a gap may be is the butt's standard limit, checked
 //! before this is called (`within_gap`: ISO 9692-1:2004 Tables 1 and 2 by groove and thickness).
 //!
 //! # Not covered
 //!
-//! A seam that closes on itself is refused. A concave face is the caller's refusal (not offered
-//! on this joint, Alexander 18 Dec). Cut faces not parallel (a mitre opened into a V) are no
+//! A seam that closes on itself is refused whole; several of its edges picked are laid along
+//! ([`mitre_weld`]). A concave face is the caller's refusal (not offered
+//! on this joint, AlexanderMech 18 Dec). Cut faces not parallel (a mitre opened into a V) are no
 //! mitre here.
 
 use solidcraft_kernel::{Body, BoolOp, KernelError, boolean, loft_regions};
@@ -115,7 +116,9 @@ pub fn touching_mitre(a: &Body, fa: usize, b: &Body, fb: usize) -> bool {
 /// each other, at most [`GAP_CAP`] apart, and skins of `a` along the cut leaning off it both ways,
 /// one coming to a sharp edge (the outside seam) and one to a blunt one (the inside seam): a
 /// sheet's face flush against another whose top only slopes (ED26), or a hem's leg running round
-/// its bend under the panel (WS3), leans one way only and is no mitre.
+/// its bend under the panel (WS3), leans one way only and is no mitre. The faces stand by each
+/// other, within [`GAP_CAP`]: another part's face in the same plane elsewhere in the model is no
+/// mate (W109: one 5240 mm along SM45's mitre plane was taken for it).
 /// `None` for anything else. The butt's standard gap limit is the caller's (`within_gap`).
 #[must_use]
 pub fn mitre_gap(a: &Body, fa: usize, b: &Body, fb: usize) -> Option<f64> {
@@ -123,7 +126,17 @@ pub fn mitre_gap(a: &Body, fa: usize, b: &Body, fb: usize) -> Option<f64> {
     let gap = dot(sub(arr(pb.origin), arr(pa.origin)), na);
     let edges = cut_edges(a, fa, na);
     let leans = |sharp: bool| edges.iter().any(|e| if sharp { e.lean < -OBLIQUE } else { e.lean > OBLIQUE });
-    (dot(na, nb) < -1.0 + 1e-6 && gap > -TOUCH && gap <= GAP_CAP && leans(true) && leans(false)).then_some(gap.max(0.0))
+    let mitre = dot(na, nb) < -1.0 + 1e-6 && gap > -TOUCH && gap <= GAP_CAP && leans(true) && leans(false);
+    (mitre && (corner_by(a, fa, b, fb) || corner_by(b, fb, a, fa))).then_some(gap.max(0.0))
+}
+
+/// Whether an end of an edge of face `fa` of `a` lies within [`GAP_CAP`] of face `fb` of `b`.
+fn corner_by(a: &Body, fa: usize, b: &Body, fb: usize) -> bool {
+    a.edge_faces_and_points()
+        .iter()
+        .filter(|(faces, _)| faces.iter().any(|&g| g as usize == fa))
+        .flat_map(|(_, pts)| pts.first().into_iter().chain(pts.last()))
+        .any(|&p| b.closest_to_point(&[fb], &[], arr(p)).ok().flatten().is_some_and(|c| c.distance <= GAP_CAP + TOUCH))
 }
 
 /// Which seam of the mitre cut face `fa` of `a` the face `skin` of `a` lies along: `Some(false)`
@@ -147,19 +160,21 @@ pub fn seam_round_bend(a: &Body, fa: usize, skin: usize) -> Option<bool> {
 }
 
 /// The bead on the touching mitre of face `fa` of `a` and face `fb` of `b`: along the outside
-/// seam (where the first part comes to a sharp edge), or the inside one if `inside`.
+/// seam (where the first part comes to a sharp edge), or the inside one if `inside`. Where the seam
+/// closes on itself (a mitred box section), along the edges of it that `picked`, the points picked
+/// on them, name, where they name several.
 ///
 /// # Errors
 /// [`MitreRefusal`].
-pub fn mitre_weld([(a, fa), (b, fb)]: [(&Body, usize); 2], face: MitreFace, inside: bool) -> Result<Body> {
+pub fn mitre_weld([(a, fa), (b, fb)]: [(&Body, usize); 2], face: MitreFace, inside: bool, picked: &[[f64; 3]]) -> Result<Body> {
     let picks = [(a, fa), (b, fb)];
-    let (sections, pieces) = uncut_sections(picks, face, inside, false)?;
+    let (sections, pieces) = uncut_sections(picks, face, inside, picked, false)?;
     // edge by edge, joined; where the kernel will not join two pieces on their shared section
     // (Blended's cubic faces, sm13: "the union deleted face 5"; their cut pieces neither, SM14),
     // one loft through every station, graded along the straight edges
     let body = match joined(&sections, &pieces) {
         Ok(Some(body)) => body,
-        Ok(None) | Err(_) => loft_regions(&uncut_sections(picks, face, inside, true)?.0)?,
+        Ok(None) | Err(_) => loft_regions(&uncut_sections(picks, face, inside, picked, true)?.0)?,
     };
     // each part cut out of the bead where it dips in.
     // shortcut: a cut the kernel refuses (SMLib "no radial sector" on the inside seam's lofted bead
@@ -179,10 +194,16 @@ pub fn mitre_weld([(a, fa), (b, fb)]: [(&Body, usize); 2], face: MitreFace, insi
 /// [`mitre_weld`]'s sections, station by station, and where each seam edge starts; `graded` as
 /// [`stations`] takes it. Where the closing line of any of them cuts into its arc, all of them
 /// close [`DIP`] lower at their toes: a loft takes as many segments of every section.
-pub(crate) fn uncut_sections(picks: [(&Body, usize); 2], face: MitreFace, inside: bool, graded: bool) -> Result<(Vec<(Plane, Region2)>, Vec<usize>)> {
-    let made = mitre_sections(picks, face, inside, graded, false)?;
+pub(crate) fn uncut_sections(
+    picks: [(&Body, usize); 2],
+    face: MitreFace,
+    inside: bool,
+    picked: &[[f64; 3]],
+    graded: bool,
+) -> Result<(Vec<(Plane, Region2)>, Vec<usize>)> {
+    let made = mitre_sections(picks, face, inside, picked, graded, false)?;
     if made.0.iter().any(|(_, region)| closing_cuts_arc(&region.outer.segs)) {
-        return mitre_sections(picks, face, inside, graded, true);
+        return mitre_sections(picks, face, inside, picked, graded, true);
     }
     Ok(made)
 }
@@ -225,6 +246,7 @@ fn mitre_sections(
     [(a, fa), (b, fb)]: [(&Body, usize); 2],
     face: MitreFace,
     inside: bool,
+    picked: &[[f64; 3]],
     graded: bool,
     lower: bool,
 ) -> Result<(Vec<(Plane, Region2)>, Vec<usize>)> {
@@ -255,7 +277,20 @@ fn mitre_sections(
         .map(|e| Run::of(a, e))
         .collect::<Result<Vec<_>>>()?;
     let m = scale(n, -1.0);
-    let (along, pieces) = stations(&chained(runs)?, m, graded);
+    let path = match chained(runs) {
+        // a ring (a mitred box section): the edges of it picked, on either part's side of the gap
+        Err(MitreRefusal::SeamClosed) => {
+            let on = |e: &CutEdge, q: [f64; 3]| a.closest_to_point(&[], &[e.edge], q).ok().flatten().is_some_and(|c| c.distance <= gap + TOUCH);
+            let named =
+                edges.iter().filter(|e| e.pts.len() > 1 && picked.iter().any(|&q| on(e, q))).map(|e| Run::of(a, e)).collect::<Result<Vec<Run>>>()?;
+            if named.len() < 2 {
+                return Err(MitreRefusal::SeamClosed);
+            }
+            chained(named)?
+        }
+        path => path?,
+    };
+    let (along, pieces) = stations(&path, m, graded);
     // across a gap each toe lies its half of the width out from its own part's edge
     let half = e + match face {
         MitreFace::Mark => mark_width(thickness(a, &skins).unwrap_or(MITRE_TOES / 2.0)) / 2.0,
@@ -328,8 +363,9 @@ fn joined(sections: &[(Plane, Region2)], pieces: &[usize]) -> Result<Option<Body
     Ok(body)
 }
 
-/// One edge of a part's cut face: its other face, its points, and the cosine between that face's
-/// normal (at the edge's middle) and the cut's: below 0 where the part comes to a sharp edge.
+/// One edge of a part's cut face: its index, its other face, its points, and the cosine between
+/// that face's normal (at the edge's middle) and the cut's: below 0 where the part comes to a
+/// sharp edge.
 struct CutEdge {
     edge: usize,
     skin: usize,

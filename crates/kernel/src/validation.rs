@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 
 use crate::body::Body;
+use crate::scx::bends::InputCorners;
 use crate::{KernelError, Result};
 
 /// When the kernel's full check of a result runs during a model evaluation.
@@ -227,7 +228,7 @@ pub fn full_check_findings(body: &Body) -> Result<Option<String>> {
     }
     with_full_check(|| {
         Ok(match held_check(body)? {
-            Verdict::Valid => None,
+            Verdict::Valid | Verdict::Undecided => None,
             Verdict::Refused(detail, _) => Some(detail),
         })
     })
@@ -278,6 +279,8 @@ pub fn full_check_report(body: &Body) -> Result<FullCheckReport> {
 enum Verdict {
     /// The check accepted the body.
     Valid,
+    /// Nothing found wrong, but the check couldn't decide everything it asked (decision 311).
+    Undecided,
     /// The check refused the body: each finding, one per `Kind: detail` line, and where the
     /// first is, where the check names it (decision 86).
     Refused(String, Option<Box<crate::failure::location::Site>>),
@@ -308,17 +311,28 @@ fn held_check_since(body: &Body, base: Option<&Body>) -> Result<Verdict> {
         (None, Some(b)) => crate::guard("body check", || crate::scx::queries::check_located(b, None, rigor).transpose().map_err(KernelError::from))?,
         (None, None) => crate::guard("body check", || held.check(None, rigor).transpose().map_err(KernelError::from))?.map(|v| (v, None)),
     };
-    Ok(match given {
-        None | Some((solidcraft_kernel_api::Validity::Valid, _)) => Verdict::Valid,
-        Some((solidcraft_kernel_api::Validity::Invalid(why), site)) => {
+    Ok(given.map_or(Verdict::Valid, |(validity, site)| read(body, validity, site)))
+}
+
+/// The verdict on `body` a kernel's check gives, a warning it passes with kept for
+/// [`take_check_warnings`].
+fn read(body: &Body, validity: solidcraft_kernel_api::Validity, site: Option<crate::failure::location::Site>) -> Verdict {
+    match validity {
+        solidcraft_kernel_api::Validity::Valid => Verdict::Valid,
+        solidcraft_kernel_api::Validity::Invalid(why) => {
             Verdict::Refused(why, site.map(|site| Box::new(crate::failure::location::Site { body: Some(body.clone()), ..site })))
         }
-        Some((solidcraft_kernel_api::Validity::Warned(why), _)) => {
+        solidcraft_kernel_api::Validity::Warned(why) => {
+            let undecided = why.contains(UNDECIDED);
             warn(why);
-            Verdict::Valid
+            if undecided { Verdict::Undecided } else { Verdict::Valid }
         }
-    })
+    }
 }
+
+/// The word a kernel's check warns with when it couldn't decide a question, which no other warning
+/// of it has (a vertex that is not manifold alone: decision 12).
+pub(crate) const UNDECIDED: &str = "undecided";
 
 thread_local! {
     /// The warnings of the checks that passed with one on this thread ([`take_check_warnings`]).
@@ -352,6 +366,30 @@ thread_local! {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum FeatureNote {
+    /// What the kernel's check found wrong with a body the feature made or changed, where none of
+    /// its steps asks for the check ([`fault_found`], behaviour decision 311): the body is kept.
+    CheckFound {
+        /// The body's name in the model.
+        body: String,
+        /// The one thing found is a face that runs through itself.
+        folds: bool,
+        /// What was found, in words; no "; " in them, which parts a feature's warnings.
+        found: String,
+    },
+    /// The kernel's check found nothing wrong with these bodies of the feature, but couldn't decide
+    /// everything it asked of them (behaviour decision 311): one note for the feature.
+    CheckUndecided {
+        /// The bodies' names in the model.
+        bodies: Vec<String>,
+    },
+    /// Edges or corners of these bodies are held more widely than the check allows a result of the
+    /// kernel's own, as an imported part the feature took has such edges (behaviour decision 321).
+    EdgesWide {
+        /// The bodies' names in the model.
+        bodies: Vec<String>,
+        /// The widest (mm): how far the edges may lie off their faces.
+        gap: f64,
+    },
     /// A face a draft of 0° stood upright (scx PF5888).
     DraftStraightened {
         /// The face, by its index (from 0; the words count from 1, decision 98) in the drafted
@@ -393,6 +431,17 @@ pub enum FeatureNote {
         /// face the body does not hold): the words then name no face, saying every face asked
         /// open stays closed, which the body returned as it was makes true.
         unnumbered: bool,
+    },
+    /// The wall behind a face asked open that a shell left closed may be thinner than asked
+    /// (behaviour decision 149, scx PF11994 `ThinBehindPick`).
+    ShellWallThin {
+        /// The face, by its index (from 0; the words count from 1) in the shelled body's face
+        /// order. `None`: it has no number there.
+        face: Option<usize>,
+        /// How thick the wall is at least, millimetres (`None`: not known).
+        at_least: Option<f64>,
+        /// The wall asked for, millimetres.
+        wall: f64,
     },
     /// What a mutual trim kept of a surface hangs on the side a piece leaves a cut on, which was
     /// read at places along the cut and not proved (behaviour decision 110).
@@ -461,6 +510,12 @@ pub enum FeatureNote {
         /// Where that was, on the section.
         at: solidcraft_values::Vec3,
     },
+    /// A loft that could not be built as near its guide rails as asked for, and was built farther
+    /// from them (behaviour decision 296).
+    LoftOffRails {
+        /// How far from its rails it was proved to stay within, millimetres.
+        by: f64,
+    },
 }
 
 /// What ends where the walls meet ([`FeatureNote::EndedShort`]).
@@ -482,10 +537,18 @@ impl FeatureNote {
     #[must_use]
     pub fn faces(&self) -> Vec<usize> {
         match self {
-            Self::DraftStraightened { face, .. } | Self::OffsetUsedUp { face, .. } => face.iter().copied().collect(),
+            Self::DraftStraightened { face, .. } | Self::OffsetUsedUp { face, .. } | Self::ShellWallThin { face, .. } => {
+                face.iter().copied().collect()
+            }
             Self::ShellWallsMeet { openings, .. } | Self::ShellCavityGone { openings, .. } => openings.clone(),
             Self::DraftEndedShort { face, .. } | Self::FaceUsedUp { face, .. } => vec![*face],
-            Self::TrimSideUnproved { .. } | Self::EndedShort { .. } | Self::LoftAngleOff { .. } => Vec::new(),
+            Self::CheckFound { .. }
+            | Self::CheckUndecided { .. }
+            | Self::EdgesWide { .. }
+            | Self::TrimSideUnproved { .. }
+            | Self::EndedShort { .. }
+            | Self::LoftAngleOff { .. }
+            | Self::LoftOffRails { .. } => Vec::new(),
         }
     }
 
@@ -493,6 +556,10 @@ impl FeatureNote {
     #[must_use]
     pub fn key(&self) -> &'static str {
         match self {
+            Self::CheckFound { folds: true, .. } => "diagnostic.check_found_fold",
+            Self::CheckFound { .. } => "diagnostic.check_found",
+            Self::CheckUndecided { .. } => "diagnostic.check_undecided",
+            Self::EdgesWide { .. } => "diagnostic.edges_wide",
             Self::DraftStraightened { named: true, face: Some(_), .. } => "diagnostic.draft_straightened_face",
             Self::DraftStraightened { .. } => "diagnostic.draft_straightened",
             Self::ShellWallsMeet { unnumbered: true, .. } => "diagnostic.shell_walls_meet_open_unnumbered",
@@ -507,6 +574,10 @@ impl FeatureNote {
                 1 => "diagnostic.shell_cavity_gone_open",
                 _ => "diagnostic.shell_cavity_gone_open_many",
             },
+            Self::ShellWallThin { face: Some(_), at_least: Some(_), .. } => "diagnostic.shell_wall_thin",
+            Self::ShellWallThin { face: Some(_), .. } => "diagnostic.shell_wall_thin_unread",
+            Self::ShellWallThin { at_least: Some(_), .. } => "diagnostic.shell_wall_thin_unnumbered",
+            Self::ShellWallThin { .. } => "diagnostic.shell_wall_thin_unnumbered_unread",
             Self::TrimSideUnproved { necks, .. } if !necks.is_empty() => "diagnostic.trim_neck_lost",
             Self::TrimSideUnproved { .. } => "diagnostic.trim_side_unproved",
             Self::EndedShort { what: EndedWhat::Through, .. } => "diagnostic.ended_short_through",
@@ -522,6 +593,7 @@ impl FeatureNote {
             Self::OffsetUsedUp { .. } => "diagnostic.offset_faces_used_up",
             Self::LoftAngleOff { last: false, .. } => "diagnostic.loft_angle_off_first",
             Self::LoftAngleOff { last: true, .. } => "diagnostic.loft_angle_off_last",
+            Self::LoftOffRails { .. } => "diagnostic.loft_off_rails",
         }
     }
 
@@ -531,6 +603,15 @@ impl FeatureNote {
     #[must_use]
     pub fn args(&self) -> Vec<(&'static str, String)> {
         match self {
+            Self::CheckFound { body, folds, found } => {
+                let mut out = vec![("body", body.clone())];
+                if !folds {
+                    out.push(("found", found.clone()));
+                }
+                out
+            }
+            Self::CheckUndecided { bodies } => vec![("bodies", bodies.join(", "))],
+            Self::EdgesWide { bodies, gap } => vec![("bodies", bodies.join(", ")), ("gap", format!("{gap:.3}"))],
             &Self::DraftStraightened { face, tilt, named } => {
                 let mut out = vec![("tilt", signed_degrees(tilt * (180.0 / std::f64::consts::PI)))];
                 if let (true, Some(face)) = (named, face) {
@@ -544,6 +625,13 @@ impl FeatureNote {
                     let shown = openings.iter().map(|&i| solidcraft_values::numbering::shown(i).to_string());
                     out.push(("faces", shown.collect::<Vec<_>>().join(", ")));
                 }
+                out
+            }
+            // Rounded down, as the words say "at least".
+            Self::ShellWallThin { face, at_least, wall } => {
+                let mut out = vec![("wall", crate::blend::trimmed_mm(*wall))];
+                out.extend(face.map(|f| ("face", solidcraft_values::numbering::shown(f).to_string())));
+                out.extend(at_least.map(|t| ("least", crate::blend::trimmed_mm((t * 1e6).floor() / 1e6))));
                 out
             }
             Self::TrimSideUnproved { body, near, necks } => {
@@ -583,6 +671,8 @@ impl FeatureNote {
                 let tenths = (by * (180.0 / std::f64::consts::PI) * 10.0).ceil().max(1.0);
                 vec![("angle", format!("{:.1}", tenths / 10.0))]
             }
+            // Rounded up, as the words say "within".
+            Self::LoftOffRails { by } => vec![("within", crate::blend::trimmed_mm((by * 1e3).ceil() / 1e3))],
         }
     }
 
@@ -592,6 +682,20 @@ impl FeatureNote {
         let args = self.args();
         let arg = |name: &str| args.iter().find(|(n, _)| *n == name).map_or("", |(_, v)| v.as_str()).to_owned();
         match self.key() {
+            "diagnostic.check_found_fold" => {
+                format!("The kernel's check finds that a face of {} runs through itself, so later features may fail on it", arg("body"))
+            }
+            "diagnostic.check_found" => {
+                format!("The kernel's check finds a fault in {}, so later features may fail on it: {}", arg("body"), arg("found"))
+            }
+            "diagnostic.check_undecided" => {
+                format!("The kernel couldn't check everything on {}, so a fault there may go unnoticed", arg("bodies"))
+            }
+            "diagnostic.edges_wide" => format!(
+                "Edges of {} lie up to {} mm off their faces, as those of the imported part do, so later features may fail there",
+                arg("bodies"),
+                arg("gap")
+            ),
             "diagnostic.draft_straightened_face" => {
                 format!("Face {} was drafted to 0°, so it now stands upright (it was {}°)", arg("face"), arg("tilt"))
             }
@@ -651,6 +755,29 @@ impl FeatureNote {
             "diagnostic.offset_used_up_unnumbered" => format!("The move used up a face: nothing of it is left, near {}", arg("place")),
             "diagnostic.loft_angle_off_first" => format!("The angle at the first section is approximate: up to {}° off", arg("angle")),
             "diagnostic.loft_angle_off_last" => format!("The angle at the last section is approximate: up to {}° off", arg("angle")),
+            "diagnostic.loft_off_rails" => {
+                format!("The loft could not follow its guide rails closely everywhere: it stays within {} mm of them", arg("within"))
+            }
+            "diagnostic.shell_wall_thin" => format!(
+                "The wall behind face {}, which stays closed, may be thinner than the {} mm asked: it is at least {} mm",
+                arg("face"),
+                arg("wall"),
+                arg("least")
+            ),
+            "diagnostic.shell_wall_thin_unread" => format!(
+                "The wall behind face {}, which stays closed, may be thinner than the {} mm asked, and how thin could not be told: check it there",
+                arg("face"),
+                arg("wall")
+            ),
+            "diagnostic.shell_wall_thin_unnumbered" => format!(
+                "The wall behind a face asked open that stays closed may be thinner than the {} mm asked: it is at least {} mm",
+                arg("wall"),
+                arg("least")
+            ),
+            "diagnostic.shell_wall_thin_unnumbered_unread" => format!(
+                "The wall behind a face asked open that stays closed may be thinner than the {} mm asked, and how thin could not be told: check it",
+                arg("wall")
+            ),
             "diagnostic.shell_walls_meet" => {
                 format!("Walls of {} mm meet: the shell leaves no cavity, so the body stays solid", arg("wall"))
             }
@@ -711,6 +838,12 @@ thread_local! {
 /// result is made.
 pub(crate) fn feature_note(n: FeatureNote) {
     FEATURE_NOTES.with(|v| v.borrow_mut().push(n));
+}
+
+/// A note that the check of body `name`, which the feature made itself, couldn't decide everything
+/// ([`FeatureNote::CheckUndecided`]).
+pub fn note_undecided(name: &str) {
+    feature_note(FeatureNote::CheckUndecided { bodies: vec![name.to_owned()] });
 }
 
 /// [`feature_note`] of a note on `b`, the body the operation took, with the place of each face
@@ -823,6 +956,70 @@ pub fn take_warning_places() -> Vec<crate::failure::location::FailureLocation> {
     WARNING_PLACES.with(|p| std::mem::take(&mut *p.borrow_mut()))
 }
 
+/// Everything this thread has noted for the feature running on it, in all its queues
+/// ([`set_aside`]).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Queues {
+    plain: FeatureNotes,
+    typed: Vec<FeatureNote>,
+    checks: Vec<String>,
+}
+
+impl Queues {
+    /// This thread's, taken.
+    fn take() -> Queues {
+        Queues {
+            plain: FeatureNotes { notices: take_feature_notices(), places: take_warning_places() },
+            typed: take_feature_notes(),
+            checks: take_check_warnings(),
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.plain.notices.is_empty() && self.plain.places.is_empty() && self.typed.is_empty() && self.checks.is_empty()
+    }
+
+    /// Made this thread's own, in place of what it has.
+    fn put(self) {
+        NOTICES.with(|q| *q.borrow_mut() = self.plain.notices);
+        WARNING_PLACES.with(|q| *q.borrow_mut() = self.plain.places);
+        FEATURE_NOTES.with(|q| *q.borrow_mut() = self.typed);
+        WARNINGS.with(|q| *q.borrow_mut() = self.checks);
+    }
+
+    /// Noted again on this thread, each but once.
+    pub(crate) fn give_back(self) {
+        fn add<T: PartialEq>(queue: &RefCell<Vec<T>>, new: Vec<T>) {
+            let mut queue = queue.borrow_mut();
+            for n in new {
+                if !queue.contains(&n) {
+                    queue.push(n);
+                }
+            }
+        }
+        NOTICES.with(|q| add(q, self.plain.notices));
+        WARNING_PLACES.with(|q| q.borrow_mut().extend(self.plain.places));
+        FEATURE_NOTES.with(|q| add(q, self.typed));
+        WARNINGS.with(|q| add(q, self.checks));
+    }
+}
+
+/// `f` run with this thread's queues set aside, and what it noted, taken from them. What was noted
+/// before is back after, as it was, also when `f` panics.
+pub(crate) fn set_aside<R>(f: impl FnOnce() -> R) -> (R, Queues) {
+    struct Before(Option<Queues>);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            if let Some(before) = self.0.take() {
+                before.put();
+            }
+        }
+    }
+    let _before = Before(Some(Queues::take()));
+    let made = f();
+    (made, Queues::take())
+}
+
 /// What `f` notes on this thread ([`notice`], [`warning_at`]), taken from it and returned with
 /// its result; what was noted before stays noted. For a feature that runs part of its work on
 /// another thread ([`crate::map_on_threads`]): a notice there is noted on that thread, which the
@@ -845,30 +1042,57 @@ pub struct FeatureNotes {
     pub places: Vec<crate::failure::location::FailureLocation>,
 }
 
-/// `notes` noted again on this thread, as said there.
+/// `notes` noted again on this thread, as said there, but words this thread has already only once
+/// ([`notice_once`]): the bodies of one feature, each built on its own thread, can meet one warning.
 pub fn renote(notes: FeatureNotes) {
-    NOTICES.with(|n| n.borrow_mut().extend(notes.notices));
+    NOTICES.with(|n| {
+        let mut said = n.borrow_mut();
+        for why in notes.notices {
+            if !said.contains(&why) {
+                said.push(why);
+            }
+        }
+    });
     WARNING_PLACES.with(|p| p.borrow_mut().extend(notes.places));
 }
 
 thread_local! {
-    /// The `not certified` lines of the files the writers on this thread wrote
-    /// ([`take_export_provenance`]).
-    static EXPORT_PROVENANCE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// The `not certified` lines of the files the writers on this thread wrote since
+    /// [`with_export_provenance`] began; `None` outside one, where nobody asked for them.
+    static EXPORT_PROVENANCE: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
 }
 
-/// A writer wrote a file that says what in it is not certified (scx's `Provenance`, its
-/// `not certified: ..` lines; research 105 §5.3): kept for the export to report.
-pub(crate) fn note_export_provenance(lines: Vec<String>) {
-    if !lines.is_empty() {
-        EXPORT_PROVENANCE.with(|p| p.borrow_mut().extend(lines));
+/// A writer wrote a file that holds geometry not certified (scx's `Provenance`, its
+/// `not certified: ..` lines): told to the export that runs it ([`with_export_provenance`]), each line
+/// once. A body written as a step of something else (a weld kept as STEP text) has no such export,
+/// and its lines go nowhere: they are not the next file's.
+pub fn note_export_provenance(lines: Vec<String>) {
+    EXPORT_PROVENANCE.with(|p| {
+        if let Some(said) = p.borrow_mut().as_mut() {
+            for line in lines {
+                if !said.contains(&line) {
+                    said.push(line);
+                }
+            }
+        }
+    });
+}
+
+/// What `write` gives, with the `not certified` lines of the files written in it on this thread:
+/// none when every body written was certified.
+pub fn with_export_provenance<T>(write: impl FnOnce() -> T) -> (T, Vec<String>) {
+    /// Puts back what an export around this one gathered, on a panic too.
+    struct Around(Option<Vec<String>>);
+    impl Drop for Around {
+        fn drop(&mut self) {
+            let before = self.0.take();
+            EXPORT_PROVENANCE.with(|p| *p.borrow_mut() = before);
+        }
     }
-}
-
-/// The `not certified` lines of the files written on this thread since the last call, taken:
-/// empty when every body written was certified.
-pub fn take_export_provenance() -> Vec<String> {
-    EXPORT_PROVENANCE.with(|p| std::mem::take(&mut *p.borrow_mut()))
+    let _around = Around(EXPORT_PROVENANCE.with(|p| p.borrow_mut().replace(Vec::new())));
+    let made = write();
+    let lines = EXPORT_PROVENANCE.with(|p| p.borrow_mut().take()).unwrap_or_default();
+    (made, lines)
 }
 
 /// The words a step's refusal has when the check refuses its result.
@@ -891,10 +1115,120 @@ pub fn check_kept(body: &Body) -> Result<()> {
 /// the feature): the edge gaps are asked only of the edges the feature changed
 /// ([`held_check_since`]). With no `base` (a body the feature made new) it is [`check_kept`].
 pub fn check_kept_since(body: &Body, base: Option<&Body>) -> Result<()> {
+    check_kept_decided(body, base, &[]).map(|_| ())
+}
+
+/// [`check_kept_since`], saying whether the check decided everything it asked: `false` where it
+/// found nothing wrong but left a question open (behaviour decision 311).
+///
+/// `inputs` are the bodies the feature took: a corner at which a face of one of them has no normal
+/// already refuses nothing, as the feature didn't make it (a split of an oloid's wall). Nor does an
+/// edge or corner held too widely where an input brought one at least half as wide, as an imported part
+/// whose edges lie off its faces does (#38224).
+///
+/// # Errors
+///
+/// As [`check_kept_since`]'s.
+pub fn check_kept_decided(body: &Body, base: Option<&Body>, inputs: &[&Body]) -> Result<bool> {
     if body.is_mesh() {
-        return Ok(());
+        return Ok(true);
     }
-    verdict("check", held_check_since(body, base.filter(|b| !b.is_mesh())))
+    let base = base.filter(|b| !b.is_mesh());
+    let mut checked = held_check_since(body, base);
+    if let Ok(Verdict::Refused(detail, _)) = &checked
+        && detail.lines().any(|l| ["FlatCorner", "WideEdge", "WideVertex"].iter().any(|kind| l.contains(kind)))
+        && !inputs.is_empty()
+    {
+        let flat = InputCorners { at: Vec::new(), ..InputCorners::of_bodies(inputs.iter().copied()) };
+        checked = without(body, base, &flat).map(|left| left.unwrap_or(Verdict::Valid));
+    }
+    let decided = !matches!(checked, Ok(Verdict::Undecided));
+    verdict("check", checked).map(|()| decided)
+}
+
+/// The check of `body` again, without what only says what `input` has ([`crate::scx::bends`]); `None`
+/// for a body scx doesn't hold.
+fn without(body: &Body, base: Option<&Body>, input: &InputCorners) -> Result<Option<Verdict>> {
+    fn scx_of(b: &Body) -> Option<&crate::scx::ScxBody> {
+        b.held_body()?.as_any().downcast_ref()
+    }
+    let Some(held) = scx_of(body) else { return Ok(None) };
+    let (left, site) =
+        crate::guard("body check", || crate::scx::queries::check_without(held, base.and_then(scx_of), input).map_err(KernelError::from))?;
+    Ok(Some(read(body, left, site)))
+}
+
+/// What [`fault_found`] finds of a body.
+#[derive(Debug)]
+pub enum KeptFound {
+    /// Nothing wrong, or nothing to check.
+    Passed,
+    /// Nothing wrong, but the check couldn't decide everything.
+    Undecided,
+    /// A fault, as the feature's note.
+    Fault(FeatureNote),
+}
+
+/// The check [`fault_found`] runs: [`held_check_since`], and where it finds what the feature's input
+/// may have had already, what is left of its findings without that.
+fn fault_since(body: &Body, base: Option<&Body>, input: &dyn Fn() -> InputCorners) -> Result<Verdict> {
+    let found = held_check_since(body, base)?;
+    let Verdict::Refused(detail, _) = &found else { return Ok(found) };
+    let drawn = |l: &str| {
+        l.starts_with("CurveShape") && (l.contains("Kink") || l.contains("Radius"))
+            || l.starts_with("SurfaceFlaw") && (l.contains("Crease") || l.contains("FlatCorner"))
+            || l.starts_with("VerticesWithinCoincidence")
+            || l.starts_with("WideEdge")
+            || l.starts_with("WideVertex")
+    };
+    if !detail.lines().any(drawn) {
+        return Ok(found);
+    }
+    Ok(without(body, base, &input())?.unwrap_or(found))
+}
+
+/// The check [`check_kept_since`] runs, of body `name` of a feature whose steps left it none (most
+/// surface steps, a split, an extrusion on its own): what it finds is a note, never a refusal
+/// (behaviour decision 311). Where the fault is, is kept as the warning's place
+/// ([`warning_at`]). A check that can't run leaves the body undecided. What the feature was built from
+/// having too is no fault (`input` gives that; it is asked only where the check finds such a thing).
+///
+/// # Errors
+///
+/// The work was stopped.
+pub fn fault_found(name: &str, body: &Body, base: Option<&Body>, input: &dyn Fn() -> InputCorners) -> Result<KeptFound> {
+    if body.is_mesh() {
+        return Ok(KeptFound::Passed);
+    }
+    match fault_since(body, base.filter(|b| !b.is_mesh()), input) {
+        Ok(Verdict::Valid) => Ok(KeptFound::Passed),
+        Ok(Verdict::Undecided) => Ok(KeptFound::Undecided),
+        Ok(Verdict::Refused(detail, site)) => {
+            log::warn!("check of {name}, kept with a warning: {detail}");
+            if let Some(site) = site {
+                warning_at(*site);
+            }
+            let folds = detail.lines().all(|l| l.starts_with("FaceFolds"));
+            Ok(KeptFound::Fault(FeatureNote::CheckFound { body: name.to_owned(), folds, found: in_words(&detail).replace("; ", ", ") }))
+        }
+        Err(stopped @ KernelError::Stopped(_)) => Err(stopped),
+        Err(why) => {
+            log::warn!("the check of {name} could not run: {why}");
+            Ok(KeptFound::Undecided)
+        }
+    }
+}
+
+/// How widely (mm) the widest edge or corner of `body` is held, where that is more than the check
+/// allows a result of the kernel's own: how far an imported part's edges lie off its faces. `None`
+/// within that, and for a mesh body.
+#[must_use]
+pub fn edges_wide(body: &Body) -> Option<f64> {
+    if body.is_mesh() {
+        return None;
+    }
+    let widest = crate::scx::bends::widest(body);
+    (widest >= scx_num::consts::MAX_ACCURACY_RATIO * body.tolerance()).then_some(widest)
 }
 
 /// The check a feature runs at its end ([`check_kept_since`]), of `made`, which step `what` made from
@@ -906,12 +1240,64 @@ pub(crate) fn check_made(what: &str, made: &Body, body: &Body) -> Result<()> {
 /// What [`check_kept`] makes of the check of what step `what` made.
 fn verdict(what: &str, check: Result<Verdict>) -> Result<()> {
     match check? {
-        Verdict::Valid => Ok(()),
+        Verdict::Valid | Verdict::Undecided => Ok(()),
         // Where the check failed the body, as the refusal's place (decision 86).
-        Verdict::Refused(detail, site) => Err(match site {
-            Some(site) => KernelError::Failed(format!("{what}: {REFUSES_RESULT} {detail}")).at(*site),
-            None => KernelError::Failed(format!("{what}: {REFUSES_RESULT} {detail}")),
-        }),
+        Verdict::Refused(detail, site) => {
+            log::warn!("{what}: {REFUSES_RESULT} {detail}");
+            let said = format!("{what}: {REFUSES_RESULT} {}", in_words(&detail));
+            Err(match site {
+                Some(site) => match site.point {
+                    Some(p) => KernelError::Failed(format!("{said}, the first near {}", crate::text::point_text(p))).at(*site),
+                    None => KernelError::Failed(said).at(*site),
+                },
+                None => KernelError::Failed(said),
+            })
+        }
+    }
+}
+
+/// The findings of a check, one `Kind: detail` each a line, in a user's words: each sort of fault once,
+/// in the order found. The kernel's own names and numbers go to the log.
+fn in_words(findings: &str) -> String {
+    let mut said: Vec<&str> = Vec::new();
+    for line in findings.lines() {
+        let words = match line.split([':', ' ', '{']).next().unwrap_or_default() {
+            "FacesCross" => "two faces cross",
+            "ShellsTouch" => "two parts of the boundary touch where no edge joins them",
+            "LoopsCross" => "the edges round a face cross",
+            "EdgesOverlap" | "EdgesWithinCoincidence" | "EdgeAlongChain" => "two edges lie on each other",
+            "VerticesWithinCoincidence" => "two corners lie on each other",
+            "FaceFolds" => "a face folds over itself",
+            "FacePinched" => "a face is pinched to a point",
+            "Slit" => "a face is cut open along an edge",
+            "SurfaceFlaw" => "a face has a crease, a point or a cusp in it",
+            "CurveShape" | "TrimShape" => "an edge has a kink in it",
+            "EdgeOffFace" | "PcurveOffEdge" => "an edge doesn't lie on its face",
+            "VertexOffEdge" => "an edge doesn't end at its corner",
+            "DegenerateEdge" => "an edge is too short",
+            "WideVertex" | "WideEdge" | "LooseEdge" | "TubeNotClear" => "an edge or corner doesn't fit closely enough",
+            "NotSolid" | "InsideOut" | "ShellMisplaced" | "LoopNotNested" | "OddEuler" | "RadialOrder" => "its faces don't close into a solid",
+            _ => "it isn't sound",
+        };
+        if !said.contains(&words) {
+            said.push(words);
+        }
+    }
+    said.join("; ")
+}
+
+#[cfg(test)]
+mod words_tests {
+    use super::in_words;
+
+    /// A check's findings are said once each, without the kernel's names for them.
+    #[test]
+    fn findings_are_said_in_words_once_each() {
+        let found = "SurfaceFlaw: SurfaceFlaw { face: FaceId(0), flaw: Crease { axis: U, knot: 1.0 } }\n\
+                     CurveShape: CurveShape { edge: EdgeId(0), test: Kink, at: 1.0 }\n\
+                     CurveShape: CurveShape { edge: EdgeId(1), test: Kink, at: 1.0 }";
+        assert_eq!(in_words(found), "a face has a crease, a point or a cusp in it; an edge has a kink in it");
+        assert_eq!(in_words("SomethingNew: SomethingNew { x: 1 }"), "it isn't sound");
     }
 }
 
@@ -1036,7 +1422,7 @@ pub fn failing_check(body: &Body) -> Result<Checked> {
         return Ok(Checked::NotChecked(NotChecked::Mesh));
     }
     Ok(match held_check(body)? {
-        Verdict::Valid => Checked::Passed,
+        Verdict::Valid | Verdict::Undecided => Checked::Passed,
         Verdict::Refused(detail, _) => CheckFailure::of(&detail).map_or(Checked::Passed, Checked::Failed),
     })
 }
@@ -1119,8 +1505,18 @@ pub fn detach_kept_since(body: &Body, base: Option<&Body>) -> KeptCheck {
 impl KeptCheck {
     /// The check: [`check_kept`]'s result for the body it was detached from.
     pub fn run(self) -> Result<()> {
+        self.run_decided(&[]).map(|_| ())
+    }
+
+    /// [`KeptCheck::run`], saying whether the check decided everything it asked
+    /// ([`check_kept_decided`], which says what `inputs` are).
+    ///
+    /// # Errors
+    ///
+    /// As [`KeptCheck::run`]'s.
+    pub fn run_decided(self, inputs: &[&Body]) -> Result<bool> {
         let KeptCheck(kept, base, stop) = self;
-        crate::stop::scoped(stop, || kept.map_or(Ok(()), |body| check_kept_since(&body, base.as_deref())))
+        crate::stop::scoped(stop, || kept.map_or(Ok(true), |body| check_kept_decided(&body, base.as_deref(), inputs)))
     }
 }
 
@@ -1153,6 +1549,18 @@ mod tests {
         let free = crate::stop::Stop::new();
         let detached = free.within(|| detach_kept(&body));
         assert!(detached.run().is_ok(), "a token never stopped changes nothing");
+    }
+
+    /// Two bodies of one feature, each built on its own, meet one warning: it is said once, and what
+    /// only one of them said stays.
+    #[test]
+    fn a_warning_two_bodies_of_a_feature_meet_is_said_once() {
+        let _ = take_feature_notices();
+        let of = |own: &str| noted(|| ["both", own].into_iter().for_each(|why| notice_once(why.to_string(), Vec::new()))).1;
+        let (first, second) = (of("first"), of("second"));
+        renote(first);
+        renote(second);
+        assert_eq!(take_feature_notices(), ["both", "first", "second"]);
     }
 
     #[test]
@@ -1231,6 +1639,60 @@ mod tests {
         assert!(r.as_ref().is_err_and(|e| e.to_string().contains("ancel")), "{r:?}");
     }
 
+    /// The sheet over a net of two by two points: a flat one with its corner at the first point in the
+    /// middle of a straight side, so that it has no normal there, as its input has; and with a second
+    /// sheet through its middle. The corner is the input's, so both pass the check of a feature. That
+    /// the two cross only the full check sees: it has to say so, corner or no corner.
+    #[test]
+    fn a_full_check_beside_a_corner_of_the_input_still_finds_a_crossing() {
+        let sheet = |points: [[[f64; 3]; 2]; 2]| {
+            let net = crate::nets::NetInput { degree: [1, 1], knots: None, points: points.map(Vec::from).into(), weights: None };
+            let surface = crate::nets::net_surface(&net).unwrap();
+            crate::scx::ScxBody::hold(crate::scx::with_cx(|cx| scx_make::nurbs_sheet(surface, None, cx)).unwrap().body).as_body()
+        };
+        let input = sheet([[[0.0, 0.0, 0.0], [-10.0, 0.0, 0.0]], [[10.0, 0.0, 0.0], [0.0, 10.0, 0.0]]]);
+        let through = sheet([[[0.0, 2.0, -5.0], [0.0, 2.0, 5.0]], [[0.0, 6.0, -5.0], [0.0, 6.0, 5.0]]]);
+        let (both, _) = scx_brep::compound(&[input.scx().unwrap(), through.scx().unwrap()], &scx_brep::Document::default()).unwrap();
+        let both = crate::scx::ScxBody::hold(both).as_body();
+        let alone = check_kept_decided(&input, None, &[]).unwrap_err().to_string();
+        assert!(alone.contains("a crease, a point or a cusp"), "the corner is found where no input has it: {alone}");
+        for body in [&input, &both] {
+            check_kept_decided(body, None, &[&input]).unwrap_or_else(|e| panic!("the corner is the input's: {e}"));
+        }
+        with_full_check(|| {
+            check_kept_decided(&input, None, &[&input]).unwrap_or_else(|e| panic!("nothing else is wrong with the input: {e}"));
+            for base in [None, Some(&input)] {
+                let said = check_kept_decided(&both, base, &[&input]).unwrap_err().to_string();
+                assert!(said.contains("two faces cross") && !said.contains("a cusp"), "{said}");
+            }
+        });
+    }
+
+    /// What a writer says is kept for the export that runs it and for no other: not from before it,
+    /// not from an export inside it, and nothing is left after it, or after one that panics.
+    #[test]
+    fn the_lines_of_a_file_go_to_its_own_export_alone() {
+        let line = |n: usize| vec![format!("not certified: unbounded {n}")];
+        note_export_provenance(line(1));
+        let ((), said) = with_export_provenance(|| {
+            note_export_provenance(line(2));
+            note_export_provenance(line(2));
+            let ((), inner) = with_export_provenance(|| note_export_provenance(line(3)));
+            assert_eq!(inner, line(3));
+            note_export_provenance(line(4));
+        });
+        assert_eq!(said, [line(2), line(4)].concat());
+        let stopped = std::panic::catch_unwind(|| {
+            with_export_provenance(|| {
+                note_export_provenance(line(5));
+                std::panic::resume_unwind(Box::new("stop"))
+            })
+        });
+        assert!(stopped.is_err());
+        note_export_provenance(line(6));
+        assert_eq!(with_export_provenance(|| ()).1, Vec::<String>::new());
+    }
+
     #[test]
     fn modes_are_named_as_they_are_saved() {
         for v in Validation::ALL {
@@ -1250,5 +1712,36 @@ mod tests {
         let refusal = verdict("boolean", Ok(Verdict::Refused("FacesCross: a".into(), None))).unwrap_err();
         assert!(is_result_only_check_refusal(&refusal), "{refusal}");
         assert!(!is_result_only_check_refusal(&KernelError::Failed("boolean: operation failed".into())));
+    }
+
+    /// Two flat rectangles 60 mm high share one side when the stitch spans their gap, and two squares
+    /// that meet at a corner alone stay two sheets. The feature's check gives the same verdict inline and
+    /// detached (#38599), and a detached check heard a stop. (Main also edits solidcore's record and has
+    /// it checked; a body of scx's is checked as it was built.)
+    ///
+    /// Test change: main's kernel joins the two squares into one shell at their corner. scx's ruling: a
+    /// stitch joins edges, not lone corners, so there are two shells. The shape is the same: each square
+    /// keeps its four edges, all eight open.
+    #[test]
+    fn a_detached_check_keeps_the_stitchs_verdict_on_a_flat_gap() {
+        use crate::surfaces::{patch_region, stitch_at_requested_tolerance};
+        use solidcraft_values::{Loop2, Plane, Region2, Vec2};
+        let flat = |x0, y0, x1, y1| {
+            let outer = Loop2::polygon(&[Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)]);
+            patch_region(&Plane::XY, &Region2 { outer, holes: vec![] }).unwrap()
+        };
+        let sewn = |a: &Body, b: &Body, tol: f64| {
+            let sewn = validating(Validation::EachFeature, || stitch_at_requested_tolerance(&[a, b], tol)).0.unwrap();
+            check_kept(&sewn).unwrap();
+            detach_kept(&sewn).run().unwrap();
+            (sewn.face_count(), sewn.shell_count(), sewn.edge_count(), sewn.open_edge_count().unwrap())
+        };
+        for (gap, tol, joined) in [(0.02, 0.005, false), (0.0001, 0.0, true), (0.02, 0.05, true), (0.02, 0.1, true), (0.001, 0.0, false)] {
+            let counts = sewn(&flat(0.0, 0.0, 100.0, 60.0), &flat(100.0 + gap, 0.0, 200.0, 60.0), tol);
+            assert_eq!(counts, if joined { (2, 1, 7, 6) } else { (2, 2, 8, 8) }, "gap {gap}, tolerance {tol}");
+        }
+        for tol in [0.001, 0.05] {
+            assert_eq!(sewn(&flat(0.0, 0.0, 20.0, 20.0), &flat(-20.0, -20.0, -4e-5, 0.0), tol), (2, 2, 8, 8), "corners, tolerance {tol}");
+        }
     }
 }

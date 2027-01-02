@@ -178,12 +178,12 @@ fn spec(g: Continuity) -> PatchSpec {
 }
 
 fn report(name: &str, r: &PatchReport) {
-    eprintln!("{name}: general {}, curvature jump {:e}", r.general, r.jumps[2]);
+    eprintln!("{name}: general {}, curvature jump {:?}", r.general, r.jumps[2]);
 }
 
 /// Whether `r` is a refusal naming what scx does not build.
-fn unported<T: std::fmt::Debug>(r: &crate::Result<T>) -> bool {
-    matches!(r, Err(e) if e.to_string().contains("unported"))
+fn unsupported<T: std::fmt::Debug>(r: &crate::Result<T>) -> bool {
+    matches!(r, Err(e) if e.to_string().contains("not supported yet"))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -477,17 +477,35 @@ fn open_partial_or_hostile_picks_are_refused() {
     assert!(patch_edges(&open, &[Vec3::new(500.0, 500.0, 500.0)]).is_err());
 }
 
-/// Crown 0 is the plain patch. scx's patch has no crown, so any other crown is refused by name
-/// (it filled the middle out before); a hostile crown is refused before anything is built.
+/// Crown 0 is the plain patch. A crown moves the middle off the plain patch along the normal of the
+/// loop's plane, by the crown times the diagonal of the patch's box there, and no edge: one below 0 as
+/// far the other way. The cup's corners are 20 from its middle, so that diagonal is between 20 and the
+/// 20·√8 of a square round them all. A hostile crown is refused before anything is built.
+///
+/// Test change: a crown other than 0 was refused as not passed on to scx; it is now (decision 303).
 #[test]
-fn crowns_are_the_plain_patch_or_refused() {
+fn a_crown_fills_the_patch_out_or_draws_it_in() {
     let (_, open, rim) = cup(&regular(5, 0.3), Vec2::ZERO);
     let plain = patch_edges(&open, &rim).unwrap();
     let same = patch_edges_crowned(&open, &rim, 0.0).unwrap();
-    assert_eq!(measure(&plain).unwrap().volume, measure(&same).unwrap().volume, "crown 0 is patch_edges");
-    for crown in [0.25, -0.25] {
-        assert!(unported(&patch_edges_crowned(&open, &rim, crown)), "crown {crown}");
-    }
+    assert_eq!(measure(&plain).unwrap().area, measure(&same).unwrap().area, "crown 0 is patch_edges");
+    let face = |body: &Body| {
+        let mut all = Patch::all(body);
+        assert_eq!(all.len(), 1, "one face");
+        all.remove(0)
+    };
+    // The same place of the patch's box, its middle, on each.
+    let flat = face(&plain);
+    let middle = [0, 1].map(|k| 0.5 * (flat.lo[k] + flat.hi[k]));
+    let [out, back] = [0.25, -0.25].map(|crown| {
+        let crowned = patch_edges_crowned(&open, &rim, crown).unwrap();
+        for (a, b) in free_edge_points(&plain).into_iter().zip(free_edge_points(&crowned)) {
+            assert!(a.dist(b) < 1e-9, "crown {crown}: an edge moved from {a:?} to {b:?}");
+        }
+        face(&crowned).point(middle) - flat.point(middle)
+    });
+    assert!((out + back).len() < 1e-9, "{out:?} and {back:?}");
+    assert!((0.25 * 20.0..0.25 * 20.0 * 8f64.sqrt()).contains(&out.len()), "the middle moves {out:?}");
     for crown in [f64::NAN, f64::INFINITY, 3.01, -0.91, 1e300] {
         let e = patch_edges_crowned(&open, &rim, crown).unwrap_err();
         assert!(e.to_string().contains("crown must be between -0.9 and 3"), "crown {crown}: {e}");
@@ -519,11 +537,11 @@ fn a_loop_across_two_surfaces_follows_edges_that_moved_within_the_picks_reach() 
         assert!((area - 100.0).abs() < 1e-9, "the square's area: {area}");
     };
     let moved = [Vec3::new(5.0, 0.3, 5.0), Vec3::new(9.7, 5.0, 5.0), Vec3::new(5.0, 9.7, 5.0), Vec3::new(0.3, 5.0, 5.0)];
-    square(&patch_edges_across(&[&first, &second], &moved, &spec).unwrap());
+    square(&patch_edges_across(&[&first, &second], &moved, &spec).unwrap().0);
     // The same loop asked of the other wall first, and picked on the edges themselves.
-    square(&patch_edges_across(&[&second, &first], &moved, &spec).unwrap());
+    square(&patch_edges_across(&[&second, &first], &moved, &spec).unwrap().0);
     let on = [Vec3::new(5.0, 0.0, 5.0), Vec3::new(10.0, 5.0, 5.0), Vec3::new(5.0, 10.0, 5.0), Vec3::new(0.0, 5.0, 5.0)];
-    square(&patch_edges_across(&[&first, &second], &on, &spec).unwrap());
+    square(&patch_edges_across(&[&first, &second], &on, &spec).unwrap().0);
     // Past the reach of both walls: no edge there.
     let far = [Vec3::new(5.0, 1.0, 5.0), moved[1], moved[2], moved[3]];
     let e = patch_edges_across(&[&first, &second], &far, &spec).unwrap_err();
@@ -547,7 +565,7 @@ fn a_loop_across_two_surfaces_keeps_each_edges_own_continuity() {
     let (back, front) = (wall(0.0), wall(PI));
     let rim = [Vec3::new(0.0, 10.0, 10.0), Vec3::new(0.0, -10.0, 10.0)];
     let own = |g: [Continuity; 2]| PatchSpec { edges: rim.iter().copied().zip(g).collect(), ..PatchSpec::default() };
-    let patch = |bodies: [&Body; 2], spec: &PatchSpec| patch_edges_across(&bodies, &rim, spec).unwrap();
+    let patch = |bodies: [&Body; 2], spec: &PatchSpec| patch_edges_across(&bodies, &rim, spec).unwrap().0;
     // The largest angle (degrees) between the patch's normal and the wall's along the edge on the
     // side `y` of the axis, clear of the edge's ends.
     let off_the_wall = |lid: &Body, y: f64| {
@@ -666,7 +684,7 @@ fn a_hexagonal_rim_fills_g1_to_walls_meeting_at_angles() {
         }
         Err(e) => {
             eprintln!("hexagon g1: {e}");
-            assert!(e.to_string().contains("unported") || e.to_string().contains("cannot patch"), "{e}");
+            assert!(e.to_string().contains("not supported yet") || e.to_string().contains("cannot patch"), "{e}");
         }
     }
 }
@@ -687,11 +705,11 @@ fn a_hexagonal_cup_patched_through_a_point_passes_through_it() {
     let off = on.dist(point);
     eprintln!(
         "hexagon through a point: {off:e} off; point gap {:e}; {:.3} against {:.3} plain",
-        r.point_gap,
+        r.point_gap.unwrap(),
         measure(&lifted).unwrap().volume,
         measure(&plain).unwrap().volume
     );
-    assert!(off < 1e-3 && r.point_gap < 1e-3, "{off} {}", r.point_gap);
+    assert!(off < 1e-3 && r.point_gap.unwrap() < 1e-3, "{off} {}", r.point_gap.unwrap());
     assert!(measure(&lifted).unwrap().volume > measure(&plain).unwrap().volume);
 }
 
@@ -713,7 +731,7 @@ fn a_box_top_patched_through_a_point_stitches_to_the_open_box() {
     let made = patch_edges_report(&open, &rim, &spec);
     crate::test_repro::note(case, &format!("patch: {:?}", made.as_ref().map(|(p, r)| (p.face_count(), r.point_gap))));
     let (patch, r) = made.unwrap();
-    assert!(r.point_gap < 0.01, "{}", r.point_gap);
+    assert!(r.point_gap.unwrap() < 0.01, "{}", r.point_gap.unwrap());
     assert!(!patch.is_surface() && patch.shell_count() == 1, "the patch closes the box");
     // The patch's own faces sewn back to the open box, as Profile::fit sews them: the same solid.
     let made = patch_faces(&patch);
@@ -727,13 +745,73 @@ fn a_box_top_patched_through_a_point_stitches_to_the_open_box() {
     assert!((measure(&solid).unwrap().volume - measure(&patch).unwrap().volume).abs() < 1e-6);
 }
 
+/// A cylinder of radius 10 about z, open at the top, where two planes `z = 20 + rise |y| / 10` cut it.
+fn tube_open_at_a_roof(rise: f64) -> Body {
+    let rod = cylinder(Vec3::ZERO, Vec3::Z, 10.0, 20.0 + 3.0 * rise + 1.0).unwrap();
+    // under the two planes z = 20 + rise |y| / 10
+    let corners = [
+        Vec2::new(-20.0, -1.0),
+        Vec2::new(20.0, -1.0),
+        Vec2::new(20.0, 20.0 + 2.0 * rise),
+        Vec2::new(0.0, 20.0),
+        Vec2::new(-20.0, 20.0 + 2.0 * rise),
+    ];
+    let corners: Vec<Vec2> = corners.into_iter().filter(|c| rise > 0.0 || c.x != 0.0).collect();
+    let roof = extrude(&Plane::YZ, &[Region2 { outer: Loop2::polygon(&corners), holes: vec![] }], -20.0, 20.0).unwrap().pop().unwrap();
+    let solid = boolean(&rod, &roof, BoolOp::Intersect).unwrap().unwrap();
+    let tops: Vec<usize> = (0..solid.face_count())
+        .filter(|&i| matches!(crate::face_surface(&solid, i), Some(crate::FaceSurface::Plane { point, .. }) if point.z > 10.0))
+        .collect();
+    crate::remove_faces(&solid, &tops).unwrap()
+}
+
+/// A patch scx refuses says why in words, not by the name scx has for the kind: over the rim that rises by 1 mm no
+/// patch smooth to the wall is built, and that is said of the rim.
+#[test]
+fn a_refused_patch_says_why_in_words() {
+    let open = tube_open_at_a_roof(1.0);
+    let rim = free_edge_points(&open);
+    for continuity in [Continuity::G1, Continuity::G2] {
+        let said = patch_edges_report(&open, &rim, &spec(continuity)).map(|_| ()).unwrap_err().to_string();
+        assert!(said.contains("cannot patch the loop: the rim turns by ") && !said.contains("patch_"), "{continuity:?}: {said}");
+    }
+}
+
+/// scx PF11841: a patch through a point over a round opening whose rim is two half ellipses rising `rise`
+/// from the corners they share folds beside those corners. It is said; over a flat rim there is no fold.
+/// The angle in the notice is scx's own (`WarningKind::PatchCreased`), read along the edges between the patch's
+/// faces and not proved between the places read, so the test asks no size of it: only that there is a fold, said
+/// once and with its place, and none over the flat rim, where the patch is a disc bulged by 0.02 mm.
+///
+/// Test change (decision 175): since scx 0.4.0 the patch over the raised rim is refused where the cylinder's seam parts
+/// one half of it, as no patch there comes out without folding over itself. A fold is refused in words or said, never silent.
+#[test]
+fn a_patch_through_a_point_that_folds_at_the_rims_corners_says_so() {
+    for (rise, folds) in [(0.0, false), (1.0, true)] {
+        let open = tube_open_at_a_roof(rise);
+        // Every edge of the opening: the cylinder's seam may part one half of it.
+        let rim = free_edge_points(&open);
+        crate::validation::take_feature_notices();
+        let spec = PatchSpec { points: vec![Vec3::new(0.0, 0.0, 20.02 + rise / 2.0)], ..PatchSpec::default() };
+        let made = patch_edges_report(&open, &rim, &spec);
+        let said = crate::validation::take_feature_notices();
+        let (_, r) = match made {
+            Err(why) if folds && why.to_string().contains("can fold over itself") => continue,
+            made => made.unwrap(),
+        };
+        let creases: Vec<_> =
+            said.iter().filter(|n| n.contains("the patch has a crease of at least ") && n.contains(", along the edge at (")).collect();
+        assert_eq!(creases.len(), usize::from(folds), "rise {rise}: {:?} degrees, {said:?}", r.normal_deviation_all_deg);
+    }
+}
+
 /// Every edge asking one order: per-edge orders that differ are refused by name (scx's patch
 /// takes one order for the loop). Hostile specs are refused; so is G1 on a closed solid's edges.
 #[test]
 fn per_edge_continuity_and_hostile_specs() {
     let (open, rim) = pentagon_window();
     let mixed = PatchSpec { edges: vec![(rim[0], Continuity::G1), (rim[2], Continuity::G2)], ..PatchSpec::default() };
-    assert!(unported(&patch_edges_report(&open, &rim, &mixed)), "mixed orders");
+    assert!(unsupported(&patch_edges_report(&open, &rim, &mixed)), "mixed orders");
     // Every edge asking G1 by name is the G1 patch.
     let all: Vec<(Vec3, Continuity)> = rim.iter().map(|p| (*p, Continuity::G1)).collect();
     let (closed, _) = patch_edges_report(&open, &rim, &PatchSpec { continuity: Continuity::G1, edges: all, ..PatchSpec::default() }).unwrap();
@@ -747,7 +825,6 @@ fn per_edge_continuity_and_hostile_specs() {
     for crown in [f64::NAN, 3.5, -1.0] {
         assert!(bad(PatchSpec { crown, ..g1.clone() }), "crown {crown}");
     }
-    assert!(unported(&patch_edges_report(&open, &rim, &PatchSpec { crown: 0.1, ..g1.clone() })), "a crown");
     // The edges of a closed solid lie between two faces: G1 has no one face to meet.
     let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
     let top = [Vec3::new(5.0, 0.0, 10.0), Vec3::new(10.0, 5.0, 10.0), Vec3::new(5.0, 10.0, 10.0), Vec3::new(0.0, 5.0, 10.0)];
@@ -767,8 +844,10 @@ fn continuity_analysis(closed: &Body, hole: &[Vec3]) -> Vec<Option<Continuity>> 
 /// A box's corner where a round of 8 up the vertical edge meets the rounds of 4 along the top;
 /// the blend face at the corner taken off and the hole patched G2. scx makes the patch tangent
 /// and bounds the curvature jump across each side (its report), so the Continuity Analysis reads
-/// each seam G1 at least. G3 and G4 are refused by name (scx's patch builds G0 to G2);
-/// so is G3 on a closed box's edges.
+/// each seam G1 at least. G3 and G4 hold the tangent planes too, and say how far the third
+/// derivative jumps. G3 on a closed box's edges is refused.
+///
+/// Test change: G3 and G4 were refused as not passed on to scx; they are now (decision 303).
 #[test]
 fn a_corner_of_three_rounds_patched_g2_meets_the_rounds() {
     let solid = box_solid(Vec3::ZERO, Vec3::new(40.0, 40.0, 30.0)).unwrap();
@@ -789,7 +868,13 @@ fn a_corner_of_three_rounds_patched_g2_meets_the_rounds() {
         assert!(order.is_some_and(|g| g >= Continuity::G1), "the tangent planes meet along each seam: {analysed:?}");
     }
     for g in [Continuity::G3, Continuity::G4] {
-        assert!(unported(&patch_edges_report(&open, &hole, &spec(g))), "{g:?}");
+        let (closed, r) = patch_edges_report(&open, &hole, &spec(g)).unwrap();
+        report("three-round corner g3 or g4", &r);
+        check_closed("three-round corner g3 or g4", &open, &closed);
+        for order in &continuity_analysis(&closed, &hole) {
+            assert!(order.is_some_and(|o| o >= Continuity::G1), "{g:?}: the tangent planes meet along each seam");
+        }
+        assert!(r.jumps[3].is_some(), "{g:?}: the third order's jump is told: {:?}", r.jumps);
     }
     let top = [Vec3::new(5.0, 0.0, 10.0), Vec3::new(10.0, 5.0, 10.0), Vec3::new(5.0, 10.0, 10.0), Vec3::new(0.0, 5.0, 10.0)];
     let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
@@ -837,11 +922,85 @@ fn a_saddle_hole_of_fewer_than_three_corners_is_patched_on_any_count_of_edges() 
         // Test change (c28): scx's patch comes stitched to the part, so the closed body is what is
         // checked, not the patch alone and a stitch of the two.
         check_closed(name, &open, &closed);
-        assert!(r.normal_deviation_deg <= super::PATCH_ANGLE_TOL_DEG, "{name}");
+        // Not every fill says an angle; one that is said holds.
+        assert!(r.normal_deviation_deg.is_none_or(|d| d <= super::PATCH_ANGLE_TOL_DEG), "{name}: {:?}", r.normal_deviation_deg);
         let volume = measure(&closed).unwrap().volume;
         eprintln!("{name}: sealed {volume:.2} mm³, the cut solid {cut:.2}");
         // G0 spans the rim about as the saddle did; G1 carries the walls up into a dome over it.
         let held = if g == Continuity::G0 { (volume - cut).abs() <= 0.02 * cut } else { volume > cut };
         assert!(held, "{name}: {volume} against {cut}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// What the report says (APP-212)
+
+/// `body` without the faces a point inside of which `gone` names.
+fn without(body: &Body, gone: impl Fn(Vec3) -> bool) -> Body {
+    let faces: Vec<usize> = (0..body.face_count()).filter(|i| gone(body.point_inside_face(*i).unwrap())).collect();
+    crate::remove_faces(body, &faces).unwrap()
+}
+
+/// A 10 x 10 x 2 box without its top, and a 20 x 20 x 4 one with the 8 x 8 opening a pocket left in its top: beside the
+/// first loop the walls stand up, beside the second the top lies flat.
+fn openings() -> [(&'static str, Body, Vec<Vec3>, Vec3); 2] {
+    let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 2.0)).unwrap();
+    let topless = without(&b, |p| (p.z - 2.0).abs() < 1e-9);
+    let b = box_solid(Vec3::ZERO, Vec3::new(20.0, 20.0, 4.0)).unwrap();
+    let pocket = box_solid(Vec3::new(6.0, 6.0, 2.0), Vec3::new(14.0, 14.0, 6.0)).unwrap();
+    let cut = crate::boolean(&b, &pocket, crate::BoolOp::Cut).unwrap().unwrap();
+    let within = |p: Vec3| p.x > 5.9 && p.x < 14.1 && p.y > 5.9 && p.y < 14.1 && p.z > 1.9;
+    let plate = without(&cut, within);
+    let around = |c: Vec3, half: f64| vec![c - Vec3::Y * half, c + Vec3::X * half, c + Vec3::Y * half, c - Vec3::X * half];
+    let (a, b) = (Vec3::new(5.0, 5.0, 2.0), Vec3::new(10.0, 10.0, 4.0));
+    [("topless box", topless, around(a, 5.0), a), ("pocket opening", plate, around(b, 4.0), b)]
+}
+
+/// How far a patch passes from its points is said whichever of scx's two fills made it, and is never less than what the
+/// points given measure to the surface made.
+#[test]
+fn a_patch_says_how_far_its_points_are_from_it_whichever_fill_made_it() {
+    let mut kinds = std::collections::BTreeSet::new();
+    let mut most = 0.0_f64;
+    for (name, open, rim, middle) in openings() {
+        for g in [Continuity::G0, Continuity::G1] {
+            let points = vec![middle + Vec3::new(1.1, -0.7, 0.4), middle + Vec3::new(-1.3, 0.9, 0.25), middle + Vec3::new(0.2, 1.7, 0.3)];
+            let (closed, r) = patch_edges_report(&open, &rim, &PatchSpec { points: points.clone(), ..spec(g) }).unwrap();
+            let faces = Patch::all(&closed);
+            let off = points.iter().map(|p| nearest(&faces, *p).0.dist(*p)).fold(0.0, f64::max);
+            eprintln!(
+                "{name} {g:?}: points {off:e} off, said {:e}; gap {:e}; normal {:?}",
+                r.point_gap.unwrap(),
+                r.gap.unwrap(),
+                r.normal_deviation_deg
+            );
+            // The measure is a search from outside: rounding may leave it a hair long.
+            assert!(off <= r.point_gap.unwrap() + 1e-9, "{name} {g:?}: {off:e} against {:e}", r.point_gap.unwrap());
+            assert!(r.point_gap.unwrap() <= 1e-4, "{name} {g:?}: {:e}", r.point_gap.unwrap());
+            most = most.max(r.point_gap.unwrap());
+            assert_eq!(r.normal_deviation_deg.is_some(), g == Continuity::G1, "{name}: an angle only where one is asked");
+            // Only the general fill says how far past the edge's own lean its normal misses.
+            if g == Continuity::G1 {
+                kinds.insert(r.normal_excess_deg.is_some());
+            }
+        }
+    }
+    assert_eq!(kinds.len(), 2, "both fills are asked");
+    assert!(most > 0.0);
+}
+
+/// How far a patch may lie from its loop is never said to be 0, a flat patch's included, and is not less than what the
+/// loop's edges measure to the surface made.
+#[test]
+fn a_patch_says_how_far_it_may_lie_from_its_loop() {
+    for (name, open, rim, middle) in openings() {
+        for points in [vec![], vec![middle + Vec3::new(0.7, 0.4, 0.5)]] {
+            let (closed, r) = patch_edges_report(&open, &rim, &PatchSpec { points, ..PatchSpec::default() }).unwrap();
+            let faces = Patch::all(&closed);
+            let off = rim_points(&open, 9).into_iter().map(|p| nearest(&faces, p).0.dist(p)).fold(0.0, f64::max);
+            eprintln!("{name}: loop {off:e} off, said {:e}", r.gap.unwrap());
+            assert!(r.gap.unwrap() >= open.tolerance() && r.gap.unwrap() <= 1e-4, "{name}: {:e}", r.gap.unwrap());
+            assert!(off <= r.gap.unwrap(), "{name}: {off:e} against {:e}", r.gap.unwrap());
+        }
     }
 }

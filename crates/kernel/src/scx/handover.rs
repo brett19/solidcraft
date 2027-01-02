@@ -2,9 +2,12 @@
 //! neutral model first (`scx_cadir::write` / `read`, each entity named both ways by its key),
 //! STEP text when that is not given or not read.
 
+use std::collections::{BTreeSet, HashMap};
+
 use scx_brep::{EdgeId, Entity, FaceId};
-use solidcraft_kernel_api::handover::{HandedOver, NeutralBody, StepBody};
-use solidcraft_kernel_api::{BackendError, HeldBody};
+use solidcraft_kernel_api::handover::{DefinitionKind, HandedOver, Item, NeutralBody, NotKept, NotKeptReason, StepBody};
+use solidcraft_kernel_api::neutral::Boundary;
+use solidcraft_kernel_api::{BackendError, HeldBody, HeldLoop};
 
 use super::{ScxBody, failed, with_cx};
 
@@ -17,12 +20,72 @@ pub struct Received {
     pub faces: Vec<(u64, FaceId)>,
     /// The other kernel's id of each edge, with the scx edge it became.
     pub edges: Vec<(u64, EdgeId)>,
+    /// The other kernel's edges that are none of the body's ([`lost_edges`]).
+    pub not_kept: Vec<NotKept>,
 }
 
 /// `held` (a body another kernel holds) taken over by scx: through the neutral model, else as
 /// STEP, else refused as unsupported.
 pub fn take(held: &dyn HeldBody) -> Result<Received, BackendError> {
-    solidcraft_kernel_api::hand_over(held, |n| Some(from_neutral(n)), |s| Some(from_step(s))).map(|(r, _)| r)
+    let neutral = |n: &NeutralBody| {
+        named_once(n)?;
+        named_as_held(held, n)?;
+        from_neutral(n)
+    };
+    solidcraft_kernel_api::hand_over(held, |n| Some(neutral(n)), |s| Some(from_step(s))).map(|(r, _)| r)
+}
+
+/// Refuses a model whose names put two faces or edges of the body on one of its own, or one on two,
+/// or name one it doesn't have: a pick by such a name would find another face.
+fn one_to_one<'m>(what: &str, named: &[(u64, String)], model: impl Iterator<Item = &'m str>) -> Result<(), BackendError> {
+    let known: BTreeSet<&str> = model.collect();
+    let (mut ids, mut names) = (BTreeSet::new(), BTreeSet::new());
+    for (id, name) in named {
+        let why = if !known.contains(name.as_str()) {
+            "is none of the model's"
+        } else if !ids.insert(*id) {
+            "is given twice"
+        } else if !names.insert(name.as_str()) {
+            "is given the name of another"
+        } else {
+            continue;
+        };
+        return Err(BackendError::Invalid(format!("neutral model names: {what} {id} {why}")));
+    }
+    Ok(())
+}
+
+/// Refuses a model that doesn't name each face and edge of its own once ([`one_to_one`]).
+fn named_once(n: &NeutralBody) -> Result<(), BackendError> {
+    one_to_one("face", &n.faces, n.model.faces.iter().map(|f| f.id.as_str()))?;
+    one_to_one("edge", &n.edges, n.model.edges.iter().map(|e| e.id.as_str()))
+}
+
+/// Refuses a model that gives a face of `held` other edges than `held` itself says it has, among the
+/// edges the model names. A kernel that doesn't tell its topology is not asked.
+fn named_as_held(held: &dyn HeldBody, n: &NeutralBody) -> Result<(), BackendError> {
+    let Some(topology) = held.topology() else { return Ok(()) };
+    let topology = topology?;
+    let model = &n.model;
+    let edge_of: HashMap<&str, u64> = n.edges.iter().map(|(id, name)| (name.as_str(), *id)).collect();
+    let uses: HashMap<&str, &str> = model.coedges.iter().map(|c| (c.id.as_str(), c.edge.as_str())).collect();
+    let mut given: HashMap<&str, BTreeSet<u64>> = HashMap::new();
+    for l in &model.loops {
+        let Boundary::Ring(ring) = &l.boundary else { continue };
+        let edges = ring.iter().filter_map(|c| edge_of.get(uses.get(c.as_str())?).copied());
+        given.entry(l.face.as_str()).or_default().extend(edges);
+    }
+    let named: BTreeSet<u64> = n.edges.iter().map(|(id, _)| *id).collect();
+    let face_of: HashMap<u64, &str> = n.faces.iter().map(|(id, name)| (*id, name.as_str())).collect();
+    for face in &topology.faces {
+        let Some(name) = face_of.get(&face.id) else { continue };
+        let edges = face.loops.iter().flat_map(|l| if let HeldLoop::Edges(edges) = l { edges.as_slice() } else { &[] });
+        let has: BTreeSet<u64> = edges.map(|(e, _)| *e).filter(|e| named.contains(e)).collect();
+        if given.remove(name).unwrap_or_default() != has {
+            return Err(BackendError::Invalid(format!("neutral model names: face {} is given other edges than the body has there", face.id)));
+        }
+    }
+    Ok(())
 }
 
 /// Each `(giver id, model id)` pair as `(giver id, entity)`, through `of` (the entities standing
@@ -42,6 +105,7 @@ fn one<T>(mut items: Vec<T>, what: &str) -> Result<T, BackendError> {
 
 /// A body given in the neutral model, read by scx.
 pub fn from_neutral(n: &NeutralBody) -> Result<Received, BackendError> {
+    named_once(n)?;
     let read = with_cx(|cx| scx_cadir::read(&n.model, scx_cadir::Gaps::AsWritten, cx)).map_err(|e| failed("neutral model read", e.name()))?;
     let body = one(read.bodies, "neutral model bodies")?;
     let body = body.outcome.map_err(|c| failed("neutral model read", format!("body {}: {}", body.id, c.name())))?;
@@ -71,7 +135,36 @@ pub fn from_neutral(n: &NeutralBody) -> Result<Received, BackendError> {
             .filter_map(|e| if let Entity::Edge(x) = e { Some(*x) } else { None })
             .collect()
     });
-    Ok(Received { body: ScxBody::hold(loaded.body), faces, edges })
+    let body = ScxBody::hold(loaded.body);
+    let not_kept = lost_edges(n, &body, &edges);
+    Ok(Received { body, faces, edges, not_kept })
+}
+
+/// The edges `n` names that became no edge of `body` SolidCraft lists, `edges` being what each became.
+/// One of no length is a vertex in `body`, or an edge collapsed to one ([`super::Ids`]).
+fn lost_edges(n: &NeutralBody, body: &ScxBody, edges: &[(u64, EdgeId)]) -> Vec<NotKept> {
+    use solidcraft_kernel_api::neutral::{CurveCarrier, EdgeCarrier};
+    let kept: BTreeSet<u64> = edges.iter().filter(|(_, e)| body.ids().edge_index(*e).is_some()).map(|(id, _)| *id).collect();
+    let point = |curve: &str| n.model.curves.iter().any(|c| c.id == curve && matches!(c.carrier, CurveCarrier::Degenerate { .. }));
+    let no_length = |name: &str| {
+        n.model.edges.iter().find(|e| e.id == name).is_some_and(|e| {
+            e.start == e.end
+                && match &e.carrier {
+                    EdgeCarrier::Free | EdgeCarrier::Endpoints(_) => true,
+                    EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded { curve, .. } => point(curve),
+                }
+        })
+    };
+    let lost = n.edges.iter().filter(|(id, _)| !kept.contains(id));
+    lost.map(|(id, name)| {
+        let (kind, why) = if no_length(name) {
+            (DefinitionKind::Point, "scx's body has a vertex there, and no edge")
+        } else {
+            (DefinitionKind::Whole, "scx's body has no edge for it")
+        };
+        NotKept { item: Item::Edge(*id), kind, reason: NotKeptReason::Other(why.into()) }
+    })
+    .collect()
 }
 
 /// A body given as STEP text, read by scx (lengths in mm where the file states no unit).
@@ -93,26 +186,66 @@ pub fn from_step(s: &StepBody) -> Result<Received, BackendError> {
     });
     let faces = s.faces.iter().flat_map(|&(id, k)| face_of.get(&k).into_iter().flatten().map(move |&f| (id, f))).collect();
     let edges = s.edges.iter().flat_map(|&(id, k)| edge_of.get(&k).into_iter().flatten().map(move |&e| (id, e))).collect();
-    Ok(Received { body: ScxBody::hold(built.body), faces, edges })
+    Ok(Received { body: ScxBody::hold(built.body), faces, edges, not_kept: Vec::new() })
 }
 
 /// `r` as the kernel interface hands it on: each scx face and edge by its index in the body's
 /// order (its id in [`HeldBody::topology`]).
 pub fn handed_over(r: Received) -> HandedOver {
     let ids = r.body.ids().clone();
-    let faces = r.faces.iter().filter_map(|&(o, f)| Some((o, ids.face_index(f)? as u64))).collect();
-    let edges = r.edges.iter().filter_map(|&(o, e)| Some((o, ids.edge_index(e)? as u64))).collect();
-    HandedOver { body: std::sync::Arc::new(r.body), faces, edges }
+    let faces: Vec<(u64, u64)> = r.faces.iter().filter_map(|&(o, f)| Some((o, ids.face_index(f)? as u64))).collect();
+    let edges: Vec<(u64, u64)> = r.edges.iter().filter_map(|&(o, e)| Some((o, ids.edge_index(e)? as u64))).collect();
+    // What comes from nothing the giver named: a seam the reading made.
+    let made = |count: usize, named: &[(u64, u64)]| {
+        let named: std::collections::BTreeSet<u64> = named.iter().map(|(_, to)| *to).collect();
+        (0..count as u64).filter(|i| !named.contains(i)).collect::<Vec<_>>()
+    };
+    let (made_faces, made_edges) = (made(ids.faces.len(), &faces), made(ids.edges.len(), &edges));
+    // scx reads every form of the model or refuses the body, so the reading loses no definition but
+    // an edge's that it has none of.
+    HandedOver { body: std::sync::Arc::new(r.body), faces, edges, made_faces, made_edges, not_kept: r.not_kept }
 }
 
 /// An scx body in the neutral model, each face and edge named by its index (its id in
-/// [`HeldBody::topology`]).
+/// [`HeldBody::topology`]). A face on a procedural surface crosses as the surface's net and is named
+/// in [`NeutralBody::not_kept`].
 pub fn to_neutral(b: &ScxBody) -> Result<NeutralBody, BackendError> {
     let written = with_cx(|cx| scx_cadir::write(b.brep(), cx)).map_err(|e| failed("neutral model write", e.name()))?;
     let ids = b.ids();
-    let faces = written.faces.iter().filter_map(|(f, name)| Some((ids.face_index(*f)? as u64, name.clone()))).collect();
+    let faces: Vec<(u64, String)> = written.faces.iter().filter_map(|(f, name)| Some((ids.face_index(*f)? as u64, name.clone()))).collect();
+    let nets: Vec<(u64, DefinitionKind)> =
+        written.approximations.iter().filter_map(|a| Some((ids.face_index(a.face)? as u64, definition(a.of)))).collect();
     let edges = written.edges.iter().filter_map(|(e, name)| Some((ids.edge_index(*e)? as u64, name.clone()))).collect();
-    Ok(NeutralBody { model: written.into_parts().0, faces, edges })
+    let model = written.into_parts().0;
+    let not_kept = not_carried(&model, &faces, &nets);
+    Ok(NeutralBody { model, faces, edges, not_kept })
+}
+
+/// What a surface written as its net was.
+fn definition(of: scx_cadir::Source) -> DefinitionKind {
+    use scx_cadir::Source;
+    match of {
+        Source::Revolution => DefinitionKind::Revolution,
+        Source::Extrusion => DefinitionKind::Extrusion,
+        Source::Sweep => DefinitionKind::ScrewWall,
+        Source::Blend => DefinitionKind::Blend,
+        Source::Offset => DefinitionKind::Offset,
+        // (a drafted wall, a surface carried through a volume map, and what scx adds later)
+        _ => DefinitionKind::Construction,
+    }
+}
+
+/// Every face on a surface that crossed as a net: `nets` names the first face of each surface, and
+/// the other faces written on the same one are named with it.
+fn not_carried(model: &scx_cadir::Model, faces: &[(u64, String)], nets: &[(u64, DefinitionKind)]) -> Vec<NotKept> {
+    let surface: std::collections::HashMap<&str, &str> = model.faces.iter().map(|f| (f.id.as_str(), f.surface.as_str())).collect();
+    let on = |name: &str| surface.get(name).copied();
+    let kinds: std::collections::HashMap<&str, DefinitionKind> =
+        nets.iter().filter_map(|(id, kind)| Some((on(&faces.iter().find(|(face, _)| face == id)?.1)?, *kind))).collect();
+    faces
+        .iter()
+        .filter_map(|(id, name)| Some(NotKept { item: Item::Face(*id), kind: *kinds.get(on(name)?)?, reason: NotKeptReason::NotCarried }))
+        .collect()
 }
 
 /// An scx body as STEP text, each face named by its index. The writer does not say which

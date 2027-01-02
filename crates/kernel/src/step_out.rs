@@ -28,8 +28,22 @@ impl Ap242Edition {
         self.scx().number()
     }
 
+    /// The `FILE_SCHEMA` name a written file declares the edition with. Edition 4 is written as
+    /// `442 7 1 4`, the identifier MBx-IF's table gives and NIST's STEP File Analyzer asks for;
+    /// `442 5 1 4` is only read.
+    #[must_use]
+    pub fn schema(self) -> String {
+        let version = match self {
+            Self::First => 1,
+            Self::Second => 3,
+            Self::Third => 4,
+            Self::Fourth => 7,
+        };
+        format!("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF {{ 1 0 10303 442 {version} 1 4 }}")
+    }
+
     /// scx's name for it.
-    fn scx(self) -> scx_p21::protocol::Ap242Edition {
+    pub(crate) fn scx(self) -> scx_p21::protocol::Ap242Edition {
         use scx_p21::protocol::Ap242Edition as Scx;
         match self {
             Self::First => Scx::First,
@@ -37,6 +51,57 @@ impl Ap242Edition {
             Self::Third => Scx::Third,
             Self::Fourth => Scx::Fourth,
         }
+    }
+}
+
+/// The unit a written STEP file states its lengths in. The model is in millimetres.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LengthUnit {
+    /// The millimetre, what a file is written in unless asked otherwise.
+    #[default]
+    Millimetre,
+    /// The centimetre.
+    Centimetre,
+    /// The metre.
+    Metre,
+    /// The inch, 25.4 mm exactly.
+    Inch,
+    /// The foot, 304.8 mm exactly.
+    Foot,
+}
+
+impl LengthUnit {
+    /// Every unit, in the order a list shows them.
+    pub const ALL: [LengthUnit; 5] = [LengthUnit::Millimetre, LengthUnit::Centimetre, LengthUnit::Metre, LengthUnit::Inch, LengthUnit::Foot];
+
+    /// The unit's length in millimetres.
+    #[must_use]
+    pub fn mm(self) -> f64 {
+        match self {
+            LengthUnit::Millimetre => 1.0,
+            LengthUnit::Centimetre => 10.0,
+            LengthUnit::Metre => 1000.0,
+            LengthUnit::Inch => 25.4,
+            LengthUnit::Foot => 304.8,
+        }
+    }
+
+    /// The unit's symbol: `mm`, `cm`, `m`, `in` or `ft`.
+    #[must_use]
+    pub fn symbol(self) -> &'static str {
+        match self {
+            LengthUnit::Millimetre => "mm",
+            LengthUnit::Centimetre => "cm",
+            LengthUnit::Metre => "m",
+            LengthUnit::Inch => "in",
+            LengthUnit::Foot => "ft",
+        }
+    }
+
+    /// The unit with this symbol, if it is one of these.
+    #[must_use]
+    pub fn from_symbol(symbol: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|unit| unit.symbol() == symbol)
     }
 }
 
@@ -77,6 +142,9 @@ pub struct StepHeader {
     /// The AP242 edition a STEP file declares (IGES has none). The first, the default, stands for the
     /// lowest edition that holds all the file says.
     pub edition: Ap242Edition,
+    /// The unit a STEP file states its lengths in (IGES writes millimetres). scx's writer knows the
+    /// millimetre only, so any other is refused ([`options`]).
+    pub length_unit: LengthUnit,
 }
 
 /// STEP text and the exact written identity of each input body's faces.
@@ -116,7 +184,7 @@ pub(crate) fn no_curves(sets: &[CurveSet], what: &str) -> Result<()> {
     if sets.iter().all(|s| s.curves.is_empty()) {
         return Ok(());
     }
-    Err(crate::scx::gaps::unported(crate::scx::gaps::Gap::Helper, format!("writing a sketch's curves to {what}")).into())
+    Err(crate::scx::told::not_yet(format!("writing a sketch's curves to {what}")).into())
 }
 
 /// The FILE_NAME preprocessor version of a STEP file SolidCraft writes: the reader knows our own
@@ -126,7 +194,17 @@ pub(crate) const PREPROCESSOR: &str = "SolidCraft";
 /// The write options of a header: SolidCraft as the program and system that wrote the file. The
 /// context states the loosest accuracy of the bodies, so a reader that sews by it alone sews
 /// every edge (#11997).
-fn options(h: &StepHeader) -> WriteOptions {
+///
+/// # Errors
+/// Not supported yet for a length unit other than the millimetre, the only one scx's writer states.
+fn options(h: &StepHeader) -> Result<WriteOptions> {
+    if h.length_unit != LengthUnit::Millimetre {
+        let what = format!(
+            "writing a STEP file in the unit `{}`: scx writes millimetres only. A file in `mm` states its unit, so the part has the right size where it is read",
+            h.length_unit.symbol()
+        );
+        return Err(crate::scx::told::not_yet(what).into());
+    }
     // An export hands on the file alone, so a record that does not write refuses it: left out by scx it would be
     // missing from the file with nothing said.
     let mut o = WriteOptions::default().stating(ContextUncertainty::Loosest).refusing_unwritable();
@@ -138,7 +216,7 @@ fn options(h: &StepHeader) -> WriteOptions {
     o.file_name.originating_system = "SolidCraft".into();
     o.description = vec![if h.description.is_empty() { "SolidCraft model".into() } else { h.description.clone() }];
     // One asked for by name must hold everything: what it does not is refused, as above.
-    if h.edition == Ap242Edition::First { o } else { o.in_edition(h.edition.scx()) }
+    Ok(if h.edition == Ap242Edition::First { o } else { o.in_edition(h.edition.scx()) })
 }
 
 /// A colour as the writer takes it; a colour's name is cleaned as an imported one is
@@ -229,7 +307,7 @@ pub fn step_export_products(products: &[ExportProduct], root: usize, header: &St
             ..Default::default()
         });
     }
-    let opts = options(header);
+    let opts = options(header)?;
     crate::scx::with_cx(|cx| sw::write(&parts, root, &opts, cx)).map(written_text).map_err(kernel_error)
 }
 
@@ -237,7 +315,7 @@ pub fn step_export_products(products: &[ExportProduct], root: usize, header: &St
 /// coordinates and in the order of `products`.
 ///
 /// # Errors
-/// As [`step_export_products`]; the unported refusal for any curve ([`no_curves`]).
+/// As [`step_export_products`]; not supported yet for any curve ([`no_curves`]).
 pub fn step_export_products_with_curves(products: &[ExportProduct], curves: &[Vec<CurveSet>], root: usize, header: &StepHeader) -> Result<String> {
     for sets in curves {
         no_curves(sets, "a STEP file")?;
@@ -285,7 +363,7 @@ pub fn step_export_bodies_with_pmi(
         }
     }
     let pmi = crate::step_pmi::written(pmi, &bodies.iter().map(|b| b.body).collect::<Vec<_>>())?;
-    let opts = options(header).naming_faces(names);
+    let opts = options(header)?.naming_faces(names);
     let list: Vec<sw::Body> = prepared.iter().map(written_body).collect();
     // The part is named after the file without its .step/.stp ending, as before the port.
     let name = if header.file_name.is_empty() { "Part" } else { strip_suffix(strip_suffix(&header.file_name, ".step"), ".stp") };
@@ -312,7 +390,7 @@ pub fn step_export_bodies_with_pmi(
 /// the bodies.
 ///
 /// # Errors
-/// As [`step_export_bodies_with_pmi`]; the unported refusal for any curve ([`no_curves`]).
+/// As [`step_export_bodies_with_pmi`]; not supported yet for any curve ([`no_curves`]).
 pub fn step_export_bodies_with_curves(
     bodies: &[ExportBody],
     curves: &[CurveSet],
@@ -325,7 +403,7 @@ pub fn step_export_bodies_with_curves(
 }
 
 /// The file's text, its `not certified` lines kept for the export to report
-/// ([`crate::take_export_provenance`]): a sampled or deferred body is written as built and says
+/// ([`crate::with_export_provenance`]): a sampled or deferred body is written as built and says
 /// so in the file (scx's `Provenance`).
 fn written_text(written: sw::Written) -> String {
     for (part, omitted) in &written.omitted {
@@ -363,6 +441,122 @@ mod tests {
             let header = StepHeader { edition, ..Default::default() };
             let text = step_export_bodies(&[ExportBody { name: "Box".into(), body: &b, color: None }], &header).unwrap();
             assert!(text.contains(&format!("{{ 1 0 10303 442 {arc} 1 4 }}")), "edition {number}");
+        }
+    }
+
+    /// #34015: a file in any unit reads back as the same body. The block is the issue's: 60 × 40 × 25
+    /// less a hole of radius 5 through it, 60000 − 625π mm³. The others have every kind of face
+    /// written: a ball, a cone, a ring, a slanted cut (an ellipse) and a hole across a cylinder (a
+    /// spline edge), with volumes by hand where there is a formula.
+    #[test]
+    fn every_length_unit_reads_back_as_the_same_body() {
+        use std::f64::consts::PI;
+        let cut = |a: &Body, b: &Body| crate::boolean(a, b, crate::BoolOp::Cut).unwrap().unwrap();
+        let block = crate::box_solid(Vec3::ZERO, Vec3::new(60.0, 40.0, 25.0)).unwrap();
+        let block = cut(&block, &crate::cylinder(Vec3::new(30.0, 20.0, -5.0), Vec3::Z, 5.0, 35.0).unwrap());
+        let rod = crate::cylinder(Vec3::ZERO, Vec3::Z, 10.0, 40.0).unwrap();
+        let drilled = cut(&rod, &crate::cylinder(Vec3::new(-20.0, 0.0, 20.0), Vec3::X, 4.0, 40.0).unwrap());
+        // Radius 10 at the foot and 4 at the top, 15 up.
+        let cone = crate::build::revolve_about_axis(Vec3::ZERO, -Vec3::Z, &[[0.0, 0.0], [10.0, 0.0], [4.0, 15.0], [0.0, 15.0]]).remove(0);
+        // Cut through the axis at 20, so what one side is short of the other has over.
+        let slant = solidcraft_values::Plane { origin: Vec3::new(0.0, 0.0, 20.0), x: *Vec3::new(1.0, 0.0, 0.5).unit().unwrap(), y: Vec3::Y };
+        let slanted = crate::half_space_part(&rod, &slant, false).unwrap().unwrap();
+        let bodies = [
+            ("block", block, Some(60_000.0 - 625.0 * PI)),
+            ("ball", crate::sphere(Vec3::new(3.0, 4.0, 5.0), 12.5).unwrap(), Some(4.0 / 3.0 * PI * 12.5_f64.det_powi(3))),
+            ("cone", cone, Some(PI * 15.0 / 3.0 * (100.0 + 40.0 + 16.0))),
+            ("slanted rod", slanted, Some(2000.0 * PI)),
+            ("ring", crate::torus(Vec3::ZERO, 20.0, 5.0).unwrap(), Some(2.0 * PI * PI * 20.0 * 25.0)),
+            ("drilled rod", drilled, None),
+        ];
+        for (name, body, volume) in &bodies {
+            let was = crate::measure(body).unwrap();
+            for unit in LengthUnit::ALL {
+                let header = StepHeader { length_unit: unit, ..Default::default() };
+                let text = step_export_bodies(&[ExportBody { name: "Part".into(), body, color: None }], &header).unwrap();
+                let read = crate::step_import(&text).unwrap();
+                assert!(read.warnings.is_empty(), "{name} {unit:?}: {:?}", read.warnings);
+                assert_eq!(read.bodies.len(), 1, "{name} {unit:?}");
+                assert!(read.bodies[0].closed && read.bodies[0].refused.is_none(), "{name} {unit:?}");
+                let m = crate::measure(&read.bodies[0].body).unwrap();
+                let want = volume.unwrap_or(was.volume);
+                assert!((m.volume - want).abs() < 1e-7 * want, "{name} {unit:?}: volume {} for {want}", m.volume);
+                assert!((m.area - was.area).abs() < 1e-7 * was.area, "{name} {unit:?}: area {} for {}", m.area, was.area);
+                assert_eq!(m.faces, was.faces, "{name} {unit:?}");
+            }
+        }
+    }
+
+    /// #34015: where a part is placed is a length too. A cube 100 mm along x and turned a quarter
+    /// turn about z, written in feet, is read where it was.
+    #[test]
+    fn a_placement_is_written_in_the_files_unit() {
+        let cube = crate::box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap();
+        let turned = [[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [100.0, 5.0, -7.0, 1.0]];
+        let part =
+            |name: &str, bodies, children| ExportProduct { part_number: String::new(), revision: String::new(), name: name.into(), bodies, children };
+        let products = [
+            part("Root", vec![], vec![(1, turned, "Cube:1".into())]),
+            part("Cube", vec![ExportBody { name: "Cube".into(), body: &cube, color: None }], vec![]),
+        ];
+        let placed = |unit| {
+            let text = step_export_products(&products, 0, &StepHeader { length_unit: unit, ..Default::default() }).unwrap();
+            let read = crate::step_import(&text).unwrap();
+            assert_eq!((read.bodies.len(), read.warnings.len()), (1, 0), "{unit:?}: {:?}", read.warnings);
+            let b = read.bodies[0].body.exact_bounds().unwrap();
+            [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z]
+        };
+        for unit in LengthUnit::ALL {
+            let got = placed(unit);
+            let want = [80.0, 5.0, -7.0, 100.0, 15.0, 23.0];
+            assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6), "{unit:?}: {got:?}");
+        }
+    }
+
+    /// #42895: the writer emits a box in each edition. Add an angle to its
+    /// distance context, then change just the angle's name. Reading the solid
+    /// still succeeds, but both directions must report the same WR1 failure.
+    #[test]
+    fn uncertainty_names_are_checked_on_the_emitted_and_imported_exchange() {
+        let body = crate::box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap();
+        let bodies = [ExportBody { name: "Block".into(), body: &body, color: None }];
+        for edition in [Ap242Edition::First, Ap242Edition::Second, Ap242Edition::Third, Ap242Edition::Fourth] {
+            let text = step_export_bodies(&bodies, &StepHeader { edition, ..Default::default() }).unwrap();
+            crate::step_check_uncertainty(&text, edition).unwrap();
+            let other = if edition == Ap242Edition::First { Ap242Edition::Second } else { Ap242Edition::First };
+            assert!(crate::step_check_uncertainty(&text, other).unwrap_err().to_string().contains("expected AP242 edition"));
+            let ex = crate::step_in::p21::parse(&text).unwrap().exchange;
+            let (context, entity) = ex.in_id_order().iter().find(|(_, e)| e.has("GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT")).unwrap();
+            let first = entity.record("GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT").unwrap()[0].as_list().unwrap()[0].as_ref_id().unwrap();
+            let rad = ex.in_id_order().iter().find(|(_, e)| e.has("PLANE_ANGLE_UNIT")).unwrap().0;
+            let next = ex.last_id().unwrap() + 1;
+            let distinct = text
+                .replace(
+                    &format!("GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{first}))"),
+                    &format!("GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{first},#{next}))"),
+                )
+                .replace("DATA;", &format!("DATA;\n#{next}=UNCERTAINTY_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(0.1),#{rad},'angle_accuracy','');"));
+            crate::step_check_uncertainty(&distinct, edition).unwrap();
+            let clean = crate::step_import(&distinct).unwrap();
+            assert!(clean.warnings.is_empty(), "{:?}", clean.warnings);
+
+            let conflict = distinct.replace("'angle_accuracy'", "'distance_accuracy_value'");
+            let refused = crate::step_check_uncertainty(&conflict, edition).unwrap_err().to_string();
+            let read = crate::step_import(&conflict).unwrap();
+            assert_eq!(read.bodies.len(), 1);
+            let expected = format!(
+                "AP242 edition {} consistent_uncertainty WR1 failed: context #{context} gives measures #{first} and #{next}",
+                edition.number()
+            );
+            assert!(refused.contains(&expected), "{refused}");
+            assert!(
+                read.report
+                    .issues
+                    .iter()
+                    .any(|i| i.kind == crate::IssueKind::File && i.item == Some(read.bodies[0].source_item) && i.detail.contains(&expected)),
+                "{:?}",
+                read.warnings
+            );
         }
     }
 

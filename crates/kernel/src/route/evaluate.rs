@@ -7,7 +7,7 @@ pub use scx_surface::Surface;
 pub use solidcraft_kernel_api::query::QueryRefused;
 use solidcraft_values::Vec3;
 
-use crate::scx::gaps::{Gap, unported};
+use crate::scx::told::not_yet;
 use solidcraft_geom::Mesh;
 
 /// `surface` at the parameter `uv` (scx's own evaluation); `None` where the point is not finite
@@ -27,9 +27,9 @@ pub fn surface_at(surface: &Surface, uv: [f64; 2]) -> Result<Option<Vec3>, Query
 /// plan it was made from.
 ///
 /// # Errors
-/// Unported: a plan alone does not carry the body's face order the mesh's face numbers are in;
+/// Not supported: a plan alone does not carry the body's face order the mesh's face numbers are in;
 /// [`crate::Body::mesh_of`] evaluates a plan with the body that made it.
 pub fn plan_mesh(plan: &crate::services::tess::TessPlan) -> crate::Result<Mesh> {
     let _ = plan;
-    Err(crate::KernelError::from(unported(Gap::Helper, "a display plan's mesh without the body that made it (use Body::mesh_of)")))
+    Err(crate::KernelError::from(not_yet("a display plan's mesh without the body that made it (use Body::mesh_of)")))
 }

@@ -175,8 +175,8 @@ impl Context {
         let inverse = crate::kernel::affine::inverse(&frame).map_err(|_| error("the pipe author frame is not invertible"))?;
         let state = pipe_source_state(&self.document, &self.before, self.component, frame)?;
         let mut local = pipe.as_ref().clone();
-        local.source.transform_picks(&inverse);
-        definition.cage = local.recompute(&definition.cage, &state)?;
+        local.transform_picks(&inverse);
+        definition.cage = local.recompute(&definition.cage, &doc::forms::SourceModel::new(&self.document, self.component, &state, &self.before))?;
         Ok(())
     }
     fn tolerance(&self, requested: Option<f64>) -> Result<f64> {
@@ -273,13 +273,13 @@ fn check_fit(mut reply: params::ValidationReply, definition: &doc::forms::Defini
             let state = state.ok_or_else(|| error("Form checking lost its Surface source document"))?;
             let fit = profile.fit(state, &definition.cage, &definition.placement, tolerance)?;
             let summary = params::SampledFit {
-                sampled_deviation_mm: fit.report.gap.max(fit.report.point_gap),
+                sampled_deviation_mm: fit.farthest,
                 basis: params::FitBasis::BoundaryAndGuideSamples,
                 patches: fit.patch.face_count(),
                 subdivision_level: None,
             };
             // The seams are the fitted patch's own, not those of the source solid it is sewn into.
-            return Ok((fit.solid, summary, Some(fit.patch), fit.patch_roots));
+            return Ok((fit.solid, summary, Some(fit.patch), fit.patch_roots, fit.note));
         }
         let (body, fit) = doc::forms::convert(definition, tolerance)?;
         let summary = params::SampledFit {
@@ -288,9 +288,9 @@ fn check_fit(mut reply: params::ValidationReply, definition: &doc::forms::Defini
             patches: fit.patches,
             subdivision_level: Some(fit.subdivision_level),
         };
-        Ok((body, summary, None, Some(fit.patch_roots)))
+        Ok((body, summary, None, Some(fit.patch_roots), None))
     })();
-    let (body, fit, patch, roots) = match converted {
+    let (body, fit, patch, roots, note) = match converted {
         Ok(converted) => converted,
         Err(error) => {
             reply.conversion = check_result(params::CheckStatus::Failed, Some(error.to_string()));
@@ -303,7 +303,7 @@ fn check_fit(mut reply: params::ValidationReply, definition: &doc::forms::Defini
     }
     reply.shape = Some(if body.is_surface() { params::CheckedShape::Surface } else { params::CheckedShape::Solid });
     reply.fit = Some(fit);
-    reply.conversion = check_result(params::CheckStatus::Passed, None);
+    reply.conversion = check_result(params::CheckStatus::Passed, note);
     (reply.record, reply.smlib) = validity_checks(evaluation_validity(&body));
     reply.seams = Some(seam_continuity(definition, patch.as_ref().unwrap_or(&body), roots.as_deref()));
     reply.stage = params::CheckStage::Complete;

@@ -20,7 +20,8 @@ fn other_faces(s: &mut Session) -> (u64, u64) {
 /// height. The top round takes 100.5388152642 and the foot's adds 258.6663748266, so without the
 /// bore, `pi 12.19997² 32`, the part holds 63119.6655760984.
 ///
-/// The design opens as saved, the note says Boss came out differently, and Undo shows the round.
+/// The design opens as saved, then shows the round, the note naming the step that builds now, and Undo
+/// shows it as saved.
 #[test]
 fn a_top_round_beside_a_bore_refused_by_0_69_0_builds_when_opened() {
     let rebuilt = 63_119.665_576_098_4 - PI * 12.19997 * 12.19997 * 32.0;
@@ -30,9 +31,9 @@ fn a_top_round_beside_a_bore_refused_by_0_69_0_builds_when_opened() {
     run(&mut s, "doc.open", json!({"path": path}));
     assert!(rel(volume(&mut s), saved) < 1e-9, "shown as saved: {}", volume(&mut s));
     let said = s.settle_recheck(true).join(" ");
-    assert!(said.contains("Boss came out differently"), "{said}");
+    crate::tests::rebuilt_then_undone(&mut s, &said, "Boss");
     assert!(rel(volume(&mut s), saved) < 1e-9, "kept as saved: {}", volume(&mut s));
-    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "edit.redo", json!({}));
     assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
     assert!(rel(volume(&mut s), rebuilt) < 1e-9, "rebuilt: {} against {rebuilt}", volume(&mut s));
 }
@@ -77,8 +78,7 @@ fn a_round_run_out_onto_cone_frusta_saved_by_0_67_1_opens_rebuilt_on_the_cones()
 /// volume at once and not 0.69.0's number. That volume, worked out from the sizes alone: at a place `s0`
 /// along the edge and `x` in from the side, the round lies under the top by the least over `s` of
 /// `r(s) - √(r(s)² - (x - r(s))² - (s - s0)²)`; that depth integrated over `x` and `s0` and taken from
-/// 60000 leaves 59953.784954 mm³. scx cannot decide whether the faces turn across one of the edges, so the
-/// message says "could not be verified" for "came out differently" (D97), and still gives both face counts.
+/// 60000 leaves 59953.784954 mm³.
 #[test]
 fn a_variable_round_with_a_slight_law_corner_saved_by_0_69_0_is_rebuilt_split_there() {
     let measured = |s: &mut Session| {
@@ -93,7 +93,7 @@ fn a_variable_round_with_a_slight_law_corner_saved_by_0_69_0_is_rebuilt_split_th
     let slack = volume_slack(&mut opened);
     assert!((saved - 59953.784954).abs() < slack && faces == 7, "shown as saved at first: {saved} with {faces} faces");
     let said = opened.settle_recheck(true).join(" ");
-    assert!(said.contains("could not be verified against the saved body") && said.contains("7 faces saved, 8 rebuilt"), "{said}");
+    assert!(said.contains("came out differently") && said.contains("7 faces saved, 8 rebuilt"), "{said}");
     let (kept, faces) = measured(&mut opened);
     assert!((kept - saved).abs() < 1e-9 && faces == 7, "kept as saved: {kept} with {faces} faces");
     run(&mut opened, "edit.undo", json!({}));

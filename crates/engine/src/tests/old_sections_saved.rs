@@ -34,7 +34,13 @@ fn curve_ids(s: &Session) -> Vec<String> {
 
 /// Opened and computed again, then opened and made `edit` as the first step, then saved, opened
 /// and put back: the plate has the volume that belongs to the size each time, on the same curves.
+/// Their order may change with the size: a section rebuilt for it goes after the sketch's own curves.
 fn follows(fixture: &str, saved: f64, edit: Value, back: Value, edited: f64, tolerance: f64) {
+    let sorted = |s: &Session| {
+        let mut ids = curve_ids(s);
+        ids.sort();
+        ids
+    };
     let mut s = opened(fixture);
     let ids = curve_ids(&s);
     plate_is(&mut s, saved, tolerance, "as saved");
@@ -43,11 +49,12 @@ fn follows(fixture: &str, saved: f64, edit: Value, back: Value, edited: f64, tol
     run(&mut s, "timeline.compute_all", json!({}));
     plate_is(&mut s, saved, tolerance, "computed again");
     assert_eq!(curve_ids(&s), ids, "computed again");
+    let ids = sorted(&s);
 
     let mut s = opened(fixture);
     run(&mut s, "timeline.edit", edit);
     plate_is(&mut s, edited, tolerance, "edited first");
-    assert_eq!(curve_ids(&s), ids, "edited first");
+    assert_eq!(sorted(&s), ids, "edited first");
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("saved-again.sc");
@@ -58,7 +65,7 @@ fn follows(fixture: &str, saved: f64, edit: Value, back: Value, edited: f64, tol
     plate_is(&mut s, edited, tolerance, "saved again");
     run(&mut s, "timeline.edit", back);
     plate_is(&mut s, saved, tolerance, "put back");
-    assert_eq!(curve_ids(&s), ids, "put back");
+    assert_eq!(sorted(&s), ids, "put back");
 }
 
 fn rod(radius: &str) -> Value {
@@ -88,6 +95,87 @@ fn an_offset_of_a_loft_section_saved_by_0_68_0_builds() {
     follows("section-loft-0.68.0.sc", 2.0 * AREA, height("3"), height("2"), 3.0 * AREA, 1e-4);
 }
 
+/// A rod with 12 sides and round corners, swept round a bend by 0.52.0, and a disc of radius 30 and
+/// thickness 2 round its section, which is the disc's hole. The corner arcs as 0.68.0 fitted them end
+/// up to 0.0014 mm beside the sides, so 0.68.0 and 0.75.0 lost the hole and gave 1800π = 5654.867
+/// (#42694). The section is the rod's outline, of area 1081.819234, which the fitted arcs meet within
+/// 0.003. Its curves have the ids 0.75.0 gives them, as steps made there name them.
+#[test]
+fn a_hole_of_a_section_saved_by_0_52_0_stays() {
+    const FIXTURE: &str = "section-rounded-sweep-0.52.0.sc";
+    let disc = |height: f64| height * (900.0 * std::f64::consts::PI - 1_081.819_233_654);
+    let is = |s: &mut Session, volume: f64, when: &str| {
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "{when}: {:?}", s.model.results);
+        let bodies = run(s, "inspect.measure", json!({}));
+        let disc = bodies["bodies"].as_array().into_iter().flatten().find(|b| b["name"] == "Disc").expect("the disc");
+        let got = disc["volume_mm3"].as_f64().expect("a volume");
+        assert!((got - volume).abs() < 6e-3, "{when}: {got}, not {volume}");
+    };
+    let mut s = opened(FIXTURE);
+    run(&mut s, "timeline.compute_all", json!({}));
+    is(&mut s, disc(2.0), "computed again");
+    let mut now = curve_ids(&s);
+    now.sort();
+    let mut ids: Vec<String> = (2..=13).map(|i| format!("l{i}")).chain((13..=24).map(|i| format!("a{i}"))).chain(["c1".into()]).collect();
+    ids.sort();
+    assert_eq!(now, ids);
+
+    let feature = |s: &Session, name: &str| s.doc.find_feature(name).expect(name).id;
+    let (plane, plate) = (feature(&s, "P"), feature(&s, "Extrude1"));
+    let mut s = opened(FIXTURE);
+    run(&mut s, "timeline.edit", json!({"feature": plate, "set": {"extent": {"distance": "3"}}}));
+    run(&mut s, "timeline.compute_all", json!({}));
+    is(&mut s, disc(3.0), "edited first");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("saved-again.sc");
+    run(&mut s, "file.save", json!({"path": path}));
+    let mut s = Session::default();
+    run(&mut s, "doc.open", json!({"path": path}));
+    run(&mut s, "timeline.compute_all", json!({}));
+    is(&mut s, disc(3.0), "saved again");
+    // Cut in the middle of the same straight end, the old reading has two lines for each corner arc.
+    // They meet, so the hole stays as 0.75.0 makes it, of area 1081.247.
+    run(&mut s, "timeline.edit", json!({"feature": plane, "set": {"plane.t": "0.5"}}));
+    is(&mut s, 3.0 * (900.0 * std::f64::consts::PI - 1_081.247), "plane moved");
+    run(&mut s, "timeline.edit", json!({"feature": plane, "set": {"plane.t": "0.3"}}));
+    is(&mut s, disc(3.0), "plane moved back");
+}
+
+/// A rod with 8 uneven sides, swept as the one above and cut at a slant by 0.52.0, in a circle of radius
+/// 45. The rod's outline is 866.047574 in area and leans by the bend's angle, so its section is 1032.643.
+/// The arcs' ends are up to 0.012 mm beside the sides. Joined, they are still arcs of a circle: the
+/// sketch solves, so the circle takes a new radius, and the curves keep their ids after that is saved.
+#[test]
+fn a_slanting_section_saved_by_0_52_0_closes_and_solves() {
+    let whole = |s: &mut Session, radius: f64, when: &str| {
+        assert!(s.model.results.iter().all(|r| r.error.is_none() && r.warning.is_none()), "{when}: {:?}", s.model.results);
+        let bodies = run(s, "inspect.measure", json!({}));
+        let disc = bodies["bodies"].as_array().into_iter().flatten().find(|b| b["name"] == "Disc").expect("the disc");
+        let (got, volume) = (disc["volume_mm3"].as_f64().expect("a volume"), 2.0 * std::f64::consts::PI * radius * radius);
+        assert!((got - volume).abs() < 1e-2, "{when}: {got}, not {volume}");
+        let sketch = run(s, "sketch.inspect", json!({"sketch": "S"}));
+        let areas = sketch["profiles"].as_array().into_iter().flatten().filter_map(|p| p["area_mm2"].as_f64());
+        let section = areas.fold(f64::INFINITY, f64::min);
+        assert!((section - 1_032.643).abs() < 0.1, "{when}: {section} of {}", sketch["profiles"]);
+    };
+    let mut s = opened("section-rounded-sweep-slant-0.52.0.sc");
+    run(&mut s, "timeline.compute_all", json!({}));
+    whole(&mut s, 45.0, "computed again");
+    let ids = curve_ids(&s);
+    run(&mut s, "sketch.edit", json!({"sketch": "S"}));
+    run(&mut s, "sketch.dimension", json!({"entities": ["c1"], "type": "radius", "value": "44"}));
+    run(&mut s, "sketch.finish", json!({}));
+    whole(&mut s, 44.0, "a new radius");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("saved-again.sc");
+    run(&mut s, "file.save", json!({"path": path}));
+    let mut s = Session::default();
+    run(&mut s, "doc.open", json!({"path": path}));
+    run(&mut s, "timeline.compute_all", json!({}));
+    whole(&mut s, 44.0, "saved again");
+    assert_eq!(curve_ids(&s), ids);
+}
+
 /// A rod cut along its axis was four exact lines in 0.68.0 already, and stays those: the plate is
 /// their rectangle, 100 long, offset 1 outwards.
 #[test]
@@ -101,13 +189,17 @@ fn a_section_0_68_0_cut_exactly_stays_as_it_was() {
 /// 157.559693 for a plate of 2, which the offset's spline fit meets within 1e-4.
 #[test]
 fn an_offset_of_a_section_saved_by_0_73_0_keeps_its_splines() {
-    let (a, b) = (4.0 / 5f64.to_radians().det_cos(), 4.0);
-    let steps = 4096;
-    let turn = std::f64::consts::TAU / f64::from(steps);
-    let length: f64 = (0..steps).map(|i| f64::from(i) * turn).map(|t| (a * t.det_sin()).det_hypot(b * t.det_cos())).sum::<f64>() * turn;
-    let area = std::f64::consts::PI * a * b + length + std::f64::consts::PI;
+    let plate = |radius: f64, thickness: f64| {
+        let (a, b) = (radius / 5f64.to_radians().det_cos(), radius);
+        let steps = 4096;
+        let turn = std::f64::consts::TAU / f64::from(steps);
+        let length: f64 = (0..steps).map(|i| f64::from(i) * turn).map(|t| (a * t.det_sin()).det_hypot(b * t.det_cos())).sum::<f64>() * turn;
+        let area = std::f64::consts::PI * a * b + length + std::f64::consts::PI;
+        thickness * area
+    };
     let height = |mm: &str| json!({"feature": 3, "set": {"extent": {"distance": mm}}});
-    follows("section-splines-0.73.0.sc", 2.0 * area, height("3"), height("2"), 3.0 * area, 1e-4);
+    follows("section-splines-0.73.0.sc", plate(4.0, 2.0), height("3"), height("2"), plate(4.0, 3.0), 1e-4);
+    follows("section-splines-0.73.0.sc", plate(4.0, 2.0), rod("5"), rod("4"), plate(5.0, 2.0), 0.2);
     let s = opened("section-splines-0.73.0.sc");
     assert_eq!(curve_ids(&s), ["s1", "s2", "s3"]);
     assert!(!s.doc.to_json().contains("\"section\""), "an exact section needs no mark");
@@ -262,4 +354,83 @@ fn a_section_frozen_in_0_73_0_follows_exactly_once_resumed() {
     plate_is(&mut s, 4000.0 * std::f64::consts::PI, 1e-6, "still frozen");
     run(&mut s, "sketch.resume_link", json!({"sketch": "Sec", "entities": ["c1"]}));
     plate_is(&mut s, 4000.0 * std::f64::consts::PI / cos, 1e-2, "resumed");
+}
+
+/// A rod of radius 4 leaning 5 degrees, cut across. An old release drew it so that its section is 24
+/// lines, corners on the exact ellipse, and the design offsets them 1 outwards into a plate 2 thick.
+/// This build draws the rod another way, so its own fit gives none of those lines: the sketch keeps
+/// the saved ones, which leave the ellipse by less than the display's tolerance (decision 242). The plate is the
+/// polygon moved out side by side: its area, its length times 1, and a mitre at each corner. Made
+/// a rod of radius 6, the saved lines are no section of it any more: the sketch says that they are
+/// gone, and builds no plate of the old size.
+#[test]
+fn a_section_of_lines_this_build_does_not_draw_is_kept_while_it_is_the_section() {
+    use solidcraft_math::det::DetMath;
+    const SIDES: usize = 24;
+    let (sin, cos) = (5f64.to_radians().det_sin(), 5f64.to_radians().det_cos());
+    let corner = |i: usize| {
+        let t = std::f64::consts::TAU * (i % SIDES) as f64 / SIDES as f64;
+        [4.0 / cos * t.det_cos(), 4.0 * t.det_sin()]
+    };
+    let side = |i: usize| {
+        let (a, b) = (corner(i), corner(i + 1));
+        let (x, y) = (b[0] - a[0], b[1] - a[1]);
+        let length = x.det_hypot(y);
+        ([x / length, y / length], length)
+    };
+    let (mut area, mut moved) = (0.0, Vec::new());
+    for i in 0..SIDES {
+        let (a, b) = (corner(i), corner(i + 1));
+        let ((before, _), (after, length)) = (side(i + SIDES - 1), side(i));
+        // The mitre of the two sides moved out by 1: half its two triangles is the tangent of half the turn.
+        let half = (before[0] * after[1] - before[1] * after[0]) / (1.0 + before[0] * after[0] + before[1] * after[1]);
+        area += (a[0] * b[1] - b[0] * a[1]) / 2.0 + length + half;
+        moved.push([a[0] + after[1] - after[0] * half, a[1] - after[0] - after[1] * half]);
+    }
+    let (held, outside) = (|i: usize| format!("l{}", i % SIDES + 1), |i: usize| format!("l{}", i % SIDES + SIDES + 1));
+    let point = |i: usize, pos: [f64; 2], link: bool| {
+        let mut p = json!({"id": format!("p{i}"), "pos": pos, "fixed": link});
+        if link {
+            p["link"] = json!("j1");
+        }
+        p
+    };
+    let mut points = vec![json!({"id": "origin", "fixed": true, "pos": [0.0, 0.0]})];
+    points.extend((0..SIDES).map(|i| point(i + 1, corner(i), true)));
+    points.extend((0..SIDES).map(|i| point(i + SIDES + 1, moved[i], false)));
+    let mut curves: Vec<Value> = (0..SIDES)
+        .map(|i| json!({"id": held(i), "type": "line", "a": i + 1, "b": (i + 1) % SIDES + 1, "construction": true, "link": "j1"}))
+        .collect();
+    curves.extend(
+        (0..SIDES).map(|i| json!({"id": outside(i), "type": "line", "a": i + SIDES + 1, "b": (i + 1) % SIDES + SIDES + 1, "construction": false})),
+    );
+    let mut constraints: Vec<Value> = (0..SIDES).map(|i| json!({"id": format!("k{}", i + 1), "type": "parallel", "a": i, "b": i + SIDES})).collect();
+    constraints.push(json!({"id": format!("k{}", SIDES + 1), "type": "offset_distance", "output": outside(0), "reverse": true, "value": 1.0}));
+    let sources: Vec<Value> = (0..SIDES).map(|i| json!([held(i), true])).collect();
+    let outputs: Vec<String> = (0..SIDES).map(outside).collect();
+    let design = json!({"format": "solidcraft/96", "name": "lines", "next_id": 4, "params": [], "units": "mm", "features": [
+        {"id": 1, "name": "Cylinder1", "type": "cylinder", "axis": [sin, 0.0, cos], "base": [-50.0 * sin, 0.0, -50.0 * cos], "height": "100",
+            "radius": "4", "operation": "new_body", "body_names": ["Rod"], "suppressed": false},
+        {"id": 2, "name": "Sketch1", "type": "sketch", "plane": {"name": "XY", "type": "origin"}, "suppressed": false, "sketch": {
+            "points": points, "curves": curves, "constraints": constraints, "counters": {"j": 1, "k": SIDES + 1, "l": 2 * SIDES, "p": 2 * SIDES},
+            "links": [{"id": "j1", "kind": "intersect", "source": {"body": "Rod", "type": "body"}}],
+            "offsets": [{"closed": true, "distance": -1.0, "sources": sources, "outputs": outputs}]}},
+        {"id": 3, "name": "Extrude1", "type": "extrude", "sketch": 2, "profiles": {"type": "all"}, "operation": "new_body", "body_names": ["Plate"],
+            "extent": {"convention": "total_distance", "direction": "positive", "distance": "2"}, "suppressed": false},
+    ]});
+    let mut s = Session::new(solidcraft_doc::Document::from_json(&design.to_string()).unwrap());
+    plate_is(&mut s, 2.0 * area, 1e-6, "as saved");
+    let kept: Vec<String> = (0..SIDES).map(held).collect();
+    assert!(kept.iter().all(|id| curve_ids(&s).contains(id)), "{:?}", curve_ids(&s));
+    run(&mut s, "timeline.edit", json!({"feature": 3, "set": {"extent": {"distance": "3"}}}));
+    plate_is(&mut s, 3.0 * area, 1e-6, "3 thick");
+    if let Some(rod) = s.doc_mut().feature_mut(1)
+        && let solidcraft_doc::FeatureKind::Cylinder { radius, .. } = &mut rod.kind
+    {
+        *radius = "6".into();
+    }
+    s.refresh();
+    let sketch = s.model.result(2).and_then(|r| r.error.as_ref()).expect("the lines are no section of the wider rod").to_string();
+    assert!(sketch.contains("vanished"), "{sketch}");
+    assert!(!s.model.state().bodies.iter().any(|b| b.name == "Plate"), "no plate of the old size");
 }

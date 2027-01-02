@@ -8,6 +8,7 @@ use std::f64::consts::TAU;
 
 use crate::kernel::PlanarPiece;
 use serde::{Deserialize, Serialize};
+use solidcraft_feature_drawing::round_axes::{EdgeShape, NotGiven, RoundBody, RoundEdge, side_on_axes};
 use solidcraft_geom::prelude::*;
 use solidcraft_math::circle_points::arc_cover;
 use solidcraft_sketch::LinkGeom;
@@ -253,8 +254,7 @@ pub struct LineCandidate {
 /// A line whose rims have no name is still drawn and cannot be excluded.
 pub fn axis_lines(body: &ModelBody, path: &[u64], basis: &Plane) -> Result<Vec<LineCandidate>> {
     check_scan(body, path, basis)?;
-    let axes = solidcraft_feature_drawing::round_axes::side_on_axes(&KernelRounds(&body.body), basis.normal())
-        .map_err(|e| DocError::Invalid(e.to_string()))?;
+    let axes = side_on_axes(&Asked(&body.body), basis.normal()).map_err(|e| DocError::Invalid(e.to_string()))?;
     if axes.is_empty() {
         return Ok(Vec::new());
     }
@@ -277,11 +277,11 @@ pub fn axis_lines(body: &ModelBody, path: &[u64], basis: &Plane) -> Result<Vec<L
     Ok(out)
 }
 
-/// A body's faces and edges as the round-feature scan reads them, from the kernel's exact
-/// surfaces and curves.
-struct KernelRounds<'a>(&'a crate::kernel::Body);
+/// A body as the scan for round features asks it, answered from the kernel's exact surfaces and
+/// curves.
+struct Asked<'a>(&'a crate::kernel::Body);
 
-impl solidcraft_feature_drawing::round_axes::RoundBody for KernelRounds<'_> {
+impl RoundBody for Asked<'_> {
     fn face_count(&self) -> usize {
         self.0.topology().face_count()
     }
@@ -290,80 +290,81 @@ impl solidcraft_feature_drawing::round_axes::RoundBody for KernelRounds<'_> {
         self.0.tolerance()
     }
 
-    fn round_axis(&self, face: usize) -> Option<(Vec3, Vec3)> {
-        match crate::kernel::face_surface(self.0, face)? {
-            crate::kernel::FaceSurface::Cylinder { origin, axis, radius } if radius.is_finite() && radius > 0.0 => Some((origin, axis.vec())),
-            crate::kernel::FaceSurface::Cone { apex, axis, half_angle } if half_angle.is_finite() => Some((apex, axis.vec())),
+    fn axis(&self, face: usize) -> std::result::Result<Option<(Vec3, Vec3)>, NotGiven> {
+        use crate::kernel::FaceSurface;
+        self.0.face_exact(face).ok_or(NotGiven)?;
+        Ok(match crate::kernel::face_surface(self.0, face) {
+            Some(FaceSurface::Cylinder { origin, axis, radius }) if radius.is_finite() && radius > 0.0 => Some((origin, axis.vec())),
+            Some(FaceSurface::Cone { apex, axis, half_angle }) if half_angle.is_finite() => Some((apex, axis.vec())),
             _ => None,
-        }
+        })
     }
 
-    fn edge_uses(&self, face: usize) -> Vec<(usize, usize)> {
-        let mut uses: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
-        for (edge, _) in self.0.topology().face_edge_loops(face).unwrap_or_default().into_iter().flatten() {
-            *uses.entry(edge as usize).or_insert(0) += 1;
-        }
-        uses.into_iter().collect()
+    fn face_edges(&self, face: usize) -> std::result::Result<Vec<u32>, NotGiven> {
+        let loops = self.0.topology().face_edge_loops(face).ok_or(NotGiven)?;
+        Ok(loops.into_iter().flatten().map(|(edge, _)| edge).collect())
     }
 
-    fn edge(&self, edge: usize) -> Option<solidcraft_feature_drawing::round_axes::RoundEdge> {
-        use scx_curve::Curve;
-        use solidcraft_feature_drawing::round_axes::{RimCurve, RoundEdge};
-        let p3 = |p: scx_num::vector3d::Point3| Vec3::new(p.x, p.y, p.z);
-        let v3 = |v: scx_num::vector3d::Vec3| Vec3::new(v.x, v.y, v.z);
-        let ends = self.0.topology().edge_vertices(edge)?.iter().filter_map(|v| self.0.vertex_point(*v as usize)).collect();
-        let Some((curve, [t0, t1])) = self.0.edge_exact(edge) else { return Some(RoundEdge { ends, curve: RimCurve::Line }) };
-        // Points strictly inside the edge's arc: at its quarters, on the curve's own parameter.
-        let inside = |c: &Curve| -> Vec<Vec3> {
-            if !(t0.is_finite() && t1.is_finite()) {
-                return Vec::new();
+    fn edge(&self, edge: u32) -> std::result::Result<RoundEdge, NotGiven> {
+        let index = usize::try_from(edge).map_err(|_| NotGiven)?;
+        let [start, end] = self.0.topology().edge_vertices(index).ok_or(NotGiven)?;
+        let point = |vertex: u32| usize::try_from(vertex).ok().and_then(|v| self.0.vertex_point(v)).ok_or(NotGiven);
+        // An edge collapsed to a point has no curve: its ends say it all.
+        let shape = self.0.edge_exact(index).map_or(EdgeShape::Line, |(curve, over)| edge_shape(&curve, over));
+        Ok(RoundEdge { ends: [point(start)?, point(end)?], shape })
+    }
+}
+
+/// How the edge along `curve` over `[t0, t1]` runs, for the scan.
+fn edge_shape(curve: &scx_curve::Curve, [t0, t1]: [f64; 2]) -> EdgeShape {
+    use scx_curve::Curve;
+    let p3 = |p: scx_num::vector3d::Point3| Vec3::new(p.x, p.y, p.z);
+    let v3 = |v: scx_num::vector3d::Vec3| Vec3::new(v.x, v.y, v.z);
+    // Points strictly inside the edge's arc: at its quarters, on the curve's own parameter.
+    let inside = || -> Vec<Vec3> {
+        if !(t0.is_finite() && t1.is_finite()) {
+            return Vec::new();
+        }
+        (1..4).map(|k| t0 + (t1 - t0) * f64::from(k) / 4.0).map(|t| p3(curve.point(t))).collect()
+    };
+    match curve {
+        Curve::Line(_) => EdgeShape::Line,
+        Curve::Circle(c) => {
+            let (f, r) = (c.frame(), c.radius().mm());
+            let (x, y) = (v3(f.x().as_vec()), v3(f.y().as_vec()));
+            EdgeShape::Conic { centre: p3(f.origin()), semi: [x * r, y * r], circle: x.cross(y).normalized(), inside: inside() }
+        }
+        Curve::Ellipse(e) => {
+            let f = e.frame();
+            let semi = [v3(f.x().as_vec()) * e.semi_x().mm(), v3(f.y().as_vec()) * e.semi_y().mm()];
+            EdgeShape::Conic { centre: p3(f.origin()), semi, circle: None, inside: inside() }
+        }
+        Curve::Nurbs(n) => {
+            // The control points (a rational curve's with a positive weight) hold the curve.
+            let weights = n.weights();
+            let points = n
+                .points()
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| weights.is_none_or(|w| w.get(*i).is_some_and(|w| w.is_finite() && *w > 0.0)))
+                .map(|(_, p)| Vec3::new(p[0], p[1], p[2]))
+                .collect();
+            EdgeShape::Hull { points, pad: 0.0 }
+        }
+        // A parabola's or a hyperbola's arc lies in the triangle of its ends and where their
+        // tangents meet (its rational quadratic form's control points).
+        other => {
+            let (a, b) = (other.jet::<1>(t0, scx_nurbs::Approach::Above), other.jet::<1>(t1, scx_nurbs::Approach::Below));
+            let (p0, p2, d0, d1) = (p3(a.point), p3(b.point), v3(a.d[0]), v3(b.d[0]));
+            let w = p0 - p2;
+            let (aa, bb, cc, dd, ee) = (d0.dot(d0), d0.dot(d1), d1.dot(d1), d0.dot(w), d1.dot(w));
+            let denom = aa * cc - bb * bb;
+            let mut points = vec![p0, p2];
+            if denom.is_finite() && denom > 1e-12 * aa * cc {
+                points.push(p0 + d0 * ((bb * ee - cc * dd) / denom));
             }
-            (1..4).map(|k| t0 + (t1 - t0) * f64::from(k) / 4.0).map(|t| p3(c.point(t))).collect()
-        };
-        let curve = match &curve {
-            Curve::Line(_) => RimCurve::Line,
-            Curve::Circle(c) => {
-                let (f, r) = (c.frame(), c.radius().mm());
-                RimCurve::Conic {
-                    centre: p3(f.origin()),
-                    semi: [v3(f.x().as_vec()) * r, v3(f.y().as_vec()) * r],
-                    circle: true,
-                    inside: inside(&curve),
-                }
-            }
-            Curve::Ellipse(e) => {
-                let f = e.frame();
-                let semi = [v3(f.x().as_vec()) * e.semi_x().mm(), v3(f.y().as_vec()) * e.semi_y().mm()];
-                RimCurve::Conic { centre: p3(f.origin()), semi, circle: false, inside: inside(&curve) }
-            }
-            Curve::Nurbs(n) => {
-                // The control points (a rational curve's with a positive weight) hold the curve.
-                let weights = n.weights();
-                let points = n
-                    .points()
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| weights.is_none_or(|w| w.get(*i).is_some_and(|w| w.is_finite() && *w > 0.0)))
-                    .map(|(_, p)| Vec3::new(p[0], p[1], p[2]))
-                    .collect();
-                RimCurve::Hull { points, pad: 0.0 }
-            }
-            // A parabola's or a hyperbola's arc lies in the triangle of its ends and where their
-            // tangents meet (its rational quadratic form's control points).
-            other => {
-                let (a, b) = (other.jet::<1>(t0, scx_nurbs::Approach::Above), other.jet::<1>(t1, scx_nurbs::Approach::Below));
-                let (p0, p2, d0, d1) = (p3(a.point), p3(b.point), v3(a.d[0]), v3(b.d[0]));
-                let w = p0 - p2;
-                let (aa, bb, cc, dd, ee) = (d0.dot(d0), d0.dot(d1), d1.dot(d1), d0.dot(w), d1.dot(w));
-                let denom = aa * cc - bb * bb;
-                let mut points = vec![p0, p2];
-                if denom.is_finite() && denom > 1e-12 * aa * cc {
-                    points.push(p0 + d0 * ((bb * ee - cc * dd) / denom));
-                }
-                RimCurve::Hull { points, pad: 0.0 }
-            }
-        };
-        Some(RoundEdge { ends, curve })
+            EdgeShape::Hull { points, pad: 0.0 }
+        }
     }
 }
 
@@ -1412,6 +1413,7 @@ impl Drawing {
 mod tests {
     use std::f64::consts::PI;
     use std::hint::black_box;
+    use std::sync::Arc;
     use std::time::Instant;
 
     use super::*;
@@ -1932,5 +1934,106 @@ mod tests {
                 "bench_drawing_auto_marks_group_candidates_scaling E={edge_count} iters={ITERS} total_ms={total_ms:.3} per_iter_ms={per_iter_ms:.3} groups={last_groups} checksum={checksum:#018x}"
             );
         }
+    }
+
+    /// The centre lines of `body`, its faces named by their numbers, seen along -Y.
+    fn lines_from_the_front(body: &solidcraft_kernel::Body) -> Result<Vec<LineCandidate>> {
+        let mut b = ModelBody::new("Part".into(), body.clone(), 1);
+        b.names = crate::naming::NameCell::known(Arc::new((0..body.face_count()).map(|i| format!("F1:face:{i}")).collect()));
+        axis_lines(&b, &[], &Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z })
+    }
+
+    /// A shaft of `radius` along Z from `from` to `to`.
+    fn shaft(radius: f64, from: f64, to: f64) -> solidcraft_kernel::Body {
+        solidcraft_kernel::cylinder(Vec3::new(0.0, 0.0, from), Vec3::Z, radius, to - from).unwrap()
+    }
+
+    fn made(a: &solidcraft_kernel::Body, b: &solidcraft_kernel::Body, op: solidcraft_kernel::BoolOp) -> solidcraft_kernel::Body {
+        solidcraft_kernel::boolean(a, b, op).unwrap().unwrap()
+    }
+
+    /// Bodies with round features, and for each feature the two ends of its axis, how far past them its
+    /// line may go, and how many rims name it.
+    #[allow(clippy::type_complexity)]
+    fn round_bodies() -> Vec<(&'static str, solidcraft_kernel::Body, Vec<([Vec3; 2], f64, usize)>)> {
+        use solidcraft_kernel::BoolOp::{Cut, Union};
+        let up = |to: f64| [Vec3::ZERO, Vec3::new(0.0, 0.0, to)];
+        let section = solidcraft_values::Loop2::polygon(&[Vec2::ZERO, Vec2::new(4.0, 0.0), Vec2::new(1.0, 6.0), Vec2::new(0.0, 6.0)]);
+        let region = solidcraft_values::Region2 { outer: section, holes: vec![] };
+        let cone = solidcraft_kernel::revolve(&Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z }, &[region], Vec2::ZERO, Vec2::Y, TAU);
+        let beside = solidcraft_kernel::box_solid(Vec3::new(3.0, -10.0, -1.0), Vec3::new(12.0, 10.0, 9.0)).unwrap();
+        // Everything above the plane z = x + 10.
+        let above = solidcraft_kernel::box_solid(Vec3::new(-30.0, -30.0, 0.0), Vec3::new(30.0, 30.0, 60.0)).unwrap();
+        let above = solidcraft_kernel::transform(&above, Vec3::new(0.0, 0.0, 10.0), Vec3::ZERO, Vec3::Y, -PI / 4.0).unwrap();
+        let across = solidcraft_kernel::cylinder(Vec3::new(-20.0, 0.0, 20.0), Vec3::X, 4.0, 40.0).unwrap();
+        let hole = [Vec3::new(-10.0, 0.0, 20.0), Vec3::new(10.0, 0.0, 20.0)];
+        let block = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).unwrap();
+        vec![
+            ("a cylinder", shaft(5.0, 0.0, 8.0), vec![(up(8.0), 0.0, 2)]),
+            ("a cone", cone.unwrap().pop().unwrap(), vec![(up(6.0), 0.0, 2)]),
+            ("a stepped shaft", made(&shaft(5.0, 0.0, 8.0), &shaft(3.0, 8.0, 20.0), Union), vec![(up(20.0), 0.0, 4)]),
+            // Its two rims are arcs of 254 degrees.
+            ("a shaft with a flat", made(&shaft(5.0, 0.0, 8.0), &beside, Cut), vec![(up(8.0), 0.0, 2)]),
+            // An ellipse from z = 5 to z = 15 ends it, which isn't a rim.
+            ("a shaft cut at a slant", made(&shaft(5.0, 0.0, 20.0), &above, Cut), vec![(up(15.0), 0.0, 1)]),
+            // The hole ends on the shaft's own wall, on free-form curves: a line to the hull of their points.
+            ("a shaft with a cross hole", made(&shaft(10.0, 0.0, 40.0), &across, Cut), vec![(up(40.0), 0.0, 2), (hole, 0.5, 0)]),
+            ("a block", block, vec![]),
+        ]
+    }
+
+    /// `lines` run along `want`, in any order and either way.
+    fn assert_lines(what: &str, lines: &[LineCandidate], want: &[([Vec3; 2], f64, usize)]) {
+        assert_eq!(lines.len(), want.len(), "{what}: {lines:?}");
+        for ([a, b], over, rims) in want {
+            let way = (*b - *a).normalized().unwrap();
+            let runs = |line: &&LineCandidate| {
+                let [p, q] = line.ends;
+                let [p, q] = if (q - p).dot(way) > 0.0 { [p, q] } else { [q, p] };
+                let (before, after) = ((*a - p).dot(way), (q - *b).dot(way));
+                let straight = [(p, a), (q, b)].iter().all(|(end, at)| (*end - **at).cross(way).len() < 1e-9);
+                straight && [before, after].iter().all(|past| (-1e-9..=over + 1e-9).contains(past)) && line.indices.len() == *rims
+            };
+            assert_eq!(lines.iter().filter(runs).count(), 1, "{what}: {a:?} to {b:?} in {lines:?}");
+        }
+    }
+
+    /// Each round feature seen from the side has its centre line, from end to end: a cylinder, a cone, a
+    /// step, a shaft whose rims are arcs, one that ends on an ellipse and a hole that ends on free-form
+    /// curves. A block has none.
+    #[test]
+    fn a_round_feature_has_its_centre_line_from_end_to_end() {
+        for (what, body, want) in round_bodies() {
+            assert_lines(what, &lines_from_the_front(&body).unwrap(), &want);
+        }
+        let mesh = shaft(5.0, 0.0, 8.0).mesh(&solidcraft_kernel::MeshTolerance::chord(0.1)).unwrap();
+        let mesh = solidcraft_kernel::mesh_body(&mesh.positions, &mesh.triangles).unwrap();
+        assert!(mesh.is_mesh());
+        assert!(lines_from_the_front(&mesh).unwrap_err().to_string().contains("mesh body"));
+    }
+
+    /// A body another kernel holds (#42580) has the centre lines worked out by hand for it.
+    ///
+    /// Test change: main counts besides that solidcore's record of the body isn't read; there is none here.
+    #[test]
+    fn a_body_whose_kernel_gives_no_record_has_the_same_centre_lines() {
+        for (what, body, want) in round_bodies() {
+            let held = crate::handed_over_tests::handed_over(&body);
+            assert_lines(what, &lines_from_the_front(&held).unwrap(), &want);
+        }
+    }
+
+    /// A pin standing on a shaft's wall and the shaft each have their own line.
+    ///
+    /// Test change: main's also has a kernel give no curve for the pin's end; here the body is scx's own.
+    #[test]
+    fn a_pin_on_a_shaft_and_the_shaft_have_their_own_centre_lines() {
+        let pin = solidcraft_kernel::cylinder(Vec3::new(3.0, 0.0, 20.0), Vec3::X, 3.0, 12.0).unwrap();
+        let body = made(&shaft(5.0, 0.0, 40.0), &pin, solidcraft_kernel::BoolOp::Union);
+        let shaft_line = ([Vec3::ZERO, Vec3::new(0.0, 0.0, 40.0)], 0.0, 2);
+        // The pin's wall starts on the shaft's: 4 from its axis at y = 3, 5 at y = 0.
+        let pin_line = ([Vec3::new(4.0, 0.0, 20.0), Vec3::new(15.0, 0.0, 20.0)], 0.5, 1);
+        let ours = lines_from_the_front(&body).unwrap();
+        assert_lines("both", &ours, &[shaft_line, pin_line]);
     }
 }
