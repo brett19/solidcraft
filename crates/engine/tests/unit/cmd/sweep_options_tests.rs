@@ -494,7 +494,34 @@ fn a_sweep_saved_before_keeps_where_it_starts() {
         let volume = measure(&old, "Ring").volume;
         assert!((volume - want).abs() < 1e-6 * want, "{edit}: {volume} for {want}");
         assert!(!saved(&old, id), "{edit}");
-        run(&mut old, "timeline.redefine", json!({"feature": id, "set": {"twist": "0 deg"}}));
+        let again = json!({"sketch": "Prof", "path_sketch": "Path", "path": path, "operation": "new", "twist": "0 deg"});
+        run(&mut old, "timeline.redefine", json!({"feature": id, "command": "solid.sweep", "params": again}));
+    }
+}
+
+/// Behaviour decision 316: a rectangle 60 x 40 notched in by 10 from its left side has two runs in the
+/// profile's plane. A bar 2 to 4 inside the outline and 3 high, beside either run, goes once round whatever
+/// side the path is listed from: the outline is 220 long and moved d in 220 - 8d (six corners one way, two
+/// the other), so 3 (440 - 48) = 1176. Listed from the far corner it came out as 624 without a message.
+#[test]
+fn a_sweep_round_a_notched_outline_goes_once_round_from_either_run() {
+    let corners = [[-30, -20], [30, -20], [30, 20], [-30, 20], [-30, 5], [-20, 5], [-20, -5], [-30, -5]];
+    for [from, to] in [[16, 18], [-18, -16]] {
+        for first in 0..8 {
+            let mut s = crate::session();
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Path"}));
+            for i in 0..8 {
+                run(&mut s, "sketch.line", json!({"points": [corners[i], corners[(i + 1) % 8]], "infer": false, "ids": [format!("l{i}")]}));
+            }
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "sketch.create", json!({"plane": {"origin": [-30, 0, 0], "x_dir": [0, 1, 0], "y_dir": [0, 0, 1]}, "name": "Prof"}));
+            run(&mut s, "sketch.line", json!({"points": [[from, 0], [to, 0], [to, 3], [from, 3]], "closed": true, "infer": false}));
+            run(&mut s, "sketch.finish", json!({}));
+            let path: Vec<String> = (0..8).map(|i| format!("l{}", (first + i) % 8)).collect();
+            sweep_rectangle(&mut s, json!({"path": path})).unwrap_or_else(|e| panic!("{from} to {to}, listed from {first}: {e}"));
+            let volume = measure(&s, "Ring").volume;
+            assert!((volume - 1176.0).abs() < 1e-3, "{from} to {to}, listed from {first}: {volume}");
+        }
     }
 }
 
