@@ -20,6 +20,8 @@ pub struct Received {
     pub faces: Vec<(u64, FaceId)>,
     /// The other kernel's id of each edge, with the scx edge it became.
     pub edges: Vec<(u64, EdgeId)>,
+    /// The other kernel's edges that are none of the body's ([`lost_edges`]).
+    pub not_kept: Vec<NotKept>,
 }
 
 /// `held` (a body another kernel holds) taken over by scx: through the neutral model, else as
@@ -133,7 +135,36 @@ pub fn from_neutral(n: &NeutralBody) -> Result<Received, BackendError> {
             .filter_map(|e| if let Entity::Edge(x) = e { Some(*x) } else { None })
             .collect()
     });
-    Ok(Received { body: ScxBody::hold(loaded.body), faces, edges })
+    let body = ScxBody::hold(loaded.body);
+    let not_kept = lost_edges(n, &body, &edges);
+    Ok(Received { body, faces, edges, not_kept })
+}
+
+/// The edges `n` names that became no edge of `body` SolidCraft lists, `edges` being what each became.
+/// One of no length is a vertex in `body`, or an edge collapsed to one ([`super::Ids`]).
+fn lost_edges(n: &NeutralBody, body: &ScxBody, edges: &[(u64, EdgeId)]) -> Vec<NotKept> {
+    use solidcraft_kernel_api::neutral::{CurveCarrier, EdgeCarrier};
+    let kept: BTreeSet<u64> = edges.iter().filter(|(_, e)| body.ids().edge_index(*e).is_some()).map(|(id, _)| *id).collect();
+    let point = |curve: &str| n.model.curves.iter().any(|c| c.id == curve && matches!(c.carrier, CurveCarrier::Degenerate { .. }));
+    let no_length = |name: &str| {
+        n.model.edges.iter().find(|e| e.id == name).is_some_and(|e| {
+            e.start == e.end
+                && match &e.carrier {
+                    EdgeCarrier::Free | EdgeCarrier::Endpoints(_) => true,
+                    EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded { curve, .. } => point(curve),
+                }
+        })
+    };
+    let lost = n.edges.iter().filter(|(id, _)| !kept.contains(id));
+    lost.map(|(id, name)| {
+        let (kind, why) = if no_length(name) {
+            (DefinitionKind::Point, "scx's body has a vertex there, and no edge")
+        } else {
+            (DefinitionKind::Whole, "scx's body has no edge for it")
+        };
+        NotKept { item: Item::Edge(*id), kind, reason: NotKeptReason::Other(why.into()) }
+    })
+    .collect()
 }
 
 /// A body given as STEP text, read by scx (lengths in mm where the file states no unit).
@@ -155,7 +186,7 @@ pub fn from_step(s: &StepBody) -> Result<Received, BackendError> {
     });
     let faces = s.faces.iter().flat_map(|&(id, k)| face_of.get(&k).into_iter().flatten().map(move |&f| (id, f))).collect();
     let edges = s.edges.iter().flat_map(|&(id, k)| edge_of.get(&k).into_iter().flatten().map(move |&e| (id, e))).collect();
-    Ok(Received { body: ScxBody::hold(built.body), faces, edges })
+    Ok(Received { body: ScxBody::hold(built.body), faces, edges, not_kept: Vec::new() })
 }
 
 /// `r` as the kernel interface hands it on: each scx face and edge by its index in the body's
@@ -169,9 +200,10 @@ pub fn handed_over(r: Received) -> HandedOver {
         let named: std::collections::BTreeSet<u64> = named.iter().map(|(_, to)| *to).collect();
         (0..count as u64).filter(|i| !named.contains(i)).collect::<Vec<_>>()
     };
-    let (made_faces, made_edges) = (made(r.body.brep().faces().count(), &faces), made(r.body.brep().edges().count(), &edges));
-    // scx reads every form of the model or refuses the body, so the reading loses no definition.
-    HandedOver { body: std::sync::Arc::new(r.body), faces, edges, made_faces, made_edges, not_kept: Vec::new() }
+    let (made_faces, made_edges) = (made(ids.faces.len(), &faces), made(ids.edges.len(), &edges));
+    // scx reads every form of the model or refuses the body, so the reading loses no definition but
+    // an edge's that it has none of.
+    HandedOver { body: std::sync::Arc::new(r.body), faces, edges, made_faces, made_edges, not_kept: r.not_kept }
 }
 
 /// An scx body in the neutral model, each face and edge named by its index (its id in

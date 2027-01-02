@@ -591,6 +591,10 @@ impl HeldKernel for ScxKernel {
                         .map_err(|e| not_made("the sphere", e))
                 }
                 Primitive::Torus { center, major, minor } => {
+                    // scx makes a ring whose tube meets its own axis; SolidCraft takes none, as main's.
+                    if major <= minor {
+                        return Err(BackendError::Invalid("torus needs major > minor > 0".into()));
+                    }
                     let f = frame_along(v(center), [0.0, 0.0, 1.0])?;
                     scx_make::torus(&f, Length::from_mm(major), Length::from_mm(minor), cx)
                         .map(|m| (m.body, vec![(m.faces.face, FaceOrigin::Profile { segment: 0 })]))

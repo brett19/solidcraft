@@ -66,6 +66,15 @@ fn invalid(what: impl Into<String>) -> KernelError {
     KernelError::Invalid(what.into())
 }
 
+/// Why a pick at `p` has no edge ([`edge_near`]): none is near it, or the work was stopped before the
+/// nearest was found, which says nothing about the pick.
+fn no_edge_at(p: Vec3) -> KernelError {
+    if crate::watch::stopped() {
+        return KernelError::Stopped("picking an edge: cancelled".into());
+    }
+    invalid(format!("no edge at {p}"))
+}
+
 fn failed(what: impl Into<String>) -> KernelError {
     KernelError::Failed(what.into())
 }
@@ -592,7 +601,7 @@ pub(crate) fn picked_rim_chain(body: &Body, at: &[Vec3]) -> Result<(Chain, bool)
 pub(crate) fn rim_chain_of_picks(body: &Body, at: &[Vec3]) -> Result<(Chain, bool, Vec<usize>)> {
     let mut picked: Vec<usize> = Vec::with_capacity(at.len());
     for p in at {
-        let e = edge_near(body, *p).ok_or_else(|| invalid(format!("no edge at {p}")))?;
+        let e = edge_near(body, *p).ok_or_else(|| no_edge_at(*p))?;
         picked.push(rim_for_seam(body, e, *p));
     }
     let taken: Vec<usize> = at
@@ -653,7 +662,7 @@ pub(crate) fn picked_whole_chain(body: &Body, at: &[Vec3]) -> Result<(Chain, boo
 fn picked_edges(body: &Body, at: &[Vec3], whole: bool) -> Result<Vec<usize>> {
     let mut edges: Vec<usize> = Vec::new();
     for (p, e) in at.iter().zip(edges_picked(body, at)) {
-        let e = e.ok_or_else(|| invalid(format!("no edge at {p}")))?;
+        let e = e.ok_or_else(|| no_edge_at(*p))?;
         let pieces = if whole {
             match crate::topo::whole_edge(body, e) {
                 one if one.len() == 1 => crate::topo::whole_rim(body, e),
@@ -1181,7 +1190,7 @@ pub fn unstitch_edges(body: &Body, at: &[Vec3]) -> Result<(Vec<Body>, Option<Bod
     }
     let mut opened: BTreeSet<usize> = BTreeSet::new();
     for p in at {
-        let e = edge_near(body, *p).ok_or_else(|| invalid(format!("no edge at {p}")))?;
+        let e = edge_near(body, *p).ok_or_else(|| no_edge_at(*p))?;
         let faces = use_faces(body, e);
         if faces.len() < 2 {
             let site = crate::failure::location::Site { point: Some(*p), edge: Some(e), body: Some(body.clone()), ..Default::default() };
@@ -2586,7 +2595,7 @@ pub fn extend(body: &Body, at: &[Vec3], distance: f64) -> Result<Body> {
     }
     let mut edges: Vec<EdgeId> = Vec::new();
     for p in at {
-        let e = edge_near(body, *p).ok_or_else(|| invalid(format!("no edge at {p}")))?;
+        let e = edge_near(body, *p).ok_or_else(|| no_edge_at(*p))?;
         let id = body.edge_id(rim_for_seam(body, e, *p))?;
         if !edges.contains(&id) {
             edges.push(id);
