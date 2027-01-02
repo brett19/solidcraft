@@ -1998,6 +1998,16 @@ Each entry says:
 - **Decided:** this port, 2026-12-29 (APP-150).
 - **Tests:** kernel `only_a_jump_past_a_whole_turn_is_one`; engine `parts_of_a_ball_scaled_unevenly_by_0_75_0_say_so_when_opened`, `a_spline_face_trimmed_elsewhere_on_its_surface_is_said`, `a_thread_scaled_unevenly_by_0_75_0_opens_without_a_word_of_its_size`. Of the 971 old designs among the test files only the two of #42759 have such a face.
 
+### 328. A saved body is never swapped without a word; one that is open at a corner is shown as rebuilt and says so
+- **Rule:** a saved design never swaps its body by itself, except where the saved one can't be kept. Then the open says so.
+- **When it can't be kept:** where an edge in the file stops more than 0.02 mm short of the corner it is said to end in, past the tolerances the file states for it. 0.02 mm is the widest accuracy scx's check lets a modelled body's corner have. The faces there close their outlines each in their own way, and the file does not say which shape the design showed. scx reads it with the corner's accuracy raised to the gap, which is one way to close it.
+- **Before (the port):** such a reading was kept as "the body as it was saved", with its volume given as the saved one. Delete Face of 0.70.0 left a part of 58042.8834 mm³ that was shown as 58041.7128; built now it has 58042.9904.
+- **Now:** the open says "Part came out differently when this version of SolidCraft rebuilt the design (the saved shape is not closed: one of its edges stops 4.254 mm short of a corner), and its saved shape could not be kept (the file does not say what closes it there): it is shown as rebuilt". It gives no volume for the saved shape. Undo shows that shape as read.
+- **SolidCraft on solidcore:** 0.80.0 keeps such a body or not by whether its own STEP text of it reads back the same. It does not keep the part above (4.254 mm), and says so. It keeps a part with a gap of 1.444 mm and shows 4543.030 mm³ of it where 4543.029 had been saved. scx reads 4543.127 there, further off than the rebuilt 4543.037. Nothing in the file tells the two cases apart, so both are treated alike here.
+- **Existing designs:** of the 1148 designs with such old bodies among the test files, three have such a corner: the two above and an open surface of 0.72.0 (1.000 mm). In all others every edge ends within the tolerances the file states.
+- **Decided:** the coordinator, 2027-01-01, for the rule; the reading of it for the 1.444 mm part follows from the instruction to take the safe side where no line can be drawn.
+- **Tests:** engine `a_saved_shape_with_an_open_corner_is_said_and_stands_behind_undo`, `a_round_deleted_beside_a_round_by_0_70_0_rebuilds_closed` (Test change). Main's `two_rounds_0_70_0_took_off_too_small_say_so_and_are_right_when_rebuilt` also wants 58042.8834 shown until the rebuild ends, which is solidcore's figure for the open shape: it stays red.
+
 ### 231. A ruled strip given another edge keeps the side it faces (APP-148, #43662)
 - **SolidCraft on solidcore:** the order in which the edges are listed says which way the whole strip faces. An edge added to a strip, or taken off it, can turn it over, and with it every Offset Surface and Thicken made on it: on a 20 mm cube, a wall on the x = 20 side goes from x = 20..22 to x = 18..20 when the y = 20 edge is added first.
 - **Before (the port):** the same.

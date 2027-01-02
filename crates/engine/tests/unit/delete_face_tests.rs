@@ -445,6 +445,34 @@ fn two_rounds_0_70_0_took_off_too_small_say_so_and_are_right_when_rebuilt() {
     is(&mut opened, want, "rebuilt");
 }
 
+/// The saved shape of the same design leaves the edge between the wall at y = 1 and the round's end
+/// 4.25 mm short of its corner, so the file does not say what closes it there. What is read of it is
+/// not put in the rebuilt part's place as "the saved body": the open says so and gives no size of
+/// it. Undo shows it, and Redo the rebuilt part again.
+#[test]
+fn a_saved_shape_with_an_open_corner_is_said_and_stands_behind_undo() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/delete-face-two-rounds-short-0.70.0.sc");
+    let mut opened = crate::session();
+    opened.open_stale = Some(Box::new(|_| panic!("nothing view-only is shown")));
+    run(&mut opened, "doc.open", json!({"path": path}));
+    let read = volume(&mut opened, "Part");
+    let said = opened.settle_recheck(true).join(" ");
+    assert!(said.contains("Part came out differently") && said.contains("its saved shape could not be kept"), "{said}");
+    assert!(said.contains("stops 4.254 mm short of a corner") && said.contains("Undo shows Part as this version reads the file"), "{said}");
+    assert!(!said.contains("Saved Model") && !said.contains("58041") && !said.contains("58042"), "{said}");
+    let want = 58_042.990_429_515;
+    let is_rebuilt = |s: &mut Session| {
+        let v = volume(s, "Part");
+        assert!((v - want).abs() < 1e-7 * want, "{v}, want {want}");
+    };
+    is_rebuilt(&mut opened);
+    run(&mut opened, "edit.undo", json!({}));
+    let back = volume(&mut opened, "Part");
+    assert!((back - read).abs() < 1e-7 * want && (back - want).abs() > 0.1, "{back}, read as {read}");
+    run(&mut opened, "edit.redo", json!({}));
+    is_rebuilt(&mut opened);
+}
+
 /// Two V notches across a block 40 x 20 x 20, one in its top and one in its side at x = 40, go in
 /// one step: 16000. On the end faces they share, the tip of each notch has nowhere to go but the
 /// line across it; it was taken to the block's corner between the two notched faces.
