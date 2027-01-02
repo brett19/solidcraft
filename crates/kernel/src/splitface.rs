@@ -197,7 +197,7 @@ pub fn curves3d_on_faces(body: &Body, faces: &[usize], tool: &SplitTool<'static>
 }
 
 /// What the kernel answered, `None` where it could not; work that stopped is passed on.
-fn unless_stopped<T>(answer: Result<T>) -> Result<Option<T>> {
+pub(crate) fn unless_stopped<T>(answer: Result<T>) -> Result<Option<T>> {
     match answer {
         Err(e @ KernelError::Stopped(_)) => Err(e),
         other => Ok(other.ok()),

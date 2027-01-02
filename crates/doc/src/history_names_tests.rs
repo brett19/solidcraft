@@ -121,6 +121,22 @@ fn pieces_nothing_tells_apart_are_numbered_and_unverified() {
     assert!(!names.verified(0) && !names.verified(1));
 }
 
+/// A shell whose kernel could not tell a wall grown out from the hollow's gives both as the inside of the
+/// hollow's. They have names of their own, and neither answers to the name of the wall outside or in the
+/// hollow: what was picked there is lost, and never found on the other wall.
+#[test]
+fn walls_of_a_shell_that_nothing_tells_apart_share_no_name_and_answer_to_neither_walls() {
+    let hollow = inner_face(&named(&["F1:+y"])[0], 3);
+    let untold = inner_face(&hollow, 3);
+    let names = qualify(vec![untold.clone(), untold, named(&["F1:-z"])[0].clone()], &[(0, 2), (1, 2)]);
+    assert_ne!(names.faces[0], names.faces[1]);
+    for picked in ["F1:+y", "F3:inner(F1:+y)", "F3:inner(F1:+y)#1", "F3:inner(F1:+y)#2"] {
+        for wall in [0, 1] {
+            assert_eq!(matches(&names, wall, picked), None, "`{picked}` finds `{}`", names.faces[wall]);
+        }
+    }
+}
+
 /// #7990, change 4: pieces nothing around them tells apart, whose feature says where each
 /// starts along its definition (a hole's wall's halves along its sketch circle), are numbered in
 /// that order, whatever order the faces come in, and the names are exact. Where two would share a

@@ -592,6 +592,28 @@ fn the_outer_walls_beside_an_opened_face_keep_their_names() {
             let radius = named(&name)["cylinder"]["radius"].as_f64().unwrap_or_else(|| panic!("{what}: `{name}` is no cylinder: {got}"));
             assert!((radius - want).abs() < 1e-6, "{what}: `{name}` has radius {radius}, not {want}");
         }
+        // The step the round's wall ends in over the opening is named after the edge it stands on.
+        if !round_opened {
+            let at = &named(&format!("F3:blend(F1:+z|{round})"))["centroid"];
+            let (y, z) = (at[1].as_f64().unwrap(), at[2].as_f64().unwrap());
+            assert!((y - r).abs() < 1e-6 && (z - h - o / 2.0).abs() < 1e-6, "{what}: the step is at {at}");
+        }
+        // Each face has a name of its own, the same when the design is built again from its file.
+        let names = |got: &serde_json::Value| -> Vec<(String, [f64; 3])> {
+            let named = |f: &serde_json::Value| (f["name"].as_str().unwrap().to_owned(), [0, 1, 2].map(|k| f["centroid"][k].as_f64().unwrap()));
+            let mut names: Vec<_> = got["faces"].as_array().unwrap().iter().map(named).collect();
+            names.sort_by(|a, b| a.0.cmp(&b.0));
+            names
+        };
+        let made = names(&got);
+        assert!(made.windows(2).all(|two| two[0].0 != two[1].0), "{what}: two faces share a name: {made:?}");
+        let mut again = crate::session_new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+        let built = names(&again.execute("model.faces", &json!({"body": "P"})).unwrap());
+        assert_eq!(built.len(), made.len(), "{what}: {built:?}");
+        for (before, after) in made.iter().zip(&built) {
+            let same = before.0 == after.0 && before.1.iter().zip(after.1).all(|(a, b)| (a - b).abs() < 1e-6);
+            assert!(same, "{what}: {before:?} is {after:?} when built again");
+        }
     }
 }
 
