@@ -16,6 +16,7 @@ angular_location 5 1
 angularity_tolerance 5 0
 application_context 1 1
 application_protocol_definition 4 4
+area_unit 1 0
 axis1_placement 3 1
 axis2_placement_3d 4 2
 b_spline_curve 6 5
@@ -146,3 +147,4 @@ uncertainty_measure_with_unit 4 2
 vector 3 2
 vertex_loop 2 1
 vertex_point 2 1
+volume_unit 1 0
