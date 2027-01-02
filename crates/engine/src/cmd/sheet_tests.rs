@@ -20940,6 +20940,43 @@ fn a_90_degree_wall_covers_the_end_of_a_45_degree_flange() {
     assert_eq!(lap(&build(60.0, false)), Some(solidcraft_feature_sheet_metal::Lap::Miter { gap: 0.2 }));
 }
 
+/// A wall beside a 45° or a 135° flange, made before or after it, covers the flange's end or the Flange says
+/// that a slot is left there and why (behaviour decision 326): the volumes of
+/// `a_90_degree_wall_covers_the_end_of_a_45_degree_flange`, never another one without a word.
+#[test]
+fn a_slot_left_beside_a_45_or_135_degree_flange_is_never_silent() {
+    for (angle, want) in [(45.0, 77793.0455), (135.0, 68575.0900)] {
+        for wall_first in [false, true] {
+            let mut s = Session::default();
+            run(
+                &mut s,
+                "sheet.manage_rules",
+                json!({"name": "S25", "thickness": "2.5 mm", "bend_radius": "2.5 mm", "k_factor": 0.44, "gap": "0.2 mm",
+                    "corner_relief_shape": "round", "corner_relief": "8 mm", "active": true}),
+            );
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Base"}));
+            run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [200, 100]}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "sheet.flange", json!({"sketch": "Base", "flip": true}));
+            let mut flanges = [
+                json!({"type": "edge", "edges": [[100, 0, 0]], "height": "42.43 mm", "angle": format!("{angle} deg"), "position": "inside", "flip": true}),
+                json!({"type": "edge", "edges": [[0, 50, 0]], "height": "30 mm", "angle": "90 deg", "position": "inside", "flip": true}),
+            ];
+            if wall_first {
+                flanges.reverse();
+            }
+            for flange in flanges {
+                run(&mut s, "sheet.flange", flange);
+            }
+            let said = format!("{:?}", s.model.results);
+            let got = body_volume(&mut s, "Body1");
+            let told = said.contains("a slot is left in the corner at");
+            println!("{angle}°, wall first {wall_first}: {got}, told {told}");
+            assert!((got - want).abs() < 0.001 || told, "{angle}°, wall first {wall_first}: {got} without a word: {said}");
+        }
+    }
+}
+
 /// #34871: `sheet-mitred-flange-overhang-0.69.0.sc` is the `outside` edge flange above, saved
 /// with its model by the 0.69.0 release, before unsupported slanted overhangs past a bend end were
 /// trimmed: 82498.777 mm³ across two shells (including the loose `2.5 × 2.5 × 2.5 / 2 = 7.8125` mm³
