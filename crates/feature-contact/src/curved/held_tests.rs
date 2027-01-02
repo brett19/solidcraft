@@ -161,7 +161,7 @@ fn a_round_of_the_kernels_own_is_measured_as_its_cylinder() {
 fn a_part_with_a_free_form_side_is_left_to_the_solids() {
     let at = |z: f64, h: f64| {
         let corners = [Vec2::new(-h, -h), Vec2::new(h, -h), Vec2::new(h, h), Vec2::new(-h, h)];
-        (Plane { origin: Vec3::new(0.0, 0.0, z), x: Vec3::X, y: Vec3::Y }, Region2 { outer: Loop2::polygon(&corners), holes: Vec::new() })
+        (Plane { origin: Vec3::new(0.0, 0.0, z), x: Vec3::X, y: Vec3::Y }, Loop2::polygon(&corners))
     };
     let bulged = loft(&[at(0.0, 5.0), at(10.0, 7.0), at(20.0, 5.0)]).unwrap();
     assert!((0..bulged.face_count()).any(|f| face_surface(&bulged, f).is_none()), "a free-form side");
@@ -170,7 +170,7 @@ fn a_part_with_a_free_form_side_is_left_to_the_solids() {
     for (x, shares) in [(7.5, true), (9.0, false)] {
         let ball = sphere(Vec3::new(x, 0.0, 10.0), 1.0).unwrap();
         let common = solidcraft_kernel::boolean(&bulged, &ball, solidcraft_kernel::BoolOp::Intersect);
-        let volume: f64 = common.map_or(0.0, |b| measure_mass(&b).map_or(0.0, |m| m.volume));
+        let volume = common.ok().flatten().map_or(0.0, |b| measure_mass(&b).unwrap().volume);
         assert_eq!(volume > 0.1, shares, "{x}: {volume}");
     }
 }
