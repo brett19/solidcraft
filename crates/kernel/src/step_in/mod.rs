@@ -1862,7 +1862,13 @@ impl Reading {
                 self.note(IssueKind::Repaired, Some(item), 0, format!("{label}: {said}"));
             }
             if let Some(s) = &refused {
-                self.note(IssueKind::ImportedAsSurfaces, Some(item), 0, format!("{label}: imported as surfaces: {s}"));
+                let lost = b.surfaces.as_ref().map_or(0, |s| s.left_out.len());
+                let short = match (lost, shut) {
+                    (0, _) | (_, true) => String::new(),
+                    (1, false) => format!(" (1 of its {} faces left out: the body is open)", b.faces.len() + 1),
+                    (n, false) => format!(" ({n} of its {} faces left out: the body is open)", b.faces.len() + n),
+                };
+                self.note(IssueKind::ImportedAsSurfaces, Some(item), 0, format!("{label}: imported as surfaces: {s}{short}"));
             }
             for f in b.surfaces.iter().flat_map(|s| &s.left_out) {
                 self.note(IssueKind::FaceLeftOut, Some(item), 1, format!("{label}: left out: face #{}: {}", f.entity, build_error(&f.why)));
