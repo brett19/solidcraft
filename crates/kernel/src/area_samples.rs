@@ -135,8 +135,8 @@ impl Sampled<'_> {
     }
 
     /// The face's points, its box cut into `nu` strips across u and the line of each
-    /// ([`Self::line`]), span by span inside the trims, into pieces no longer than the box over `nv`: the middle of each
-    /// piece, with the strip's width times the piece's length times the area element there. Then
+    /// ([`Self::line`]), span by span inside the trims, into pieces no longer than the box over `nv`:
+    /// the middle of each piece, with the strip's width times the piece's length times the area element there. Then
     /// the points of the trims, standing for no area, so that the edges and vertices are read: they
     /// are the strip past the last. Starts at strip `from` and ends after the strip that brings it
     /// to `about` points.
@@ -183,8 +183,9 @@ impl Body {
     /// the spacing coarsened to keep to about `max` points at most: points of the faces' own
     /// surfaces inside their trims, exact, no mesh. The points of the trims come too, standing for
     /// no area and outside that count. A face scx can't open, cut or evaluate gives none and is
-    /// listed as unsampled, and so is one
-    /// with a strip whose lines all spend their work. The points of `part` of the body, with where the next part starts ([`AreaSamples::next`]): a part ends with a strip of a face, so it may
+    /// listed as unsampled, and so is one with a strip whose lines all spend their work. The points of
+    /// `part` of the body, with where the next part starts ([`AreaSamples::next`]): a part ends with a
+    /// strip of a face, so it may
     /// hold somewhat more than it asks. The spacing is the whole body's in every part. Stops with the
     /// work over this thread.
     ///
