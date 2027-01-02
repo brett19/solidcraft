@@ -2050,10 +2050,13 @@ pub fn persistent_cache_backend() -> Option<&'static str> {
 }
 
 /// The kernel a persistent geometry cache records as the one that computed it, and is taken only
-/// under: [`persistent_cache_backend`]. scx runs every operation on one route, so it is the
-/// backend's name alone, the name every cache has. `None` as [`persistent_cache_backend`].
+/// under: [`persistent_cache_backend`], with the route where the work under way runs on another
+/// kernel (`route:*=other`), so a model one kernel computed is not taken for another's. On the
+/// program's own kernel it is the backend's name alone, the name every cache has. `None` as
+/// [`persistent_cache_backend`].
 pub fn persistent_cache_kernel() -> Option<String> {
-    persistent_cache_backend().map(str::to_owned)
+    let backend = persistent_cache_backend()?;
+    Some(held_kernel::route_for_a_cache().map_or_else(|| backend.to_owned(), |route| format!("{backend} {route}")))
 }
 
 /// Shared compile-time input: `tests/step-regressions/block_edge_off_its_face.step`.
