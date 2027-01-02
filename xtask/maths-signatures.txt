@@ -94,8 +94,6 @@ crates/feature-mesh-fit/src/untessellator/geom.rs:norm signature of scx-nurbs/sr
 crates/feature-mesh-fit/src/untessellator/geom.rs:scale signature of scx-nurbs/src/shape.rs:scale
 crates/feature-mesh-fit/src/untessellator/surface.rs:Surface::distance signature of scx-surface/src/blend/exact.rs:SpindleRound::distance
 crates/feature-plastic/src/lip.rs:Piece::at signature of scx-algo/src/geom/cylinder_circle.rs:Arc::at
-crates/feature-route/src/arc_fit.rs:PathSpan::end signature of scx-surface/src/tangent_field.rs:TangentField::end
-crates/feature-route/src/arc_fit.rs:PathSpan::tangents signature of scx-surface/src/frames.rs:Piece::tangents
 crates/feature-route/src/lean_wall.rs:LeanWall::clearance signature of scx-surface/src/drop_fit.rs:Foot::clearance
 crates/feature-route/src/lib.rs:ArcAt::point signature of scx-surface/src/nurbs_invert_seed.rs:Net::point
 crates/feature-route/src/ribbon.rs:transport signature of scx-forms-model/src/cage/mod.rs:transport; main #34088's cad-geom ribbon frame transport, until scx moves it into scx-curve: PF5787 (c17)
@@ -137,8 +135,6 @@ crates/geom/src/measure.rs:dot signature of scx-nurbs/src/conic.rs:dot
 crates/geom/src/measure.rs:finite signature of scx-algo/src/geom/align_321.rs:finite
 crates/geom/src/measure.rs:length signature of scx-num/src/line.rs:length
 crates/geom/src/measure.rs:unit signature of scx-num/src/affine_fit.rs:unit
-crates/geom/src/mesh.rs:Aabb3::distance_to signature of scx-algo/src/geom/plane.rs:Plane::distance_to
-crates/geom/src/mesh.rs:Aabb3::size signature of scx-num/src/extent3d.rs:Extent3d::size
 crates/geom/src/paper/clip.rs:Clip::holds signature of scx-surface/src/nurbs_hits/seeded.rs:Cell::holds
 crates/geom/src/tspline/mod.rs:TSpline::points signature of scx-algo/src/point_set.rs:PointSet::points
 crates/gpu/src/wavefront/core.rs:cross signature of scx-nurbs/src/lines.rs:cross
@@ -160,6 +156,8 @@ crates/kernel-probe/src/lib.rs:distance signature of scx-nurbs-surface/src/acros
 crates/kernel-probe/src/lib.rs:unit signature of scx-num/src/affine_fit.rs:unit
 crates/math/src/aabb2.rs:Aabb2::contains signature of scx-surface/src/procedural/offset.rs:WholeBox::contains
 crates/math/src/aabb2.rs:Aabb2::size signature of scx-num/src/extent2d.rs:Extent2d::size
+crates/math/src/aabb3.rs:Aabb3::distance_to signature of scx-algo/src/geom/plane.rs:Plane::distance_to
+crates/math/src/aabb3.rs:Aabb3::size signature of scx-num/src/extent3d.rs:Extent3d::size
 crates/math/src/chord_step.rs:finite signature of scx-algo/src/geom/align_321.rs:finite
 crates/math/src/circle_points.rs:line_ends signature of scx-planar/src/circle_points.rs:line_ends; scx's port of this function (PF5074, new in e8b0f67656); the app's own until it moves over: APP-17
 crates/math/src/circle_points.rs:spread_three signature of scx-planar/src/circle_points.rs:spread_three; scx's port of this function (PF5074, new in e8b0f67656); the app's own until it moves over: APP-17
@@ -174,6 +172,7 @@ crates/math/src/plane.rs:Plane::normal signature of scx-nurbs-surface/src/collap
 crates/math/src/plane.rs:Plane::to_local signature of scx-planar/src/wire3d.rs:Plane3::to_local
 crates/math/src/plane.rs:Plane::to_world signature of scx-planar/src/wire3d.rs:Plane3::to_world
 crates/math/src/plane_geom.rs:FlatOutline::anchor signature of scx-algo/src/geom/flat_face.rs:FlatOutline::anchor; scx's port of this function (PF5069, new in e8b0f67656); the app's own until it moves over: APP-17
+crates/math/src/polyline.rs:pieces signature of scx-algo/src/geom/polyline.rs:pieces; main's polyline_point_at and polyline_fraction_at, which that module has as point_at and nearest_part: goes when the drawings move to it
 crates/math/src/profile.rs:Loop2::contains signature of scx-surface/src/procedural/offset.rs:WholeBox::contains
 crates/math/src/profile.rs:PreparedRegion2::contains signature of scx-surface/src/procedural/offset.rs:WholeBox::contains
 crates/math/src/profile.rs:Region2::contains signature of scx-surface/src/procedural/offset.rs:WholeBox::contains
