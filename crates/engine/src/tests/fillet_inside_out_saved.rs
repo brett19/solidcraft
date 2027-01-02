@@ -159,12 +159,16 @@ fn a_split_bevel_that_0_71_0_rounded_away_opens_as_saved() {
 const ONE_ROUND_0_71_0: f64 = 7102.798893965624;
 
 /// The volumes of [`rounded_beside_a_steep_bevel`] by hand, for each radius. At 10 one ball touches the top
-/// and the left side and nothing of the bevel is left: 24 mm of (26 x 13 less (1 - pi/4) 100). From 14 on
-/// that ball would touch the left side below its foot, and both rounds stay: 24 mm of the section whose
-/// two arcs, one touching the top and the bevel's line, the other that line and the left side, meet
-/// in a crease over the bevel. The section is the polygon through both ends of the arcs and the crease,
-/// and the two arcs' segments.
-const STEEP_BEVEL: [(f64, f64); 4] = [(10.0, 7596.95559215388), (14.0, 7583.37553771163), (18.0, 7442.58420815818), (22.0, 7278.36296335955)];
+/// and the left side and nothing of the bevel is left: 24 mm of (26 x 13 less (1 - pi/4) 100). Past 13, the
+/// height of the block, that ball would touch the left side below its foot.
+///
+/// Test change (decision 330, scx PF3962 and PF13149): main goes back to two rounds there, which meet in a
+/// crease over the bevel, and takes less off than at 13 (7583.376 left at 14, 7241.575 at 13). The one round
+/// stays and keeps the block's bottom edge, as on the block without a bevel. Its centre lies `h = r - 13`
+/// below the bottom, it touches the top at `c = sqrt(r² - h²)` from the left side, and it passes through the
+/// bottom edge. Between the left side and `c` the arc leaves `(c h + r² asin(c / r)) / 2 - c h` above the
+/// bottom, so the section is `13 (26 - c)` and that, 24 mm long.
+const STEEP_BEVEL: [(f64, f64); 4] = [(10.0, 7596.95559215388), (14.0, 7113.95600030972), (18.0, 6692.38026858294), (22.0, 6355.91835041509)];
 
 /// A 26 x 13 block, 24 long, one long edge bevelled 4 x 6, both edges of the bevel rounded with
 /// `radius`. With `lines`, a line at y = -16 crosses all five faces first.
@@ -198,6 +202,8 @@ fn two_rounds_that_use_up_a_split_bevel_are_both_built() {
 /// #39728: `fillet-split-bevel-one-round-0.71.0.sc`, saved by SolidCraft 0.71.0, is the block above with
 /// the lines at radius 14, which 0.71.0 gave one round only. It opens as saved, the note says Block came
 /// out differently, and Undo shows both rounds.
+///
+/// Test change (decision 330): Undo shows the one round the two are at 14, [`STEEP_BEVEL`].
 #[test]
 fn a_split_bevel_0_71_0_gave_one_round_gets_both_when_its_design_is_opened() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/fillet-split-bevel-one-round-0.71.0.sc");
@@ -208,7 +214,7 @@ fn a_split_bevel_0_71_0_gave_one_round_gets_both_when_its_design_is_opened() {
     assert!(said.contains("Block came out differently"), "{said}");
     assert!((volume(&mut s) - ONE_ROUND_0_71_0).abs() < 1e-6, "kept as saved");
     run(&mut s, "edit.undo", json!({}));
-    let want = 7583.37553771163;
+    let want = STEEP_BEVEL[1].1;
     assert!(rel(volume(&mut s), want) < 1e-9, "{} vs {want}", volume(&mut s));
 }
 

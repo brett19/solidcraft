@@ -374,6 +374,8 @@ crates/engine/src/tests/fillet_ends_on_round_saved.rs::an_inside_corner_s_round_
 crates/engine/src/tests/fillet_ends_on_round_saved.rs::strips_on_edges_the_spline_face_split_saved_by_0_70_0_open_as_saved D97 the block is proved the same solid; the two strips are said as before
 crates/engine/src/tests/fillet_inside_out_saved.rs::a_fillet_0_69_0_ran_through_itself_is_refused_when_its_design_is_opened D39+PF3326 the two rounds were refused; they meet in a ridge and leave the derived 276.822
 crates/engine/src/tests/fillet_inside_out_saved.rs::a_fillet_0_69_0_turned_inside_out_is_refused_when_its_design_is_opened D39+PF3326 scx's reason is the true one (ruling 2026-12-23): the body is turned inside out; the two rounds were refused, and now leave the derived 4062.799
+crates/engine/src/tests/fillet_inside_out_saved.rs::a_split_bevel_0_71_0_gave_one_round_gets_both_when_its_design_is_opened D330+PF13149 past the height of the block the two rounds are one that keeps the bottom edge: the derived 7113.956
+crates/engine/src/tests/fillet_inside_out_saved.rs::two_rounds_that_use_up_a_split_bevel_are_both_built D330+PF13149 past the height of the block the two rounds are one that keeps the bottom edge: the derived 7113.956, 6692.380 and 6355.918
 crates/engine/src/tests/fillet_reduce_failed.rs::a_round_that_would_swallow_a_boss_is_reduced D170 the boss stands out of the round of 3, which builds whole
 crates/engine/src/tests/flush_side_that_dips.rs::boolean_refused unknown scx names its own boolean at the start of its refusal, SMLib's words were asked
 crates/engine/src/tests/flush_side_that_dips.rs::combined unknown the overlap lies in pieces that do not touch, and scx gives each as a body: their volumes are added up

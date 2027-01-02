@@ -2826,6 +2826,18 @@ Each entry says:
 - **Decided:** scx, 2026-12-31 (0.10.0).
 - **Tests:** engine `a_solid_that_misses_its_sections_is_not_taken_instead` (main's own again), `a_solid_that_passes_through_itself_is_not_taken_instead`, `a_loft_whose_walls_cross_however_they_are_made_is_refused`.
 
+### 330. Two rounds over a bevel they take whole are one round, also where the side is lower than the radius (scx PF3962, PF13149)
+- **The case:** one Fillet takes both edges of a bevel, and the rounds are wider than it. A block 26 x 13 x 24 mm has a long top edge bevelled 4 x 6.
+- **Both kernels, up to the block's height:** from a radius of 10 on nothing of the bevel is left, and one round touches the top and the side. At 10 it leaves 7596.956 mm3, as on the block without a bevel.
+- **SolidCraft's main, past it:** the ball would touch the side below its foot, and main goes back to two rounds that meet in a crease. A radius of 13 leaves 7241.575 mm3 and one of 13.1 leaves 7611.610: the larger radius takes less off.
+- **Now:** the one round stays. It touches the top and keeps the block's bottom edge, as Keep Edges does on the block without a bevel: 7113.956 at 14, 6692.380 at 18, 6355.918 at 22.
+- **Not said yet:** scx reports that the round took the bevel, and the program leaves that out (decision 175).
+- **Still refused:** the fillet of 10 after a line was drawn across the bevel, and Roll Past at 14. SolidCraft's main builds both.
+- **Saved designs:** one that SolidCraft 0.80.0 saved opens as it was saved and says that it came out differently.
+- **Why:** two picks on a flat that the rounds take whole mean the corner, and a larger radius should not take less off.
+- **Decided:** the owner, 2026-12-14, for the corner (PF3962); scx, 2026-12-31 and 2027-01-02, for the low side.
+- **Tests:** engine `two_rounds_that_use_up_a_split_bevel_are_both_built`, `a_split_bevel_0_71_0_gave_one_round_gets_both_when_its_design_is_opened` (Test change).
+
 ### 312. A chamfer wider than its floor ends at the wall's foot, and the feature says so
 - **The case:** a chamfer, or a round, on the edge of a step's floor or beside a boss, wider than the floor between the edge and the wall. Decision 179 covers the same case with "keep edges"; this one is for the usual setting and for "roll past".
 - **On solidcore (0.79.0):** a chamfer is cut on under the wall, so the wall above it overhangs. A round stops at the wall.
