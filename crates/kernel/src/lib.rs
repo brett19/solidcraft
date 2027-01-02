@@ -548,7 +548,6 @@ pub use distance::recentred_pair;
 pub use distance::segment_closest;
 pub use distance::solid_gap_at;
 pub use distance::whole_body_overlap_contradicted;
-pub use distance::{Gap, Interiors, boundary_gap, faces_contact};
 pub use distance::{path_closest, path_point_closest, paths_closest};
 pub use dome::dome;
 pub use draft_corners::CornerFill;
