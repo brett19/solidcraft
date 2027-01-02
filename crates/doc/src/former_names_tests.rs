@@ -1855,6 +1855,34 @@ fn a_blend_on_a_piece_solidcore_cut_at_a_seam_is_on_the_whole_edge() {
     }
 }
 
+/// A copy of the round's face, saved by the name of the rim's piece that the round was picked on,
+/// follows that pick to the whole rim. One saved by another piece of the rim is asked for again, as is
+/// one whose point is not on the round. The flat y = 6 leaves the disc of radius 10 one arc, its round
+/// of 1 has its middle line at 45 degrees up.
+#[test]
+fn a_face_of_a_round_follows_the_piece_the_round_was_picked_on() {
+    let disc = || design(vec![cylinder([0.0, 0.0, 0.0], "10", "new_body"), cut_through([-20.0, 6.0, -5.0], "40")]);
+    let up = std::f64::consts::FRAC_1_SQRT_2;
+    let (on, off) = ([0.0, -9.0 - up, 9.0 + up], [0.0, -10.0, 5.0]);
+    for (face, at, want) in [
+        ("F3:blend(F1:side#1|F1:top)", on, "F3:blend(F1:side|F1:top)"),
+        ("F3:blend(F1:side#2|F1:top)", on, "??F3:blend(F1:side#2|F1:top)"),
+        ("F3:blend(F1:side#1|F1:top)", off, "??F3:blend(F1:side#1|F1:top)"),
+    ] {
+        let mut doc = blended(disc(), "fillet", &[("F1:side#1|F1:top", [0.0, -10.0, 10.0])]);
+        doc.add_feature(kind(json!({"type": "surface_offset", "faces": [at], "distance": "0"})), None).unwrap();
+        let mut file = saved(&doc, By::Release);
+        file["features"][3]["face_names"] = json!([face]);
+        let mut opened = open_release(&file, &PIECES);
+        for turn in ["opened", "saved and opened again"] {
+            assert_eq!(opened.features[2].edge_names, ["F1:side|F1:top"], "{face} at {at:?}, {turn}");
+            let text: Value = serde_json::from_str(&opened.to_json()).unwrap();
+            assert_eq!(text["features"][3]["face_names"], json!([want]), "{face} at {at:?}, {turn}");
+            opened = reopened(&opened);
+        }
+    }
+}
+
 /// Such a piece is asked for again where the whole edge may not be what was rounded: the picked
 /// edge alone; a point on no such edge, or near two; a wall in pieces today, off the point; a piece that
 /// a feature cut, deleted or suppressed since; and a design scx saved, whose pieces were its own.

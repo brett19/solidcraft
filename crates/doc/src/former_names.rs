@@ -1387,6 +1387,40 @@ fn follow_parts(numbers: &[&Numbers], states: &States<'_>, name: &str, depth: us
     Now::Named(edge.to_string())
 }
 
+/// A round's or chamfer's pick that was found to be a seam's piece of an edge that is whole now
+/// ([`whole_now`]): the feature, and the edge as it was picked. With it, the edge's name today.
+type Widened = BTreeMap<(u64, String), EdgeName>;
+
+/// The name today of the face that a round or chamfer made on an edge picked in pieces, where the
+/// pick `r` is saved on the face by the picked piece (`F3:blend(F1:side#1|F1:top)`): solidcore made
+/// the faces of a chain on each of its edges, or one face named after the edge picked, and scx makes
+/// one on the whole edge. Only by the very name of an edge in `widened`, where one face is on that
+/// edge, whole, and the saved point is on it. A face named after another piece of the edge, which was
+/// not picked, may have been another part of it, and is asked for again.
+fn blend_on_whole_edge(states: &States<'_>, r: &Follow<'_>, widened: &Widened) -> Option<String> {
+    let on_edge = |name: &str| {
+        let FaceName { base: Base::Blend { feature, rounds: Rounds::Edge(edge) }, suffixes } = FaceName::parse(name).ok()? else { return None };
+        suffixes.is_empty().then_some((feature.0, *edge))
+    };
+    let (feature, picked) = on_edge(r.name)?;
+    let whole = widened.get(&(feature, picked.to_string()))?;
+    let mut made: Vec<String> = Vec::new();
+    for b in states.own.bodies.iter().filter(|b| (r.owner)(b) && !b.body.is_mesh()) {
+        for (i, name) in face_names(b).iter().enumerate() {
+            // A piece of it counts too: the face is not whole then.
+            if on_edge(strip_piece(name)).is_none_or(|(of, edge)| of != feature || edge.faces != whole.faces) {
+                continue;
+            }
+            let p = (r.frame)(b, r.at?)?;
+            if on_edge(name).is_none() || witness(b, Entity::Face(i), p) != Witness::On {
+                return None;
+            }
+            made.push(name.clone());
+        }
+    }
+    <[String; 1]>::try_from(made).ok().map(|[name]| name)
+}
+
 /// A design's timeline, evaluated as far as it is asked for, whatever its history marker: a
 /// reference after the marker was saved in the model just before its own feature all the same.
 struct Timeline {
@@ -1612,6 +1646,7 @@ fn rewrite(
     let mut own = Timeline::new(doc);
     let conversions = Conversions::default();
     let mut learnt = 0;
+    let widened: RefCell<Widened> = RefCell::default();
     let mut stops = holding;
     if !sections.is_empty() || !drawn.is_empty() {
         stops.push(end);
@@ -1767,6 +1802,9 @@ fn rewrite(
                 && whole_now(&states, &pick).as_ref() == Some(name)
             {
                 seams.found.borrow_mut().insert(strip_edge_piece(&bare));
+                if let (Ok(picked), Ok(whole)) = (EdgeName::parse(&bare), EdgeName::parse(name)) {
+                    widened.borrow_mut().insert((seams.blend, picked.to_string()), whole);
+                }
             }
             // The kernels number the pieces of an edge differently: the point says which was picked.
             let sibling = || pick.at.filter(|_| set == 0 && !certified && !told_face(&bare)).and_then(|_| sibling_at_point(&states, &pick, &now));
@@ -1774,6 +1812,10 @@ fn rewrite(
             // A face whose number says nothing is still the one its point is on.
             let place = set == 0 && !certified && told_face(&bare) && (by_place(&bare) || (asks_where && piece_of_a_blend(&bare)));
             let now = if now == Now::PickAgain && place { under_point(&states, &pick, &places, false) } else { now };
+            let now = match now {
+                Now::PickAgain => blend_on_whole_edge(&states, &pick, &widened.borrow()).map_or(Now::PickAgain, Now::Named),
+                now => now,
+            };
             let now = match now {
                 Now::Kept => bare,
                 Now::Named(now) => now,
