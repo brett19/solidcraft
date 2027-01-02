@@ -2736,6 +2736,13 @@ Each entry says:
 - **Decided:** the port coordinator, 2027-01-02.
 - **Tests:** engine `metal_over_an_opening_is_never_silent`.
 
+### 326. A flange says so when the kernel leaves a slot in its corner
+- **The case:** a 90 degree wall beside a 45 or 135 degree flange runs on over the flange's end (#34869), so that no slot as deep as the sheet is thick is left there. SolidCraft tries it on the corner it has just closed.
+- **Before:** where the try failed, whatever the reason, the corner kept its slot and nothing was said.
+- **Now:** where the kernel refused it or couldn't tell, the Flange warns with the place, the kernel's reason, and that Corner Join sets the corner by hand. Where the sheet has no room (the wall would run into another panel, or its side is too short), it stays quiet, as on solidcore. A rebuild that is stopped there stops.
+- **Decided:** the port coordinator, 2027-01-02.
+- **Tests:** doc `a_slot_the_kernel_leaves_in_a_corner_is_told`; window `a_flange_corners_slot_note_is_translated_with_its_place_and_reason`.
+
 ### 301. The rebuild of a design another version saved can be stopped, and the design stays savable (APP-271)
 - **The case:** a design saved by another version, or by SolidCraft on solidcore, shows at once with the shapes in its file, and is rebuilt beside the window once that is idle. The rebuild had no row in the operations panel and no Cancel, and every save waited for it. With a star swept with a full turn of twist and rounded on all edges, round 57 took over 25 minutes.
 - **Now:** the rebuild has the row "Rebuilding the design" in the operations panel, with its progress and an X. A save that waits for it can be cancelled: it ends at once, writes nothing, and the rebuild goes on.

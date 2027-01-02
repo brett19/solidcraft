@@ -4540,9 +4540,11 @@ fn sheet_eval_ending(
                 }
                 made.push(joints);
             }
-            let mut open = Vec::new();
+            let (mut open, mut slots) = (Vec::new(), Vec::new());
             for (k, joints) in made.iter().enumerate() {
-                open.extend(sk.close_flange_corners(joints).map_err(named(k))?);
+                let corners = sk.close_flange_corners(joints).map_err(named(k))?;
+                open.extend(corners.open);
+                slots.extend(corners.slots);
             }
             // A side laid on square no other bend met carries on the edge beside it again, now
             // that every corner of the feature is closed (#19833).
@@ -4556,6 +4558,16 @@ fn sheet_eval_ending(
                     warning,
                     crate::kernel::warned_at(
                         format!("the flanges at ({:.3}, {:.3}, {:.3}) {}", at.x, at.y, at.z, crate::OUTSIDE_BEND_OPEN),
+                        crate::kernel::failure::location::Site::at([at.x, at.y, at.z]),
+                    ),
+                );
+            }
+            // The corners the kernel left a slot in (behaviour decision 326).
+            for (at, why) in slots {
+                append_warning(
+                    warning,
+                    crate::kernel::warned_at(
+                        format!("{} ({why})", crate::corner_slot_notice(at)),
                         crate::kernel::failure::location::Site::at([at.x, at.y, at.z]),
                     ),
                 );

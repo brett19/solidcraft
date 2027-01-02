@@ -551,12 +551,13 @@ fn mutual_trim_extension_gap(locale: Locale, text: &str) -> Option<String> {
 /// A Shell's notes of a wall that runs out thin beside its opening (`doc::thin_wall_notice`) and of metal
 /// over it (`doc::over_opening_notice`), wherever they stand in `text`: it can have both.
 fn shell_opening_notes(locale: Locale, text: &str) -> Option<String> {
-    let thin = shell_opening_note(locale, text, "diagnostic.shell_thin_beside_round");
-    let over = shell_opening_note(locale, thin.as_deref().unwrap_or(text), "diagnostic.shell_metal_over_opening");
+    let thin = note_with_place(locale, text, "diagnostic.shell_thin_beside_round");
+    let over = note_with_place(locale, thin.as_deref().unwrap_or(text), "diagnostic.shell_metal_over_opening");
     over.or(thin)
 }
 
-fn shell_opening_note(locale: Locale, text: &str, id: &str) -> Option<String> {
+/// The first note `id` in `text`, which names one `{point}`, translated where it stands.
+fn note_with_place(locale: Locale, text: &str, id: &str) -> Option<String> {
     let english = Locale::new(&ENGLISH).text(id);
     let (start, end) = english.split_once("{point}")?;
     let (before, from) = text.split_once(start)?;
@@ -959,6 +960,10 @@ impl LocaleNames for Locale {
             return message;
         }
         if let Some(message) = shell_opening_notes(self, text) {
+            return message;
+        }
+        // (`doc::corner_slot_notice`, the kernel's reason after it)
+        if let Some(message) = note_with_place(self, text, "diagnostic.sheet_corner_slot") {
             return message;
         }
         if let Some(message) = curve_pick_error(self, text) {
@@ -2388,6 +2393,20 @@ mod tests {
                 assert_eq!(locale.diagnostic(&message), format!("{before}{said}{after}"), "{language}");
                 assert!(!said.contains("runs out thin") && said.contains("7.123"), "{language}: {said}");
             }
+        }
+    }
+
+    /// The note of a slot left in a corner of two flanges keeps its place and the kernel's reason.
+    #[test]
+    fn a_flange_corners_slot_note_is_translated_with_its_place_and_reason() {
+        install();
+        let message = format!("Flange2: {} (the cut is undecided)", solidcraft_engine::doc::corner_slot_notice([0.0, -12.5, 7.1234].into()));
+        assert_eq!(Locale::for_language("en").diagnostic(&message), message);
+        for language in ["ar", "he", "ja", "vi", "zh"] {
+            let locale = Locale::for_language(language);
+            let said = locale.format("diagnostic.sheet_corner_slot", &[("point", "[0.000, -12.500, 7.123]")]);
+            assert_eq!(locale.diagnostic(&message), format!("Flange2: {said} (the cut is undecided)"), "{language}");
+            assert!(!said.contains("a slot is left") && said.contains("7.123"), "{language}: {said}");
         }
     }
 

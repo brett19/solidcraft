@@ -1,0 +1,20 @@
+{
+  "en": {
+    "diagnostic.sheet_corner_slot": "a slot is left in the corner at {point}, as the wall doesn't cover the end of the flange beside it; Corner Join sets that corner by hand"
+  },
+  "ar": {
+    "diagnostic.sheet_corner_slot": "يبقى شق في الزاوية عند {point}، لأن الجدار لا يغطي طرف الشفة المجاورة له؛ ويضبط أمر «وصل الزاوية» تلك الزاوية يدويًا"
+  },
+  "he": {
+    "diagnostic.sheet_corner_slot": "נשאר חריץ בפינה ב-{point}, כי הדופן אינה מכסה את קצה האוגן שלידה; \"חיבור פינה\" מאפשר לקבוע את הפינה ידנית"
+  },
+  "ja": {
+    "diagnostic.sheet_corner_slot": "{point} のコーナーにすき間が残っています。壁が隣のフランジの端を覆っていないためです。「コーナー接合」でこのコーナーを手動で設定できます"
+  },
+  "vi": {
+    "diagnostic.sheet_corner_slot": "còn một khe ở góc tại {point} vì thành không phủ đầu mép gấp bên cạnh; lệnh Nối góc cho phép đặt góc đó bằng tay"
+  },
+  "zh": {
+    "diagnostic.sheet_corner_slot": "{point} 处的拐角留有一条缝，因为该壁没有盖住旁边法兰的端部；可用“拐角接合”手动设置该拐角"
+  }
+}
