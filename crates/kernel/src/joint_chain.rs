@@ -1,6 +1,6 @@
 //! Joints meeting end to end as one path, and places along it (#24180 W10): main's
-//! `cad_geom::chain` (#35311), app maths for the welds' intermittent lengths, copied here (scx has
-//! no counterpart and needs none).
+//! `cad_geom::chain` (#35311), for the welds' intermittent lengths and the total of picked arcs.
+//! `scx_algo::geom::chain` has the same but for a branch, which it refuses: to move there.
 
 /// Joints meeting end to end as one path ([`chain`], #24180 W10).
 #[derive(Clone, Debug, PartialEq)]

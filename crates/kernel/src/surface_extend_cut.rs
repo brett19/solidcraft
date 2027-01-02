@@ -14,6 +14,7 @@ use solidcraft_math::Vec3Geom as _;
 use solidcraft_values::Vec3;
 
 use crate::body::Body;
+use crate::failure::location::Site;
 use crate::record::{after, counts};
 use crate::scx::{made, with_cx};
 use crate::seam_ends::{leaving, seam_direction};
@@ -283,7 +284,7 @@ fn piece_holding(split: &Body, map: &[usize], of: &[usize], p: Vec3) -> Result<u
     let near = split.faces_within(p, reach)?.into_iter().filter(|(piece, _)| map.get(*piece).is_some_and(|f| of.contains(f)));
     near.min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(piece, _)| piece)
-        .ok_or_else(|| failed("cut back", format!("no piece holds the inside of the face at ({}, {}, {})", p.x, p.y, p.z)))
+        .ok_or_else(|| failed("cut back", format!("no piece holds the inside of the face at ({}, {}, {})", p.x, p.y, p.z)).at(Site::point(p)))
 }
 
 /// The edges of face `was` of `body` that run inside face `f` of `long`, the face it was continued

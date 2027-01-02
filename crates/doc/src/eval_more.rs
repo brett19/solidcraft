@@ -3191,10 +3191,13 @@ fn loose_pieces_note(mb: &ModelBody, had: usize) -> Option<String> {
     let mut boxes: Vec<_> = mb.body.lumps().ok()?.iter().filter_map(|b| b.exact_bounds().ok()).collect();
     boxes.sort_by(|a, b| a.size().len().total_cmp(&b.size().len()));
     let at = boxes.first()?.center();
-    Some(format!(
-        "`{}` is left in {have} pieces, one of them loose near ({:.3}, {:.3}, {:.3}), cut off by a bend relief (where the reliefs \
-         of two flanges cross, they take a corner off the base); change a set-back or the relief depth",
-        mb.name, at.x, at.y, at.z
+    Some(crate::kernel::warned_at(
+        format!(
+            "`{}` is left in {have} pieces, one of them loose near ({:.3}, {:.3}, {:.3}), cut off by a bend relief (where the \
+             reliefs of two flanges cross, they take a corner off the base); change a set-back or the relief depth",
+            mb.name, at.x, at.y, at.z
+        ),
+        crate::kernel::failure::location::Site::point(at),
     ))
 }
 
@@ -4386,13 +4389,14 @@ fn sheet_eval_ending(
                 let Some((Some(mid), _)) = named_edge_at(st, &before, name, edges[k].point.0) else { continue };
                 if before.free_edge_end_at(edge, mid) {
                     let at = edges[k].point.0;
-                    append_warning(
-                        warning,
+                    let note = crate::kernel::warned_at(
                         format!(
                             "the edge at ({:.3}, {:.3}, {:.3}) is shared with the mirrored half: this flange bends only the half it was picked on",
                             at.x, at.y, at.z
                         ),
+                        crate::kernel::failure::location::Site::point(at),
                     );
+                    append_warning(warning, note);
                 }
             }
             // The corner relief these flanges ask for in place of the rule's, at the corners
