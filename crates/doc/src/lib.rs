@@ -247,7 +247,7 @@ pub use sheet_surface_cuts::Countersink;
 pub use sheet_surface_cuts::Loose;
 pub use sheet_surface_cuts::Recess;
 pub use sheet_surface_features::{CornerJoinKind, CornerJoinParams, SheetEdgeName};
-pub use sheet_surface_features::{HEM_STOPS_AT_BEND, OUTSIDE_BEND_OPEN};
+pub use sheet_surface_features::{FlangeCorners, HEM_STOPS_AT_BEND, OUTSIDE_BEND_OPEN, corner_slot_notice};
 pub use sheet_surface_profile::PROFILE_OFF_PLANE;
 pub use sheet_surface_through::RUNS_THROUGH;
 pub use surface_sheets::SurfaceSheets;

@@ -124,12 +124,46 @@ fn panel_overlap(first: &[solidcraft_kernel::Body], second: &[solidcraft_kernel:
                 volume += common
                     .volume_at(1e-8)
                     .filter(|value| value.is_finite())
-                    .ok_or_else(|| DocError::Invalid("could not measure the corner's overlap with another panel".into()))?
+                    .ok_or_else(|| solidcraft_kernel::KernelError::Failed("could not measure the corner's overlap with another panel".into()))?
                     .abs();
             }
         }
     }
     Ok(volume)
+}
+
+/// The corners of a feature's flanges that don't come out closed
+/// ([`SurfaceSheet::close_flange_corners`]), each where it is in the sheet's space.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FlangeCorners {
+    /// Left open, as closing them would overlap the flat ([`OUTSIDE_BEND_OPEN`]).
+    pub open: Vec<Vec3>,
+    /// Left with a slot, as the kernel refused to let one flange run on over the other's end, and why
+    /// ([`corner_slot_notice`]).
+    pub slots: Vec<(Vec3, String)>,
+}
+
+/// What a Flange says of a slot left at the corner at `p`; the kernel's reason follows it.
+pub fn corner_slot_notice(p: Vec3) -> String {
+    format!(
+        "a slot is left in the corner at [{:.3}, {:.3}, {:.3}], as the wall doesn't cover the end of the flange beside it; Corner Join sets that corner by hand",
+        p.x, p.y, p.z
+    )
+}
+
+/// Why a corner keeps its slot, from what letting one flange run on over the other's end came to:
+/// the kernel's reason where it refused or couldn't tell. `None` where it does run on, and where the
+/// sheet has no room for that (it would run into another panel, or its side is too short): that
+/// corner is closed as any other.
+///
+/// # Errors
+/// A rebuild that was stopped.
+fn slot_kept(set: Result<()>) -> Result<Option<String>> {
+    match set {
+        Err(stop) if crate::eval::rebuild_stopped(&stop) => Err(stop),
+        Err(DocError::Kernel(why)) => Ok(Some(why.to_string())),
+        _ => Ok(None),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1706,12 +1740,16 @@ impl SurfaceSheet {
     /// where they are in the sheet's space. Once every bend of the feature is closed, the caller
     /// gives the sides laid on square for now their slant back
     /// ([`SurfaceSheet::slant_open_sides`]).
-    pub fn close_flange_corners(&mut self, made: &[usize]) -> Result<Vec<Vec3>> {
-        let mut open = Vec::new();
+    /// With them the corners a slot is left at because the kernel refused to let one flange run on
+    /// over the other's end.
+    pub fn close_flange_corners(&mut self, made: &[usize]) -> Result<FlangeCorners> {
+        let mut corners = FlangeCorners::default();
         for &j in made {
-            open.extend(self.close_corners(j)?);
+            let FlangeCorners { open, slots } = self.close_corners(j)?;
+            corners.open.extend(open);
+            corners.slots.extend(slots);
         }
-        Ok(open)
+        Ok(corners)
     }
 
     /// Slits the inside corners where two of `edges`, straight free edges one feature flanges
@@ -2309,7 +2347,7 @@ impl SurfaceSheet {
     /// feature meets `j` when its own corners are closed. Two such flanges on the outside of the
     /// bend across, which part as they rise, are left open (see [`OUTSIDE_BEND_OPEN`]): the
     /// corners that are, in the sheet's space.
-    fn close_corners(&mut self, j: usize) -> Result<Vec<Vec3>> {
+    fn close_corners(&mut self, j: usize) -> Result<FlangeCorners> {
         let dev = self.develop().map_err(|e| DocError::Invalid(e.to_string()))?;
         let places = crate::sheet_surface_convert::fold_onto(&self.sheet, &dev, &self.places)?.places;
         let (junctions, kept) = (self.junctions.clone(), self.kept_ends.clone());
@@ -2322,14 +2360,20 @@ impl SurfaceSheet {
         for i in 0..self.sheet.panels.len() {
             self.remember_panel_origins(i, sources.next().unwrap_or_default());
         }
+        let mut slots = Vec::new();
         for rip in before..self.sheet.joints.len() {
             if let Some((other, covering)) = self.covering_wall(j, rip) {
-                // Where the wall can't run on over the other's end (it would run into another
-                // panel, or its side has no room), the corner stays closed as it was.
-                let _ = self.set_corner_join([j, other], covering, CornerJoinKind::FullOverlap, None, None);
+                let at = self.sheet.joints.get(rip).and_then(|joint| match &joint.kind {
+                    JointKind::Rip(r) => Some(places.get(joint.a.panel).copied().flatten()?.point(r.edges.0.first()?.extend(0.0))),
+                    _ => None,
+                });
+                let set = self.set_corner_join([j, other], covering, CornerJoinKind::FullOverlap, None, None);
+                if let Some(why) = slot_kept(set)? {
+                    slots.push((at.ok_or_else(|| DocError::Invalid("a panel of the corner has no place".into()))?, why));
+                }
             }
         }
-        Ok(open)
+        Ok(FlangeCorners { open, slots })
     }
 
     /// Where the flanges of bend `j` and of one before it, just parted by joint `rip`, stand at
@@ -7813,6 +7857,19 @@ mod tests {
                 assert_eq!(closed(angle, 90.0, wall_first).0, Lap::Miter { gap }, "{angle}°, wall first: {wall_first}");
             }
         }
+    }
+
+    /// A corner whose flange can't run on over the other's end says so where the kernel refused it, is
+    /// quiet where the sheet has no room, and passes a stop on.
+    #[test]
+    fn a_slot_the_kernel_leaves_in_a_corner_is_told() {
+        use solidcraft_kernel::KernelError;
+        assert_eq!(super::slot_kept(Ok(())).unwrap(), None);
+        assert_eq!(super::slot_kept(super::err("the corner join interferes with panel Base")).unwrap(), None);
+        let why = super::slot_kept(Err(KernelError::Failed("the cut is undecided".into()).into())).unwrap().unwrap();
+        assert!(why.contains("the cut is undecided"), "{why}");
+        assert!(super::slot_kept(Err(KernelError::Stopped("stopped".into()).into())).is_err());
+        assert!(super::corner_slot_notice(Vec3::new(1.0, -2.5, 0.0)).contains("at [1.000, -2.500, 0.000]"));
     }
 
     #[test]
