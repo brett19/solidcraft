@@ -199,7 +199,11 @@ pub(crate) const PREPROCESSOR: &str = "SolidCraft";
 /// Not supported yet for a length unit other than the millimetre, the only one scx's writer states.
 fn options(h: &StepHeader) -> Result<WriteOptions> {
     if h.length_unit != LengthUnit::Millimetre {
-        return Err(crate::scx::told::not_yet(format!("writing a STEP file in the unit `{}` (only `mm` is)", h.length_unit.symbol())).into());
+        let what = format!(
+            "writing a STEP file in the unit `{}`: scx writes millimetres only. A file in `mm` states its unit, so the part has the right size where it is read",
+            h.length_unit.symbol()
+        );
+        return Err(crate::scx::told::not_yet(what).into());
     }
     // An export hands on the file alone, so a record that does not write refuses it: left out by scx it would be
     // missing from the file with nothing said.
