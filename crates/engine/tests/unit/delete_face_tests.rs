@@ -447,11 +447,16 @@ fn two_rounds_0_70_0_took_off_too_small_say_so_and_are_right_when_rebuilt() {
 
 /// The saved shape of the same design leaves the edge between the wall at y = 1 and the round's end
 /// 4.25 mm short of its corner, so the file does not say what closes it there. What is read of it is
-/// not put in the rebuilt part's place as "the saved body": the open says so and gives no size of
-/// it. Undo shows it, and Redo the rebuilt part again.
+/// not put in the rebuilt part's place as "the saved body": the open says so, and that the file states
+/// no volume, and gives the rebuilt part's. Undo shows it, and Redo the rebuilt part again. The file is
+/// as it was after all that and an autosave, and a save leaves it beside the new one.
 #[test]
 fn a_saved_shape_with_an_open_corner_is_said_and_stands_behind_undo() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/delete-face-two-rounds-short-0.70.0.sc");
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/delete-face-two-rounds-short-0.70.0.sc");
+    let (dir, copies) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let path = dir.path().join("rounds.sc");
+    std::fs::copy(fixture, &path).unwrap();
+    let as_saved = std::fs::read(&path).unwrap();
     let mut opened = crate::session();
     opened.open_stale = Some(Box::new(|_| panic!("nothing view-only is shown")));
     run(&mut opened, "doc.open", json!({"path": path}));
@@ -459,7 +464,10 @@ fn a_saved_shape_with_an_open_corner_is_said_and_stands_behind_undo() {
     let said = opened.settle_recheck(true).join(" ");
     assert!(said.contains("Part came out differently") && said.contains("its saved shape could not be kept"), "{said}");
     assert!(said.contains("stops 4.254 mm short of a corner") && said.contains("Undo shows Part as this version reads the file"), "{said}");
-    assert!(!said.contains("Saved Model") && !said.contains("58041") && !said.contains("58042"), "{said}");
+    assert!(said.contains("states no volume for it): it is shown as rebuilt (5804"), "{said}");
+    assert!(!said.contains("Saved Model") && !said.contains("58041") && !said.contains("mm³ saved"), "{said}");
+    let untouched = || std::fs::read(&path).unwrap() == as_saved;
+    assert!(untouched(), "the open and its rebuild write nothing");
     let want = 58_042.990_429_515;
     let is_rebuilt = |s: &mut Session| {
         let v = volume(s, "Part");
@@ -469,8 +477,14 @@ fn a_saved_shape_with_an_open_corner_is_said_and_stands_behind_undo() {
     run(&mut opened, "edit.undo", json!({}));
     let back = volume(&mut opened, "Part");
     assert!((back - read).abs() < 1e-7 * want && (back - want).abs() > 0.1, "{back}, read as {read}");
+    let mut saver = solidcraft_engine::recovery::Autosaver::new(copies.path(), std::time::Duration::ZERO).unwrap();
+    saver.save(&opened).unwrap();
     run(&mut opened, "edit.redo", json!({}));
     is_rebuilt(&mut opened);
+    saver.save(&opened).unwrap();
+    assert!(untouched(), "nor do Undo, Redo and an autosave");
+    run(&mut opened, "file.save", json!({}));
+    assert!(untouched() || std::fs::read(dir.path().join("rounds.sc.bak")).unwrap() == as_saved, "a save keeps the file as it was beside it");
 }
 
 /// Two V notches across a block 40 x 20 x 20, one in its top and one in its side at x = 40, go in
