@@ -558,31 +558,71 @@ fn blind_hole_volume() -> f64 {
     30.0 * (200.0 + 10.11 * 4.6) - PI * 0.22 * 0.22 * 4.6
 }
 
+/// The area between a circle of radius `r` and its diameter, from its centre out to `u`.
+fn under_arc(r: f64, u: f64) -> f64 {
+    0.5 * (u * (r * r - u * u).max(0.0).sqrt() + r * r * (u / r).det_asin())
+}
+
+/// The volume of a round hole of `radius` that is `deep` at each distance off its axis, across the
+/// direction in which its depth changes.
+fn hole_column(radius: f64, deep: impl Fn(f64) -> f64) -> f64 {
+    let strips = 20_000_u32;
+    let sum: f64 = (0..strips)
+        .map(|i| {
+            let turn = PI * ((f64::from(i) + 0.5) / f64::from(strips) - 0.5);
+            let half = radius * turn.det_cos();
+            2.0 * half * half * deep(radius * turn.det_sin())
+        })
+        .sum();
+    sum * PI / f64::from(strips)
+}
+
+/// [`low_step_with_a_blind_hole`] with both edges rounded by 4.28, by hand, the hole open: the section
+/// times the length, less the hole's column from the rounds to its floor at y = 14.49. The two circles'
+/// centres are 8.56 apart and they touch halfway, 2.3 above the floor.
+fn blind_hole_rounded() -> f64 {
+    let (r, high) = (4.28, 4.6);
+    let top_y = 9.89 + r;
+    let foot_y = top_y - (4.0 * r * r - (2.0 * r - high) * (2.0 * r - high)).sqrt();
+    let half = (top_y - foot_y) / 2.0;
+    let section = 200.0 + r * half - under_arc(r, half) + (high - r) * half + under_arc(r, half) + high * (20.0 - top_y);
+    // where the rounds are at a height over the floor
+    let front = |z: f64| {
+        if z < high / 2.0 { foot_y + (r * r - (r - z) * (r - z)).sqrt() } else { top_y - (r * r - (z - high + r) * (z - high + r)).sqrt() }
+    };
+    30.0 * section - hole_column(0.22, |up| 14.49 - front(1.75 + up))
+}
+
 /// #38739: with both long edges of a low step rounded by 4.28, the hole in its wall comes out in the
-/// top round, and the foot's round, which rolls on over that one, closed it with no message. The
-/// fillet is refused and names the hole, both edges at once or one after the other, and the part
-/// stays as it was. With the hole cut last the part builds: the section times its length, less the
-/// hole's column from the rounds to its floor, integrated over its height.
+/// top round, and the foot's round, which rolls on over that one, closed it with no message. The hole
+/// stays open, both edges at once or one after the other, and the part is the one with the hole cut
+/// last ([`blind_hole_rounded`]); closed, it would have 0.678 mm³ more.
+///
+/// Test change: main refuses the fillet and names the hole. scx builds the part asked for, with the
+/// hole open (decision 266).
 #[test]
 fn a_low_step_s_rounds_do_not_close_a_hole_that_comes_out_in_the_top_one() {
     let (foot, top) = ([5.0, 9.89, 10.0], [5.0, 9.89, 14.6]);
-    let refused = |s: &mut Session, edges: &[[f64; 3]], hole: &str| {
-        let before = volume(s);
-        let said = s.execute("solid.fillet", &json!({"edges": edges, "radius": 4.28})).map_err(|e| e.to_string()).expect_err("the hole is closed");
-        assert!(said.contains(hole) && said.contains("make the hole after the fillet"), "{said}");
-        assert!((volume(s) - before).abs() < 1e-9, "the part is as it was: {}", volume(s));
+    let right = blind_hole_rounded();
+    let holds = |s: &mut Session, when: &str| {
+        full_check_clean(s);
+        let got = sound_volume(s, "P");
+        assert!((got - right).abs() < 1e-4, "{when}: {got} against {right}");
     };
     let mut s = low_step_with_a_blind_hole(true);
     assert!((volume(&mut s) - blind_hole_volume()).abs() < 1e-4, "{}", volume(&mut s));
-    refused(&mut s, &[foot, top], "the hole at (15.000, 9.890, 11.750)");
+    run(&mut s, "solid.fillet", json!({"edges": [foot, top], "radius": 4.28}));
+    holds(&mut s, "both edges at once");
+
+    let mut s = low_step_with_a_blind_hole(true);
     run(&mut s, "solid.fillet", json!({"edges": [top], "radius": 4.28}));
-    // its mouth is now where the top round is over the wall
-    refused(&mut s, &[foot], "the hole at (15.000, 10.143, 11.750)");
+    run(&mut s, "solid.fillet", json!({"edges": [foot], "radius": 4.28}));
+    holds(&mut s, "the top first");
 
     let mut s = low_step_with_a_blind_hole(false);
     run(&mut s, "solid.fillet", json!({"edges": [foot, top], "radius": 4.28}));
     drill_the_blind_hole(&mut s);
-    assert!((volume(&mut s) - 7327.499).abs() < 1e-3, "drilled last: {}", volume(&mut s));
+    holds(&mut s, "drilled last");
 }
 
 /// A hole in a face the round runs on into, clear of the round, is in nobody's way: a block with an
@@ -649,8 +689,15 @@ fn a_low_step_s_chord_round_that_ends_short_of_the_top_one_builds() {
 }
 
 /// The same with the floor for the wall: a tread 5.36 wide before a wall, its front edge rounded by 4.55, and a blind
-/// hole in the tread that comes out partly in that round. The round at the wall's foot closed it.
-/// It is refused; with the hole cut last the part builds.
+/// hole in the tread that comes out partly in that round. The round at the wall's foot closed it. The
+/// hole stays open, and the part is the one with the hole cut last; closed, it would have 1.386 mm³ more.
+///
+/// By hand: the foot's ball stands 0.32 from the tread's front, its centre 9.59 from the front round's,
+/// and the two touch on the line of their centres. The section under both arcs and the wall behind it
+/// times the length, less the hole's column from its floor at z = 4 up to the arcs.
+///
+/// Test change: main refuses the foot's fillet and names the hole. scx builds the part asked for, with
+/// the hole open (decision 266).
 #[test]
 fn a_narrow_tread_s_round_over_a_hole_in_it_is_refused() {
     let hole = json!({"radius": 0.33, "height": 5, "base": [15, 3.37, 4], "axis": [0, 0, 1], "operation": "cut", "targets": ["P"]});
@@ -659,22 +706,34 @@ fn a_narrow_tread_s_round_over_a_hole_in_it_is_refused() {
         run(s, "solid.box", json!({"corner": [0, 5.36, 8], "length": 30, "width": 8, "height": 14, "operation": "join", "targets": ["P"]}));
     };
     let (front, foot) = (json!({"edges": [[5, 0, 8]], "radius": 4.55}), json!({"edges": [[5, 5.36, 8]], "radius": 5.04}));
+
+    let (a, b, wall) = (4.55_f64, 5.04_f64, 5.36_f64);
+    let (low, back) = (8.0 - a, wall - b);
+    let high = low + ((a + b) * (a + b) - (a - back) * (a - back)).sqrt();
+    let touch = a + (back - a) * a / (a + b);
+    let section =
+        low * touch + under_arc(a, a) - under_arc(a, a - touch) + high * (wall - touch) - under_arc(b, b) + under_arc(b, touch - back) + 8.0 * 22.0;
+    let height = |y: f64| if y < touch { low + (a * a - (a - y) * (a - y)).sqrt() } else { high - (b * b - (y - back) * (y - back)).sqrt() };
+    let right = 30.0 * section - hole_column(0.33, |off| height(3.37 + off) - 4.0);
+    let holds = |s: &mut Session, when: &str| {
+        full_check_clean(s);
+        let got = sound_volume(s, "P");
+        assert!((got - right).abs() < 1e-4, "{when}: {got} against {right}");
+    };
+
     let mut s = Session::default();
     tread(&mut s);
     run(&mut s, "solid.cylinder", hole.clone());
     run(&mut s, "solid.fillet", front.clone());
-    let before = volume(&mut s);
-    let said = s.execute("solid.fillet", &foot).map_err(|e| e.to_string()).expect_err("the hole is closed");
-    assert!(said.contains("the hole at (15.000, 3.370, 7.831)") && said.contains("make the hole after the fillet"), "{said}");
-    assert!((volume(&mut s) - before).abs() < 1e-9, "the part is as it was: {}", volume(&mut s));
+    run(&mut s, "solid.fillet", foot.clone());
+    holds(&mut s, "drilled first");
 
     let mut s = Session::default();
     tread(&mut s);
     run(&mut s, "solid.fillet", front);
     run(&mut s, "solid.fillet", foot);
-    let whole = volume(&mut s);
     run(&mut s, "solid.cylinder", hole);
-    assert!(volume(&mut s) < whole - 1.0, "the hole is there: {} of {whole}", volume(&mut s));
+    holds(&mut s, "drilled last");
 }
 
 /// A round at the foot that runs only 0.01 past the flat tread still builds over the hole in it, as
@@ -698,7 +757,10 @@ fn a_round_that_just_passes_the_tread_s_flat_part_builds_over_a_hole() {
 
 /// [`low_step_with_a_blind_hole`] and its fillet, saved by SolidCraft 0.70.0 (`solidcraft-cli run --save`)
 /// with the hole closed. Opened, it is shown as saved, and the rebuild says it came out differently
-/// and keeps the saved one. Undo shows the rebuild: the fillet refused, and the part before it.
+/// and keeps the saved one. Undo shows the rebuild, with the hole open.
+///
+/// Test change: main's rebuild refuses the fillet. scx builds the part asked for, with the hole open
+/// ([`blind_hole_rounded`], decision 266).
 #[test]
 fn a_low_step_0_70_0_closed_a_hole_in_says_so_when_opened() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/fillet-low-step-hole-closed-0.70.0.sc");
@@ -710,8 +772,10 @@ fn a_low_step_0_70_0_closed_a_hole_in_says_so_when_opened() {
     assert!((volume(&mut s) - 7328.1768).abs() < 1e-3, "kept: {}", volume(&mut s));
     run(&mut s, "edit.undo", json!({}));
     let errors: Vec<&String> = s.model.results.iter().filter_map(|r| r.error.as_ref()).collect();
-    assert_eq!(errors.len(), 1, "the fillet is refused: {errors:?}");
-    assert!((volume(&mut s) - blind_hole_volume()).abs() < 1e-4, "{}", volume(&mut s));
+    assert!(errors.is_empty(), "the fillet builds: {errors:?}");
+    full_check_clean(&s);
+    let (got, right) = (sound_volume(&s, "P"), blind_hole_rounded());
+    assert!((got - right).abs() < 1e-4, "{got} against {right}");
 }
 
 /// The same with the floor for the wall: a step cut out of a block, its floor 5 deep and rounded by 3
