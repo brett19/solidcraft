@@ -592,11 +592,14 @@ fn the_outer_walls_beside_an_opened_face_keep_their_names() {
             let radius = named(&name)["cylinder"]["radius"].as_f64().unwrap_or_else(|| panic!("{what}: `{name}` is no cylinder: {got}"));
             assert!((radius - want).abs() < 1e-6, "{what}: `{name}` has radius {radius}, not {want}");
         }
-        // The step the round's wall ends in over the opening is named after the edge it stands on.
+        // The step the round's wall ends in at the opening is named after the edge it stands on: `o` above the
+        // edge as long as the grown block, and with a wall inward too `i` below it, as long as the hollow.
         if !round_opened {
+            let (above, below) = ((l + 2.0 * o) * o, (l - 2.0 * i) * i);
+            let middle = h + (above * o - below * i) / (2.0 * (above + below));
             let at = &named(&format!("F3:blend(F1:+z|{round})"))["centroid"];
             let (y, z) = (at[1].as_f64().unwrap(), at[2].as_f64().unwrap());
-            assert!((y - r).abs() < 1e-6 && (z - h - o / 2.0).abs() < 1e-6, "{what}: the step is at {at}");
+            assert!((y - r).abs() < 1e-6 && (z - middle).abs() < 1e-6, "{what}: the step is at {at}, not {middle} high");
         }
         // Each face has a name of its own, the same when the design is built again from its file.
         let names = |got: &serde_json::Value| -> Vec<(String, [f64; 3])> {
