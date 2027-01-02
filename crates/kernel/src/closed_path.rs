@@ -3,9 +3,9 @@
 
 use crate::build::PathSeg;
 use crate::point_path::{PathPiece, PointPath, SpaceBezier};
-use crate::{Plane, Vec3};
-use solidcraft_geom::Seg2Geom;
 use solidcraft_geom::bspline::HPoint;
+use solidcraft_geom::prelude::*;
+use solidcraft_values::{Plane, Vec3};
 
 /// Places each segment is read at, to find where it crosses the profile's plane.
 const SAMPLES: usize = 64;
