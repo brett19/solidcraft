@@ -2727,6 +2727,15 @@ Each entry says:
 - **Decided:** the port coordinator, 2027-01-02.
 - **Tests:** math `a_stroke_loses_what_lies_inside_the_circles`; kernel `a_hatch_runs_up_to_round_holes_wherever_they_are`, `a_line_that_touches_a_round_hole_stays_whole`, `dashes_and_dots_go_on_behind_a_round_hole_in_step`, `five_hundred_round_holes_are_hatched_exactly`, `a_region_scx_hatches_is_left_to_it`; engine `a_rectangle_with_a_round_hole_takes_a_hatch`, `a_cut_only_section_keeps_holes_and_shows_only_the_bodies_it_cuts`.
 
+### 325. A shell to the outside whose second way comes out faulty keeps the first, with its warning
+- **The case:** a shell to the outside, or to both sides, with a face opened that runs smoothly into a wall. Made from grown bodies, metal can stand over the opening or a wall can run out thin toward it. SolidCraft then asks the kernel for the body's own shell (#42675), and takes it if every wall is there and the opening is clear.
+- **By example:** a box 30 x 22.5 x 12 with one long top edge rounded 2.4, shelled 0.6 to the outside with the round open. scx's own shell gives a body there whose faces don't close.
+- **Before:** that body was taken, and the check after the feature refused it, so the whole shell failed.
+- **Now:** it is taken only if that same check passes it. Otherwise the first body stays, and the shell says where metal stands over the opening or the wall is thin. A rebuild that is stopped during the check stops.
+- **Cost:** one more check, only where the second way was taken.
+- **Decided:** the port coordinator, 2027-01-02.
+- **Tests:** engine `metal_over_an_opening_is_never_silent`.
+
 ### 301. The rebuild of a design another version saved can be stopped, and the design stays savable (APP-271)
 - **The case:** a design saved by another version, or by SolidCraft on solidcore, shows at once with the shapes in its file, and is rebuilt beside the window once that is idle. The rebuild had no row in the operations panel and no Cancel, and every save waited for it. With a star swept with a full turn of twist and rounded on all edges, round 57 took over 25 minutes.
 - **Now:** the rebuild has the row "Rebuilding the design" in the operations panel, with its progress and an X. A save that waits for it can be cancelled: it ends at once, writes nothing, and the rebuild goes on.
