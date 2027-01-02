@@ -29,7 +29,6 @@ pub mod cage_merge;
 /// Curves and joints end to end under main's module name (`cad_geom::chain`).
 pub mod chain {
     pub use crate::curve_joins::even_steps;
-    pub use crate::joint_chain::*;
     pub use crate::tangent_chain::*;
 }
 /// The spacing of copies along a path by a straight line (a Pattern on Path's chain links).
@@ -39,7 +38,6 @@ pub mod close_points;
 pub mod conic_segment;
 pub mod conjugate;
 pub mod corner_section;
-pub mod correlation;
 pub mod cover;
 pub mod csg;
 pub mod curve_joins;
@@ -54,13 +52,11 @@ pub mod facet_side;
 pub mod facing;
 pub mod failure_limit;
 pub mod fair_chain;
-pub mod fillet_reach;
 pub mod film_rays;
 pub mod frame;
 pub mod heavier_glyph;
 pub mod interval;
 pub mod isolated;
-mod joint_chain;
 pub mod label_place;
 pub mod lay_against;
 pub mod lead_in;

@@ -9271,7 +9271,7 @@ fn open_arc_total(s: &Session, items: &[Sel], measured: &Value) -> Option<f64> {
         ends.push(pair.map(|p| [p.x, p.y, p.z]));
     }
     const JOIN_MM: f64 = 1e-6;
-    let path = solidcraft_math::chain::chain(&ends, &lengths, JOIN_MM)?;
+    let path = solidcraft_kernel::bead::chain(&ends, &lengths, JOIN_MM)?;
     let [a, b] = path.ends.map(Vec3::from);
     (a.dist(b) > JOIN_MM && path.length.is_finite()).then_some(path.length)
 }
