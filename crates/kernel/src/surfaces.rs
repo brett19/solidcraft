@@ -1489,17 +1489,23 @@ pub fn emboss_slab_under(
 }
 
 /// Whether a face of `slab` has a point inside it more than `height` from face `face` of `body`, along
-/// that face's outward normal.
+/// that face's outward normal at the foot of that point.
+///
+/// # Errors
+/// Where the height of no face of `slab` can be told: the slab may then lie on the wrong side.
 fn rises_past(slab: &Body, body: &Body, face: usize, height: f64) -> Result<bool> {
+    let mut told = false;
     for f in 0..slab.face_count() {
         let at = slab.point_inside_face(f)?;
         let Some(foot) = crate::distance::point_closest(at, body, crate::distance::Members::Faces(&[face]))? else { continue };
-        let Some(out) = body.face_normal_at(face, at)? else { continue };
+        // (a face has a normal only at a point on it: `at` itself is off it)
+        let Some(out) = body.face_normal_at(face, foot.to)? else { continue };
         if (at - foot.to).dot(out) > height {
             return Ok(true);
         }
+        told = true;
     }
-    Ok(false)
+    if told { Ok(false) } else { Err(failed("emboss: which side of the face the raised part lies on could not be told")) }
 }
 
 /// The faces of edge `e`'s uses in `sewn`, one per use.
