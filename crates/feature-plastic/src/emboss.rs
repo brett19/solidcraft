@@ -1308,7 +1308,7 @@ fn emboss_impl(body: &Body, anchor: Option<Vec3>, plane: &Plane, regions: &[Regi
                 angle <= alo + tol / r || angle >= ahi - tol / r
             };
             if (v.len() - r).abs() > tol * 10.0 || h <= lo + tol || h >= hi - tol || off_face {
-                return Err(fail("saved selection no longer identifies the sketch's cylindrical face"));
+                return Err(fail("the face picked for it is not the cylindrical face the sketch lies on, or was picked on that face's end"));
             }
         }
         let mut count = 0usize;
