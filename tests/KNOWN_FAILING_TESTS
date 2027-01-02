@@ -1,5 +1,6 @@
-# The cargo tests that fail today on the kernel, solidcore, one a line: `<test> <why it fails
-# today>`, with the issue that tracks it when there is one. Sorted. `<test>` is nextest's
+# The cargo tests that fail today on this branch's kernel, scx, one a line: `<test> <why it fails
+# today>`, with the issue that tracks it when there is one. Those that failed on scx before the merge
+# of main b30d8bc706 are not all listed yet. Sorted. `<test>` is nextest's
 # `<binary id>::<test name>`, as the junit report names it. CI's test jobs (`cargo xtask known-failing`)
 # fail on a test that fails and is not listed here, and on a listed test that passes: a fix removes its
 # line in the same pull request. The tests stay un-ignored, so every run shows whether they still fail.
@@ -7,9 +8,92 @@
 # (`gh run download <run> -R tangency-labs/solidcraft -n <artifact> -D <dir>/<artifact>` for junit
 # and junit-gpu-1..4), run `cargo xtask known-failing --junit <dir>`, then drop each FIXED line and
 # add each REGRESSION line with its cause, from the test's failure message.
+solidcraft-cadmpeg::tests::a_freecad_solid_with_a_trimmed_ellipse_edge_is_whole scx-cadir takes no curve placement that stretches one direction more than another, so an ellipse given as a stretched circle is left out and the solid comes in open, with a warning
+solidcraft-cadmpeg::tests::a_freecad_solid_with_part_of_an_ellipse_for_an_edge_is_whole scx-cadir takes no curve placement that stretches one direction more than another, so an ellipse given as a stretched circle is left out and the solid comes in open, with a warning
+solidcraft-doc::midsurface::tests::a_cancel_during_the_freeform_pass_is_the_kernels_stop scx has no proved walls yet between free-form faces, so the pass says so at once and there is nothing to stop
 solidcraft-doc::midsurface::tests::a_sheets_bound_is_read_from_the_kind_of_each_face scx has no proved bound yet for a sheet of a free-form face, so Midsurface refuses a free-form wall by name
+solidcraft-doc::project::projection_cache_tests::the_outline_of_a_body_another_kernel_holds_takes_only_the_hidden_lines_from_its_record scx's reader of the neutral model refuses the wall of a spline turned round an axis (step_waits_revolution), so the handed-over body has no exact outline
+solidcraft-engine::cmd::browser::tests::a_standalone_session_waits_for_a_held_check_without_timing_out SMLib's check refuses the file's part; scx takes it with a wider tolerance and says so
+solidcraft-engine::cmd::browser::tests::a_step_insert_returns_on_timeout_during_a_held_check SMLib's check refuses the file's part; scx takes it with a wider tolerance and says so
+solidcraft-engine::cmd::browser::tests::opening_a_step_file_names_a_part_the_check_refuses_in_its_reply SMLib's check refuses the file's part; scx takes it with a wider tolerance and says so
+solidcraft-engine::cmd::drawing_gdt::tests::step_edition_two_keeps_the_bore_diameter_and_limits_on_its_cylinder our STEP reader lacks semantic PMI
+solidcraft-engine::cmd::edit_face::tests::a_ruled_corner_is_named_alike_in_both_orders_of_its_edges order of a ruled corner's names
+solidcraft-engine::cmd::edit_face::tests::a_ruled_round_corner_saved_by_0_73_0_is_kept_and_leans_as_its_strips_when_rebuilt opens as saved and says so, the same in the build before; rebuilt, the Offset Surface on a ruled round corner loses its pick: we name the corner's two strips in the other order, and the corner itself is tangency-labs/scx#4803
+solidcraft-engine::cmd::edit_face::tests::a_step_on_another_ruled_corner_than_the_saved_one_loses_its_pick order of a ruled corner's names
+solidcraft-engine::cmd::edit_face::tests::steps_on_ruled_corners_saved_by_0_73_0_find_them_again opens as saved and says so, the same in the build before; rebuilt, the Offset Surface on a ruled round corner loses its pick: we name the corner's two strips in the other order, and the corner itself is tangency-labs/scx#4803
+solidcraft-engine::cmd::features::extrude_profile_offset_tests::what_is_built_on_the_walls_follows_a_changed_offset refused with words: an extrude with a taper of 2 deg one way and 1 deg the other and a profile offset changed to 0.3 mm ("the tapered extrusion: where two walls meet could not be decided")
+solidcraft-engine::cmd::features::fillet_connected_rounds_tests::a_leaning_lobed_rims_chamfer_refusal_only_names_a_distance_the_command_builds scx refuses it (trace_station)
+solidcraft-engine::cmd::features::fillet_connected_rounds_tests::larger_top_round_over_drafted_corner_keeps_straight_neighbors scx refuses the round of 6 as too large for the faces and names 5; the draft builds
+solidcraft-engine::cmd::features::fillet_connected_rounds_tests::larger_top_round_over_mirrored_drafted_corner_keeps_straight_neighbors scx refuses the round of 6 as too large for the faces and names 5; the draft builds
+solidcraft-engine::cmd::features::fillet_connected_rounds_tests::larger_top_round_over_turned_drafted_corner_keeps_straight_neighbors scx refuses the round of 6 as too large for the faces and names 5; the draft builds
+solidcraft-engine::cmd::features_more::tests::a_pattern_of_chamfers_saved_without_joint_blends_keeps_its_names_on_their_faces names only: the three copied chamfers are `F4:face:15` to `17`, in main `F4:face:7`, `3` and `0` (numbered by the kernel's face order); all 18 faces lie where they should, and the build before has the same names. A pick saved by such a number finds nothing and says so
+solidcraft-engine::cmd::features_more::tests::a_pattern_of_rounds_that_nearly_touch_is_the_one_by_one_body scx refuses it (blend_overflow)
+solidcraft-engine::cmd::features_more::tests::a_sweeps_guide_rail_is_followed_from_either_end scx: sweep profile lying along the path
+solidcraft-engine::cmd::features_more::tests::circle_pick_finds_the_circle_asking_every_body_found stops at its premise: bodies placed without moving their geometry do not exist here; the picks themselves were not reached
+solidcraft-engine::cmd::features_more::tests::circle_pick_leaves_far_parts_unmoved_and_finds_the_bore stops at its premise: bodies placed without moving their geometry do not exist here; the picks themselves were not reached
+solidcraft-engine::cmd::features_more::tests::circle_pick_on_a_wall_past_its_loose_rim_finds_the_rim stops at its premise: the loosened rim is within reach here; the pick itself was not reached
+solidcraft-engine::cmd::file::tests::a_faceted_solid_imported_by_0_75_0_without_its_short_sides_says_it_came_out_differently sides not longer than the accuracy the file states are refused: tangency-labs/scx#4849; the import names the lost faces
+solidcraft-engine::cmd::file::tests::a_step_export_writes_only_records_its_edition_has_with_all_their_attributes the test's own list (step_written_records.txt) has no line for INTEGER_REPRESENTATION_ITEM, which our export writes in edition 1; whether that edition has the record is to be looked up before the line is added
+solidcraft-engine::cmd::file::tests::step_export_writes_the_length_unit_asked_for_and_keeps_the_size our STEP/IGES export lacks it
 solidcraft-engine::cmd::open_saved_model::tests::a_loose_tolerance_hides_no_changed_face_and_makes_none_up SolidCraft 0.80.0 makes another dome for a crowned loop (#45366), scx the earlier one: the saved dome is kept and said to differ
+solidcraft-engine::cmd::open_saved_model::tests::a_part_healed_after_it_is_read_is_healed_before_the_rebuild_is_compared the part main must refuse as it is read is taken by scx's check
+solidcraft-engine::cmd::open_saved_model::tests::a_part_that_heals_to_what_was_saved_is_not_said_to_differ the part main must refuse as it is read is taken by scx's check
+solidcraft-engine::cmd::open_saved_model::tests::a_rebuild_given_up_while_a_part_is_checked_ends_at_once the part main must refuse as it is read is taken by scx's check
+solidcraft-engine::cmd::open_saved_model::tests::opening_a_saved_closed_match_keeps_the_saved_wall form only: the saved wall is kept as it was (no difference in shape, checked before this line); the test wants the base feature to hold main's native records (`records: Some`), ours holds the body in another form
+solidcraft-engine::cmd::section_curves::tests::conic_rounds_give_their_exact_area the cut of a part with conic rounds has no regions and gives its reason in `unmeasured` ("e47: not read exactly as a line, an arc, an ellipse arc or a cubic"); the command is new since the build before
+solidcraft-engine::cmd::sheet::convert_tests::cuts::holes_that_overlap_through_a_bend_are_all_cut refused with words: cutting the sheet's flat pattern stops at "planar boolean: a meet or a point test is undecided"
+solidcraft-engine::cmd::sheet::convert_tests::surfaces::a_cut_past_the_rip_leaves_the_bend_as_it_was refused with words: a cut beside a rip of a converted sheet ("it reaches a bend or a seam (0.3958 mm3 the sheet's panels don't show)")
+solidcraft-engine::cmd::sheet::convert_tests::surfaces::a_drill_on_an_off_tangent_round_keeps_the_rip refused with words: recognising the sheet stops at its outline ("segment 25 of the outer loop touches segment 26... away from a shared end")
+solidcraft-engine::cmd::sheet::tests::bends_that_lie_against_each_other_at_a_corner_keep_their_relief refused with words: two flanges set back by 1e-7 mm at a corner ("sew: ambiguous edge contact")
+solidcraft-engine::cmd::sketch_project::tests::offset_of_intersected_tilted_rod_and_loft_follows_size_changes form only: scx gives the cut of the tilted rod as one exact ellipse, main as two splines; as in the build before. What the offset gives after it isn't reached
+solidcraft-engine::cmd::sketch_project::tests::project_to_surface_along_the_face_normal_keeps_to_the_face refused as main does, in other words: a line across a hole can't be checked against the hole's edge ("a curve with no ends"), main says that it runs off the face's edge; no curve is made
+solidcraft-engine::cmd::surface::edge_pick_tests::a_pick_on_a_corner_is_judged_by_the_edge_it_took a pick exactly on a corner lies on two edges alike: the upright edge beside it is extended here (100 x 70), the other one in the test (110 x 60)
+solidcraft-engine::cmd::surface::edge_pick_tests::a_pick_where_a_hole_starts_is_on_that_hole refused with words: a boundary surface from a whole circular edge ("U1 is a closed chain of edges")
+solidcraft-engine::cmd::surface::edge_pick_tests::a_round_edge_is_not_taken_for_a_straight_one refused with words: a boundary surface from a whole circular edge ("U1 is a closed chain of edges")
 solidcraft-engine::cmd::surface::edge_pick_tests::a_second_extension_saved_on_another_side_stays_there_with_its_warning the saved name numbers the sheet's edges as solidcore orders them (the left edge), and here that number is the bottom edge: the saved body is kept and said to differ, 7024.463 mm2 rebuilt for 6966.298. The one-time lookup of saved picks (#45119) finds the edge the step used
+solidcraft-engine::cmd::surface::edge_pick_tests::a_side_removed_and_another_added_says_so scx refuses the extension
+solidcraft-engine::cmd::surface::edge_pick_tests::a_step_is_followed_while_it_is_the_nearest_edge_of_its_direction scx refuses the extension
+solidcraft-engine::cmd::surface::tests::a_bent_sheet_with_a_rounded_end_runs_beside_a_rib_to_the_wall scx refuses the extension
+solidcraft-engine::cmd::surface::tests::a_creased_patch_saved_by_0_72_1_is_kept_until_it_is_rebuilt saved body kept, the rebuild differs and says so
+solidcraft-engine::cmd::surface::tests::a_crowned_patch_on_a_lofted_floor_stitches scx refuses the patch
+solidcraft-engine::cmd::surface::tests::a_curvature_patch_on_a_crowned_plates_blended_corner_stitches_into_the_plate scx refuses the patch
+solidcraft-engine::cmd::surface::tests::a_sheet_that_widens_from_a_straight_end_runs_beside_a_rib_at_its_flank scx refuses the extension
+solidcraft-engine::cmd::surface::tests::a_sheet_with_a_rounded_end_runs_beside_a_rib_to_the_wall scx refuses the extension
+solidcraft-engine::cmd::surface::tests::a_sheet_with_a_rounded_end_still_stops_before_what_it_would_go_behind scx refuses the extension
+solidcraft-engine::cmd::surface::tests::a_thicken_refused_without_time_for_its_tries_is_not_run_again scx refuses the thickening
+solidcraft-engine::cmd::surface::tests::an_offset_cut_whose_wall_steps_by_more_than_its_fit_tolerance_is_cut refused with words: a cut with a 0.45 mm round offset of its tool ("the round join's tubes and balls could not be built")
+solidcraft-engine::cmd::surface::tests::crowned_patches_of_any_count_of_sides_stitch_into_a_lofted_floor scx refuses the patch
+solidcraft-engine::cmd::surface::tests::extend_past_the_end_of_a_spline_sheet_does_as_up_to_its_face refused as main does, in other words: a sheet extended to a face it passes ("the tool does not cross the selected faces" for "never meets"); the second half, a sheet that does meet it, isn't reached
+solidcraft-engine::cmd::surface::tests::extend_up_to_a_plane_that_crosses_part_of_the_turn_is_refused scx refuses the extension
+solidcraft-engine::cmd::surface::tests::extend_up_to_a_sheet_it_stands_past_says_what_stays_open scx refuses the extension
+solidcraft-engine::cmd::surface::tests::extensions_past_a_body_saved_by_0_72_0_are_made_again_on_open as saved, and Down still refused with a message ("never meets the body"); main builds it now
+solidcraft-engine::cmd::surface::tests::faces_back_to_their_bounds_in_two_features_are_the_sheet_they_are_in_one names only so far: after the first Extend back to the bounds the seam is called `F4:face:0|F4:face:1`, in main still `F2:face:0|F2:face:1`, so what was picked on the seam before is lost (said); the area is checked after this line
+solidcraft-engine::cmd::surface::tests::faces_back_to_their_bounds_in_two_features_saved_by_0_73_0 said by name: the second Extend can't be rebuilt ("the edge picked at [27, 12, 10] no longer exists, because the sheet's outline changed"), so the rebuilt sheet has 8 edges for 7; the saved sheet is kept. The build before refused the first Extend too
+solidcraft-engine::cmd::surface::tests::offset_surface_of_the_wall_an_offset_cut_leaves_in_a_loft_builds over 300 s in the suite, no answer seen; where the time goes isn't profiled yet
+solidcraft-engine::cmd::surface::tests::surface_chamfer_beside_a_hole_in_a_curved_surface scx refuses it (blend_consumed)
+solidcraft-engine::cmd::surface::tests::surface_fillet_and_chamfer_keep_a_hole_beside_the_seam scx refuses the thickening
+solidcraft-engine::cmd::surface::tests::tangent_extend_never_runs_one_end_through_the_sheets_other_bend 25 mm is built through the other bend, and Extend says where, as main does for the same sheet when it was not read from STEP (its test an_extension_through_another_face_of_its_sheet_is_built_and_says_where); main refuses it only for the sheet read from STEP. The warning on this path is by reading, not seen
+solidcraft-engine::cmd::surface::tests::thicken_gives_no_advice_whose_result_its_check_refuses built where main refuses; waits for volume and check
+solidcraft-engine::cmd::surface::tests::thicken_half_an_elliptical_ring_with_both_ends scx refuses the thickening
+solidcraft-engine::cmd::surface::tests::thicken_ring_sector_just_before_the_inner_ends_meet scx refuses the thickening
+solidcraft-engine::cmd::surface::tests::thicken_ring_sector_past_half_the_gap scx refuses the thickening
+solidcraft-engine::cmd::surface::tests::thicken_ring_sector_symmetrically_after_turning scx refuses the thickening
+solidcraft-engine::cmd::surface::tests::thicken_ring_sector_with_both_ends scx refuses the thickening
+solidcraft-engine::cmd::surface::tests::thickening_the_wall_an_offset_cut_leaves_round_a_spline_sheet_builds refused with words: a cut with a 0.57 mm round offset of a spline tool ("the round join's tubes and balls could not be built"); the thickening after it isn't reached
+solidcraft-engine::cmd::surface_boundary::network_tests::a_corner_without_a_common_tangent_plane_is_refused_by_name scx refuses the patch
+solidcraft-engine::cmd::surface_boundary::network_tests::curvature_on_all_four_sides_fills_a_hole_smoothly scx refuses the patch
+solidcraft-engine::cmd::surface_boundary::network_tests::curvature_on_all_four_sides_keeps_a_curve_through_the_middle_each_way scx refuses the patch
+solidcraft-engine::frames::tests::a_pipe_and_a_sweep_along_a_body_edge_find_it_where_the_part_is_shown main's new Square to Faces (#40204) has no counterpart in scx yet (tangency-labs/scx#4233); the plain sweep and the pipe in the same test build
+solidcraft-engine::integration::draft_regressions::a_floor_drafted_through_the_underside_between_ribs_saved_by_0_75_0_says_it_came_out_differently scx refuses the draft
+solidcraft-engine::integration::draft_regressions::draft_builds_when_a_boss_touches_the_side_wall scx refuses the draft
+solidcraft-engine::integration::draft_regressions::draft_builds_when_a_wedge_corner_touches_an_edge scx refuses the draft
+solidcraft-engine::integration::draft_regressions::draft_refuses_a_rib_whose_window_loop_crosses_itself scx refuses the draft
+solidcraft-engine::integration::draft_regressions::draft_rib_past_the_skirt scx refuses the draft
+solidcraft-engine::integration::draft_regressions::draft_round_boss_crossing_foot_with_split_lines_is_refused scx refuses the draft
+solidcraft-engine::integration::draft_regressions::draft_round_boss_touches_foot scx refuses the draft
+solidcraft-engine::integration::draft_regressions::draft_round_boss_touches_foot_with_one_rib scx refuses the draft
+solidcraft-engine::integration::draft_regressions::draft_round_boss_touches_foot_with_two_ribs scx refuses the draft
+solidcraft-engine::integration::draft_regressions::draft_stepped_walls_past_the_cross_cuts scx refuses the draft
 solidcraft-engine::integration::sheet_3d_first::check_1_two_free_form_panels_build_and_part_along_their_curved_edge Convert refuses a body with no plane, cylinder or cone (#6748; step 56 of the sheet metal plan, #34174)
 solidcraft-engine::integration::sheet_3d_first::check_1_two_panels_curved_both_ways_build_and_part_along_their_curved_edge Convert refuses a body with no plane, cylinder or cone (#6748; step 56)
 solidcraft-engine::integration::sheet_3d_first::check_2_a_closed_tube_is_whole_with_a_warning_and_unfolds_once_slit Convert slits the closed tube by itself, 36,249.14 mm3 instead of 36,442.47 (#6748; step 56)
@@ -19,12 +103,291 @@ solidcraft-engine::integration::sheet_3d_first::check_5_walls_that_run_through_e
 solidcraft-engine::integration::sheet_3d_first::check_6_a_flat_that_runs_over_itself_is_a_note_that_goes_once_it_does_not a flat that overlaps itself says nothing (#6748; step 60)
 solidcraft-engine::integration::sheet_3d_first::check_7_the_masters_are_faces_and_edges_in_space the masters can not be read from the design (#6748; step 55)
 solidcraft-engine::integration::sheet_3d_first::check_8_every_part_builds_with_the_flat_failing the solid is folded from the flat, so it fails with it (#6748; step 59)
+solidcraft-engine::integration::shell_opening_regressions::a_sealed_hollow_keeps_its_wall_beside_an_opened_face a shell outward or to both sides with the top open beside a round of 6 mm, and a sealed ball in the block, leaves the wall beside the round thin (4704.610 for 4808.891 mm3) with the warning "the wall beside the round at... runs out thin toward the opening"; without the ball it is right (4734.096374). The build before gives the same volume and warning. Main's whole walls are our second way, which isn't taken with the ball in
+solidcraft-engine::integration::shell_opening_regressions::an_opened_round_is_open refused with words: a shell outward with only the 12 mm round opened ("a wall would close the opening; Tangent Chain opens every face it joins smoothly"); main builds it since #42675
+solidcraft-engine::integration::shell_opening_regressions::an_opened_round_on_a_small_part_is_open a shell outward of 0.6 mm with only the round opened runs on over the opening (1622.691 for 1558.037 mm3) with the warning "metal stands over the opening near..."; the build before gives the same volume and warning. At 1 mm it is refused with words
+solidcraft-engine::integration::shell_regressions::a_closed_shell_of_a_blind_m10_tap_builds_at_each_thread_length scx refuses the offset or shell
+solidcraft-engine::integration::shell_regressions::a_closed_shell_of_a_blind_m10_tap_ending_near_its_floor_builds scx refuses the offset or shell
+solidcraft-engine::integration::shell_regressions::a_closed_shell_of_a_tapped_block_with_a_notch_at_a_corner_builds two closed shells of a block with 15 mm of modelled M6 thread take about 95 s each on scx (the build before the same; 0.80.0 8 to 113 s), so the test ran over its 300 s limit, very likely from the 13 tests beside it (not timed alone); the volumes agree with what it asks
+solidcraft-engine::integration::shell_regressions::a_shell_says_which_inside_corners_it_left_sharp the shape is the wanted one; the note that a round of 0.00001 to 0.00005 mm was left sharp is missing, scx drops such rounds without reporting it
+solidcraft-engine::integration::shell_regressions::shell_keeps_the_wall_of_a_cross_hole_at_the_open_rim scx refuses the offset or shell
+solidcraft-engine::integration::shell_regressions::shell_opens_the_picked_piece_when_the_cross_hole_touches_the_end refused with words: a shell of 2 mm of a tube whose cross hole touches its end ("face f8 covers a place twice across a period")
+solidcraft-engine::integration::step_merge_regressions::a_folded_spline_offset_step_saved_by_0_69_0_says_it_came_out_differently scx: offset surface definition on import
+solidcraft-engine::integration::step_merge_regressions::step_offset_spline_with_hole_or_l_outline_around_bend_imports_with_true_volume scx: offset surface definition on import
+solidcraft-engine::integration::unit::boolean_regression_tests::a_slot_or_flat_cut_along_two_knots_a_hair_apart_is_cut refused with words: a cut along a spline with two knots a hair apart ("an edge has a kink in it, the first near (20.25, 20.25, 5)")
+solidcraft-engine::integration::unit::boolean_regression_tests::drafts_of_a_flanged_enclosure_have_their_closed_forms_and_open_the_floor scx refuses the draft
+solidcraft-engine::integration::unit::cmd::chamfer_smooth_pick_tests::a_blend_beside_a_post_joined_in_a_second_combine_ignores_its_seam scx refuses it (geom_run_out)
+solidcraft-engine::integration::unit::cmd::chamfer_smooth_pick_tests::a_blend_beside_a_post_whose_seam_ends_0_13_degrees_past_the_rim_is_still_refused built where main refuses; 16230.653924 mm3 is main's own value for the same part with the post turned -90 degrees
+solidcraft-engine::integration::unit::cmd::chamfer_smooth_pick_tests::a_chamfer_of_a_post_foot_and_one_rim_ignores_the_post_seam scx refuses it (blend_run_on_meets_wall)
+solidcraft-engine::integration::unit::cmd::chamfer_smooth_pick_tests::a_fillet_of_a_post_foot_on_the_middle_of_a_bar_builds_at_every_turn scx refuses it (blend_rails_cross)
+solidcraft-engine::integration::unit::cmd::features::loft_rails_tests::a_leaning_loft_keeps_its_shape_when_its_sections_are_picked_another_way fitted shape differs by less than 1 part in 10,000
+solidcraft-engine::integration::unit::cmd::features::loft_rails_tests::a_rail_edge_of_a_moved_part_is_followed_where_it_is_shown fitted shape differs by less than 1 part in 10,000
+solidcraft-engine::integration::unit::cmd::features::loft_spacing_tests::a_loft_whose_wall_passes_through_its_axis_says_so_and_a_sound_one_is_drilled scx refuses the loft
+solidcraft-engine::integration::unit::cmd::features::loft_spacing_tests::a_loft_whose_walls_fold_says_so_with_smooth_ends_too scx refuses the loft
+solidcraft-engine::integration::unit::cmd::features::sweep_options_tests::a_lip_square_to_a_drum_stands_on_it_along_a_helix scx: sweep at a fixed angle to faces not supported
+solidcraft-engine::integration::unit::cmd::features::sweep_options_tests::a_new_angle_to_the_faces_keeps_the_faces_an_earlier_change_moved scx: sweep at a fixed angle to faces not supported
+solidcraft-engine::integration::unit::cmd::features::sweep_options_tests::a_notched_end_face_past_the_middle_of_the_plate_is_refused_in_words scx: sweep profile lying along the path
+solidcraft-engine::integration::unit::cmd::features::sweep_options_tests::a_path_off_the_faces_is_refused_with_the_place scx: sweep at a fixed angle to faces not supported
+solidcraft-engine::integration::unit::cmd::features::sweep_options_tests::a_surface_sweep_takes_ten_turns fitted shape differs by less than 1 part in 10,000
+solidcraft-engine::integration::unit::cmd::features::sweep_options_tests::an_angle_to_the_faces_is_kept_along_the_path scx: sweep at a fixed angle to faces not supported
+solidcraft-engine::integration::unit::cmd::features::sweep_options_tests::square_to_a_flat_face_is_a_direction_along_its_normal scx: sweep at a fixed angle to faces not supported
+solidcraft-engine::integration::unit::cmd::features::sweep_options_tests::the_faces_of_a_sweep_follow_an_edit_before_it scx: sweep at a fixed angle to faces not supported
+solidcraft-engine::integration::unit::cmd::features::sweep_options_tests::twist_and_scale_work_square_to_faces scx: sweep at a fixed angle to faces not supported
+solidcraft-engine::integration::unit::cmd::features::sweep_rails_tests::a_sweep_saved_ending_short_of_its_path_is_kept_until_the_rebuilt_one_is_asked_for refused with words: the saved sweep is kept, but this version can't rebuild it, so Use Rebuilt Body has nothing to give and says so
+solidcraft-engine::integration::unit::cmd::features::sweep_rails_tests::two_guide_rails_give_one_body_whichever_is_first refused with words: a sweep between two rails whose outer one ends 0.793 mm short of the path's end plane ("the rail has to run the whole length of the path")
+solidcraft-engine::integration::unit::cmd::kernel_heal_tests::a_cone_inset_past_a_blind_floor_saved_by_0_75_0_is_said_and_made_again refused on rebuild, so Undo shows the part without the step
+solidcraft-engine::integration::unit::cmd::kernel_heal_tests::offset_face_clips_a_blind_floor_against_a_cone refused with words: a blind floor moved by 0.3 mm against a cone ("the outline of face 4 would cross itself")
+solidcraft-engine::integration::unit::cmd::kernel_heal_tests::offset_face_clips_a_blind_hole_from_below_against_a_cone refused with words: a blind hole's floor moved by 1 mm against a cone ("the outline of face 4 would cross itself")
+solidcraft-engine::integration::unit::delete_face_tests::a_flat_strip_of_a_chamfer_goes_alone_and_the_round_one_beside_it_next refused with words: deleting only the flat strip of a chamfer that runs round a corner ("the faces beside the gap meet at (60.000, 8.000, 9.000) in a way that can't be closed yet")
+solidcraft-engine::integration::unit::delete_face_tests::two_rounds_0_70_0_took_off_too_small_say_so_and_are_right_when_rebuilt the saved shape is open at a corner; 58042.8834 is solidcores figure for an open shape; decision 328, known list
+solidcraft-engine::integration::unit::naming_history_tests::a_design_saved_rolled_back_keeps_its_numbered_pieces_at_their_corners a round's corner pieces carry another name here, so the saved pick asks to be picked again
+solidcraft-engine::integration::unit::naming_history_tests::a_numbered_piece_picked_now_keeps_its_corner_when_a_dimension_changes a round's corner pieces carry another name here, so the saved pick asks to be picked again
+solidcraft-engine::integration::unit::naming_history_tests::a_pasted_copy_counts_its_numbered_pieces_as_the_original a round's corner pieces carry another name here, so the saved pick asks to be picked again
+solidcraft-engine::integration::unit::naming_history_tests::edges_beside_a_round_named_after_a_sphere_s_old_name_reopen a round's corner pieces carry another name here, so the saved pick asks to be picked again
+solidcraft-engine::integration::unit::naming_history_tests::numbered_pieces_keep_their_numbers_when_a_dimension_changes a round's corner pieces carry another name here, so the saved pick asks to be picked again
+solidcraft-engine::integration::unit::naming_history_tests::numbered_pieces_keep_their_numbers_when_the_body_turns_and_changes_size a round's corner pieces carry another name here, so the saved pick asks to be picked again
+solidcraft-engine::integration::unit::naming_history_tests::the_way_numbered_pieces_are_counted_is_saved_and_survives_undo a round's corner pieces carry another name here, so the saved pick asks to be picked again
+solidcraft-engine::integration::unit::offset_face_sheet_tests::a_surface_body_with_a_moved_face_thickens scx: Offset Face on a surface body
+solidcraft-engine::integration::unit::offset_face_sheet_tests::offset_face_keeps_the_free_arc_of_a_deleted_round scx: Offset Face on a surface body
+solidcraft-engine::integration::unit::offset_face_sheet_tests::offset_face_moves_a_foot_of_a_surface_body_and_the_upright_follows scx: Offset Face on a surface body
+solidcraft-engine::integration::unit::offset_face_sheet_tests::offset_face_moves_a_round_that_keeps_its_edges_on_a_surface_body scx: Offset Face on a surface body
+solidcraft-engine::integration::unit::offset_face_sheet_tests::offset_face_moves_a_surface_body_of_a_moved_component scx: Offset Face on a surface body
+solidcraft-engine::integration::unit::offset_face_sheet_tests::offset_face_refuses_to_push_a_surface_body_through_itself scx: Offset Face on a surface body
+solidcraft-engine::integration::unit::offset_face_sheet_tests::offset_face_says_to_delete_a_round_that_ends_at_a_free_edge scx: Offset Face on a surface body
+solidcraft-engine::integration::unit::old_area_picks_tests::an_area_picked_by_number_in_an_older_design_stays_that_area five picks of Rim 182 (0.49.1) fall on another area where two may; the test lists this sketch among those the open tells of
+solidcraft-engine::integration::unit::schema::split::tests::split_body_by_several_surface_bodies_gives_a_part_passed_by_once refused with words: a sheet that cuts one of two separate pieces of a body and misses the other ("`AtX3` does not cut `Cube` through"); as in the build before, and with one sheet too; main leaves the missed piece whole
+solidcraft-engine::integration::unit::schema::surface_midsurface::tests::a_floor_beside_a_wall_that_thickens_is_covered_once_behind_root_fillets scx refuses the thickening
+solidcraft-engine::measure_centre_tests::a_sketch_conic_and_another_curve_are_measured_where_they_come_nearest a rational curve is boxed over its whole length by interval arithmetic, whose weight sum reaches 0, so the box is not finite and the search refuses; the command gives the distance to the drawn polyline and says "approximate" (tangency-labs/scx#4939)
+solidcraft-engine::measure_centre_tests::a_sketch_conic_is_approximate_only_against_curved_faces_and_bodies a rational curve is boxed over its whole length by interval arithmetic, whose weight sum reaches 0, so the box is not finite and the search refuses; the command gives the distance to the drawn polyline and says "approximate" (tangency-labs/scx#4939)
+solidcraft-engine::measure_centre_tests::a_sketch_spline_beside_an_edge_says_how_far_its_distance_is_proved scx proves the distance (1.99999647) that main gives as unproved, so there is no note
+solidcraft-engine::measure_centre_tests::a_sketch_spline_or_conic_measures_its_exact_distance_to_other_items a rational curve is boxed over its whole length by interval arithmetic, whose weight sum reaches 0, so the box is not finite and the search refuses; the command gives the distance to the drawn polyline and says "approximate" (spline against an ellipse) (tangency-labs/scx#4939)
+solidcraft-engine::own_kernel_tests::a_body_without_its_history_stays_with_the_designs_kernel designs on a second kernel; none is shipped
+solidcraft-engine::own_kernel_tests::a_cut_faces_sheet_is_made_on_the_designs_kernel designs on a second kernel; none is shipped
+solidcraft-engine::own_kernel_tests::a_design_kept_on_solidcore_is_tried_again_by_another_version_or_without_the_step designs on a second kernel; none is shipped
+solidcraft-engine::own_kernel_tests::a_kept_body_its_kernel_cant_read_is_left_out_by_name designs on a second kernel; none is shipped
+solidcraft-engine::own_kernel_tests::a_link_names_a_body_kept_in_another_kernels_form designs on a second kernel; none is shipped
+solidcraft-engine::own_kernel_tests::a_linked_designs_body_is_kept_in_the_designs_kernels_form designs on a second kernel; none is shipped
+solidcraft-engine::own_kernel_tests::a_mirror_image_stays_with_the_designs_kernel designs on a second kernel; none is shipped
+solidcraft-engine::own_kernel_tests::a_recovered_design_opens_on_the_kernel_it_ran_on designs on a second kernel; none is shipped
+solidcraft-engine::schema::insert_step::tests::step_table_sources_keep_rows_and_default_and_individual_values_apart reading the PMI of a STEP file is not supported yet (step_read_pmi)
+solidcraft-engine::schema::inspect::tests::value_at_says_where_a_face_has_no_direction inspect.value_at finds no exact face nearest the cone's tip; no draft involved
+solidcraft-engine::tests::a_chamfer_that_cuts_past_an_edge_it_was_to_keep_says_so scx refuses a chamfer of 9 mm on a rail 8 wide and 1 high as running into a wall that isn't there; the whole rail should go and 68400 mm3 stay
+solidcraft-engine::tests::a_join_of_flat_faces_a_hair_apart_is_one_solid_or_says_they_are_apart one solid as wanted, with a warning more: the gap of 0.0000071 mm was closed
+solidcraft-engine::tests::barrel_join::a_grazing_barrel_join_saved_by_0_69_0_reopens_as_saved_and_meshes the mesh of the body as 0.69.0 saved it holds 5972.24 of 10855.85 mm3; rebuilt or new, ours meshes closed with 10854.17; 0.80.0 refuses to mesh it for export (face 0: boundary crosses itself)
+solidcraft-engine::tests::blend_fit::a_ball_on_a_plate_distance_angle_chamfer_refusal_names_a_distance_that_builds scx refuses it (trace_station)
+solidcraft-engine::tests::blend_fit::a_bar_sunk_in_a_plate_distance_angle_chamfer_refusal_names_a_distance_that_builds scx refuses it (trace_size)
+solidcraft-engine::tests::blend_fit::a_boss_cut_loose_by_rounds_saved_by_0_69_0_is_said_and_rebuilds_joined scx refuses it (blend_corner_solve)
+solidcraft-engine::tests::blend_fit::a_chamfer_too_large_for_a_pocket_names_the_one_that_reaches_across refused with words as in main: a chamfer too large for a pocket; the message names one edge and the largest size (22 mm), not the chamfer that reaches across
+solidcraft-engine::tests::blend_fit::a_cut_cylinder_chamfer_names_a_distance_that_builds_on_the_first_try scx refuses it (trace_station)
+solidcraft-engine::tests::blend_fit::a_lens_chamfer_with_both_feet_on_the_faces_names_the_distance_it_can_build scx refuses it (trace_station)
+solidcraft-engine::tests::blend_fit::a_proud_bar_on_a_plate_distance_angle_chamfer_refusal_names_a_distance_that_builds built where main refuses; volume not worked out yet
+solidcraft-engine::tests::blend_fit::a_round_over_a_floor_with_a_blind_boss_hole_keeps_both_outer_rims refused with words: a round of 8 mm over a floor with a blind hole in its boss ("it builds at a radius of 4 mm")
+solidcraft-engine::tests::blend_fit::a_round_past_both_rims_saved_by_0_75_0_with_a_ledge_is_said_and_made_again refused on rebuild, so Undo shows the part without the step
+solidcraft-engine::tests::blend_fit::chamfer_between_upright_bars_reports_the_distance_that_fits scx refuses it (trace_size)
+solidcraft-engine::tests::blend_fit::chamfer_on_a_leaning_flat_keeps_the_shaft_volume refused with words: a chamfer of 3.784 mm on a shaft's leaning flat ("it builds at a distance of 3.081 mm")
+solidcraft-engine::tests::blend_fit::rounds_as_deep_as_the_edge_at_their_corner_build_and_keep_their_names refused with words: three rounds of 3 mm where the corner's edge is 3 mm long ("it builds at a radius of 2.99 mm"); the limit itself isn't taken
+solidcraft-engine::tests::blend_fit::slot_mouth_rounds_0_69_0_refused_build_when_opened nothing said where main says the rounds build now; only to be run on this PC
+solidcraft-engine::tests::blend_fit::slot_mouth_rounds_reduced_by_0_77_0_open_as_saved_and_get_their_radius_once_edited saved body kept, the rebuild differs and says so
+solidcraft-engine::tests::blend_fit::the_foot_of_a_cylinder_on_an_arm_rounds_to_the_points_its_face_closes_to scx refuses it (geom_run_out)
 solidcraft-engine::tests::boundary_crown_saved::a_dome_in_a_plate_with_its_faces_in_another_order_opens_with_no_message SolidCraft 0.80.0 makes another dome for a crowned loop (#45366), scx the earlier one: the saved dome is kept and said to differ
+solidcraft-engine::tests::chamfer_beside_round_faces::a_chamfer_fill_is_the_same_for_sketched_and_primitive_bores scx refuses it (blend_past_face)
+solidcraft-engine::tests::chamfer_beside_round_faces::a_chamfer_fills_a_corner_beside_a_hole_that_touches_the_wall scx refuses it (blend_face_closes_to_point)
+solidcraft-engine::tests::chamfer_groove_chain_saved::a_groove_chamfer_saved_by_0_69_0_opens_as_saved fitted shape differs by less than 1 part in 10,000
+solidcraft-engine::tests::chamfer_post_seam_saved::a_chamfer_beside_a_post_seam_saved_by_0_69_0_says_it_came_out_differently scx refuses it (geom_run_out)
+solidcraft-engine::tests::chamfer_slanted_rim_width_saved::a_chamfer_round_a_loft_foot_under_an_upright_wall_is_as_wide_as_asked scx refuses it (blend_mitre)
+solidcraft-engine::tests::combine_cut_offset_past_the_tools_middle_is_refused scx refuses the offset or shell
+solidcraft-engine::tests::cove_round_past_strip_saved::a_round_0_69_0_carried_past_a_cove_rests_on_the_next_face_and_a_hole_beside_it_stays it builds the old wrong shape again, so nothing is said: 34172.829889 for 34172.829723, 0.00017 mm3
 solidcraft-engine::tests::fillet_fit_taper_closes_to_a_point fillet status 1001 on the taper fit (radius 16 closing to 0), as on C++
+solidcraft-engine::tests::fillet_inside_out_saved::a_split_bevel_0_71_0_gave_one_round_gets_both_when_its_design_is_opened opens as saved with a message; the rebuild refuses the fillet of 14 over the bevel with a line across it, though the same part made new builds
+solidcraft-engine::tests::fillet_inside_out_saved::a_split_bevel_that_0_71_0_rounded_away_opens_as_saved the saved body is kept with a message; the rebuild refuses the fillet of 14 over a bevel with a line across it ("it builds at a radius of 8.535533 mm")
+solidcraft-engine::tests::fillet_inside_out_saved::two_rounds_that_use_up_a_split_bevel_are_both_built the fillet of 10 on both edges of a bevel is refused once a line was drawn across it ("it builds at a radius of 8.605551 mm"); without the line it builds
+solidcraft-engine::tests::fillet_recess_corner_saved::a_fillet_0_77_0_reduced_to_fit_a_recess_corner_keeps_its_shape scx refuses a round exactly as large as the recess is deep, so 2.999 is taken again
+solidcraft-engine::tests::fillet_rib_top_and_foot_saved::an_l_shaped_rib_is_rounded_past_its_far_edges_in_one_fillet refused with words: a round of 8.508 mm past the far edges of an L-shaped rib ("it builds at a radius of 1.767897 mm")
+solidcraft-engine::tests::hair_offset_cut_saved::a_cut_by_a_hair_round_offset_saved_unchecked_by_0_71_0_rebuilds_under_the_check rebuilt at once to 1727965.1916, as 0.80.0, and said ("could not be read, so what is shown is rebuilt"); only the view-only picture before it is missing
+solidcraft-engine::tests::import_kept::a_design_with_a_sewn_step_solid_opens_the_first_time 2271.4897 for 2271.6197 mm2: the corner written 0.005 mm out is read at its place without the slip
+solidcraft-engine::tests::imported_roof_tiny_ridge_saved::an_import_with_a_tiny_ridge_saved_by_0_76_0_keeps_its_shape saved body kept, the rebuild differs and says so
+solidcraft-engine::tests::leaning_round_walls_saved::a_boss_raised_from_a_leaning_round_end_pocket_leaves_no_strip_and_fillets_at_its_foot refused with words: a boss extruded from the floor of a leaning round-end pocket ("a wall thinner than the resolution")
+solidcraft-engine::tests::leaning_round_walls_saved::a_pocket_with_a_slightly_leaning_round_end_builds_to_exact_volume 11 faces for 13: scx merges faces; volume not reached
+solidcraft-engine::tests::loft_spacing::a_loft_through_its_own_axis_saved_by_0_72_0_opens_as_saved scx refuses the loft
+solidcraft-engine::tests::mesh_convert::an_open_mesh_whose_repair_is_long_work_says_repair_mesh_first_may_close_it the hint says that Repair mesh "closes" the mesh where main says it "may close" it; no kernel refusal
+solidcraft-engine::tests::offset_face_round_past_corner::moving_the_back_wall_keeps_the_variable_rounds_sphere_and_both_arcs form only: the ball between the two arcs is there with its centre and radius; the test wants the arcs as splines (`Curve::Nurbs`), scx gives them in another form; what follows in the test isn't reached
+solidcraft-engine::tests::offset_flanged_plate::a_side_whose_round_tip_cannot_follow_cuts_the_tip a lug's side at 2 degrees moved out 1.5 takes the round tip 21.49 mm along, where it has to be refused; how far a tip may follow is open at scx (scx #1415, #46649)
+solidcraft-engine::tests::offset_flanged_plate::pocket_wall_moved_past_touching_rounds_is_refused built where main refuses, with a warning on both rounds
+solidcraft-engine::tests::offset_over_a_piece_saved::a_cut_0_71_0_made_with_a_tool_shrunk_past_its_middle_is_kept_and_refused_when_it_runs_again scx refuses the offset or shell
+solidcraft-engine::tests::offset_part_turn_twice::a_turned_wall_moved_out_less_than_its_groove_is_deep_is_refused_and_the_part_kept built where main refuses; 7766.0112 fits main's own 7765.4703 at 0.0006 and 7772.7697 at 0.006
+solidcraft-engine::tests::offset_pieces_that_touch::a_face_moved_beside_a_piece_that_lies_on_part_of_it_leaves_no_open_body refused: the result's faces would meet in an edge or point that can't belong to one body
+solidcraft-engine::tests::offset_pieces_that_touch::a_slot_is_filled_beside_a_piece_that_lies_on_the_moved_one refused: the result's faces would meet in an edge or point that can't belong to one body
+solidcraft-engine::tests::old_sections_saved::a_hole_of_a_section_saved_by_0_52_0_stays fitted shape differs by less than 1 part in 10,000
+solidcraft-engine::tests::patch_knots_beside_a_cut_saved::a_patch_0_71_0_cut_at_its_sides_middle_knots_stays_as_saved saved body kept, the rebuild differs and says so
+solidcraft-engine::tests::robustness::a_domed_hollow_beside_an_opened_face_says_where_its_wall_is_thicker scx refuses the offset or shell
+solidcraft-engine::tests::robustness::edges_that_end_at_a_knife_edge_of_air_round scx refuses it (geom_rib_needs_general)
+solidcraft-engine::tests::round_beside_a_duct_refused_saved::a_round_beside_a_duct_saved_by_0_76_0_is_kept_with_the_reason it builds the old wrong shape again, so nothing is said: 8393.5167, the round leaves out 0.94 mm3; main refuses it
+solidcraft-engine::tests::sheet_cut_into_relief::holes_through_a_bend_and_a_cut_through_its_relief_give_one_part_in_any_order refused with words: cutting the sheet's flat pattern stops at "planar boolean: a meet or a point test is undecided"
+solidcraft-engine::tests::shell_bars_that_part_at_their_ends::a_fillet_on_an_edge_of_the_hollow_stays_when_the_ends_part said by name: the fillet's pick on the hollow's edge is lost once the bars' hollows part ("no longer exists as it was picked; reselect it")
+solidcraft-engine::tests::shell_bars_that_part_at_their_ends::a_shell_of_two_bars_follows_their_angle_past_where_the_hollows_ends_part name only so far: the face `F3:inner(F1:side#[F1:bottom,F2:side])` isn't there at 17 degrees, its two pieces carry other names; the volume check after it isn't reached
+solidcraft-engine::tests::shell_hollow_added_saved::a_block_shells_under_a_round_that_narrows_to_its_wall scx refuses the offset or shell
+solidcraft-engine::tests::shell_lost_top_saved::a_shell_0_73_0_left_without_its_wall_round_a_hole_at_the_rim_says_so_when_opened refused on rebuild, so Undo shows the part without the step
+solidcraft-engine::tests::shell_lost_top_saved::a_shell_left_solid_under_bosses_by_0_73_0_is_said_and_kept main's Shell now gives each boss a hollow of its own (#18284, 11,305.204 mm3); scx refuses that shell as before, so the block stays without it, 21,744.184 mm3
+solidcraft-engine::tests::shell_round_past_corner_saved::a_shell_with_a_bottom_round_past_its_corners_saved_by_0_69_0_rebuilds_with_the_balls_corners fitted shape differs by less than 1 part in 10,000
+solidcraft-engine::tests::slope_foot_round_saved::a_foot_round_on_a_ledge_s_rim_saved_by_0_76_0_stays saved body kept, the rebuild differs and says so
+solidcraft-engine::tests::split_body_by_a_curve_beside_a_part_of_the_body_keeps_that_part_once scx: split body by curves beside a part
 solidcraft-engine::tests::split_face_past_a_sharp_corner_saved::a_split_face_saved_by_0_70_0_keeps_its_next_step_on_the_same_piece Offset Face outwards of a face round an island level with it raises the island too on scx (tangency-labs/scx#4801), 120,000 mm3 instead of 119,300; after that, the piece saved as `in` #1 by solidcore is not the one scx calls `in` (#42580)
+solidcraft-engine::tests::split_part_passed_by_saved::a_design_saved_by_0_72_0_with_the_second_copy_removed_keeps_its_three_pieces scx: split body by curves beside a part
+solidcraft-engine::tests::split_part_passed_by_saved::a_plane_split_saved_before_and_given_a_ring_gives_the_part_passed_by_once scx: split body by curves beside a part
+solidcraft-engine::tests::step_loose_edge_saved::an_import_with_a_face_of_no_area_saved_by_0_77_0_reopens_the_same the saved body's fifth face has no area and can't be measured ("a face's trims could not be decided"), so its area isn't stated until the rebuild; rebuilt it is right (254.113342 mm3, 4 faces, as 0.80.0), and the open says so. As in the build before
+solidcraft-engine::tests::step_loose_edge_saved::an_oblique_cone_saved_by_0_75_0_reopens_the_same the saved cone's three edges come back with 0.00001 mm as their accuracy, where the file states 0.0000001; no message, and the test stops there
+solidcraft-engine::tests::surface_offset_apart_saved::a_loose_strip_in_a_surface_offset_saved_by_0_76_0_says_it_came_out_differently branch offset-sheets-joined
+solidcraft-engine::tests::transform_face_through_saved::a_plate_0_75_0_moved_out_without_a_piece_of_fillet_slots_cut_free_is_refused_when_rebuilt it builds the old wrong shape again, so nothing is said: 4385.8115, the piece of fillet the slots cut free stays 0.03 mm behind; main refuses the move
+solidcraft-engine::tests::tspline_sheets_saved::an_attached_sheet_saved_by_0_72_0_is_shown_and_rebuilt_as_saved over 300 s in the suite, no answer seen; where the time goes isn't profiled yet
+solidcraft-engine::tests::tube_under_a_fillet::a_chamfer_at_the_foot_of_a_low_step_keeps_the_pin_beside_it scx refuses it (blend_end_faces)
+solidcraft-engine::tests::tube_under_a_fillet::a_fillet_over_a_short_tube_beside_a_slot_keeps_the_hole_or_is_refused a fillet with upright ends over a slot with leaning sides is built; main refuses it as 0.225 mm3 too large
+solidcraft-engine::tests::tube_under_a_fillet::a_foot_round_beside_a_slot_with_split_wall_stops_at_the_slot_or_refuses refused with words: a round of 4 mm at the foot beside a slot ("it builds at a radius of 0.49 mm")
+solidcraft-engine::tests::tube_under_a_fillet::a_split_low_wall_s_foot_round_keeps_no_ledge_with_or_without_a_hole scx refuses it (blend_split_back)
+solidcraft-engine::tests::turned_ball_parts_saved::balls_joined_from_pieces_by_0_76_0_open_as_saved_and_are_divided_anew the whole ball, 7238229.4739; scx divides it as 0.76.0 did, so nothing came out differently
+solidcraft-engine::version_compare::tests::version_compare_keeps_face_order_and_all_local_tolerances our rewritten test: the tolerances given in the neutral model are not on the body scx makes of it
+solidcraft-feature-contact::curved::tests::signs_by_cusps_against_the_kernel not read, goes on to the solids: where a bore touches the side of its block scx takes off what is thinner than 1e-5 mm, so four corners stand 1e-5 mm off the plane of the side (-4.99999 for -5) and the reader, which allows 1e-7, gives no part. As in the build before the body is so; main has the corners on the side
+solidcraft-feature-plastic::emboss::tests::a_raised_wrap_carries_on_onto_a_second_round a ring whose middle lies on the line where two rounds meet finds no round unless a face is picked; the cases before it pass
+solidcraft-feature-plastic::lip_tests::a_band_reaches_down_along_an_ellipse_and_along_arcs scx doesn't intersect two of the lip's freeform faces here, and the Lip is refused with that reason
+solidcraft-feature-weld::weld_build::tests::a_fillet_along_a_spline_web_foot_builds_at_and_away_from_the_origin slow, no wrong shape shown: the kernel asks for a stop over 1000 times where the test expects about 130, already at the origin, and the test stops it
+solidcraft-feature-weld::weld_build::tests::all_around_a_leaning_box_section_wraps_its_rounded_corners no wrong shape: the concave bead has SolidCraft 0.80.0's volume (3065.738452 mm3); it shares 16 slivers of at most 0.0048 mm3 with the tube's rounded corners, 0.0574 in all, just over the test's limit of 0.05; of these solidcore's intersection gives only 5, 0.0178
+solidcraft-feature-weld::weld_build::tests::all_around_a_leaning_brace_is_shaped_convex_concave_and_blended no wrong shape: the concave bead has SolidCraft 0.80.0's volume (2552.241775 mm3); scx and solidcore both refuse to intersect it with the post, and the test's reading by sample points then says "runs into post"; why it does isn't known
+solidcraft-feature-weld::weld_build::tests::all_around_a_post_on_a_round_wraps_its_corners_w143corner the corner piece of a bead on a round face is not made ("a bead's end does not stand in the upright edge"), so the corner stays open and the weld says so
+solidcraft-feature-weld::weld_build::tests::all_around_ft10_from_one_straight_edge_goes_round_the_foot_w143ft10 the same corner piece, refused one check earlier ("a bead stops short of the corner"), told in the weld's notice
+solidcraft-feature-weld::weld_build::tests::ft10_s_straight_and_round_foot_edges_weld_together_w143ft10 the same corner piece is refused one check earlier ("a bead stops short of the corner"), and the weld says so
+solidcraft-feature-weld::weld_build::tests::two_convex_halves_in_a_sharp_corner_are_drawn_as_high_as_fits scx builds a bead in two halves only on a straight joint between two flat faces, along its whole length
+solidcraft-feature-weld::weld_fillet::tests::a_fillet_weld_goes_on_past_a_slot_under_the_web scx refuses the joint over a slot as wide as the web (tangency-labs/scx#4887); weld.create lays the bead only over the slot there, cured in SolidCraft 0.80.0
+solidcraft-feature-weld::weld_fillet::tests::a_fillet_weld_round_a_rod_over_a_slot_stops_at_it_and_says_so tangency-labs/scx#4887, curing it there; weld.create is right
+solidcraft-feature-weld::weld_fillet::tests::a_fillet_weld_stops_at_a_slot_narrower_than_the_joint_is_read tangency-labs/scx#4887, curing it there; weld.create is right
+solidcraft-io::kicad_in::tests::a_drill_that_stays_refused_is_named our own test: asks for a note without the opening that an import adds; in an import the drill at 0.49999 is cut (478.796 mm3). Whether the bare call cuts or skips it isn't known; no import on 21 boards gets there
+solidcraft-io::kicad_in::tests::a_thin_wall_breaks_out_wherever_it_is a drill that exactly touches one edge of the board and crosses or touches another: the board comes without its drilled holes and says so, as in the build before
 solidcraft-io::native_cad::tests::a_freecad_parts_colours_come_in_without_step the cadmpeg reader drops a FreeCAD file's colours, all 18 faces of a part and its two instances, and says nothing (#42580)
-solidcraft-kernel-solidcore::blend::corner_tests::a_round_ending_in_an_earlier_round_matches_both_together fillet status 1001 on the round that ends in the earlier one, as on C++
-solidcraft-kernel-solidcore::corner_g2::tests::a_long_setback_keeps_the_g2_patch_inside_the_box at set backs 11 to 15 the G2 corner patch bulges past the box, by 3.4e-6 (set back 13) to 1.28e-3 (set back 12), as on C++
-solidcraft-kernel-solidcore::corner_g2::tests::the_box_corner_g2_patch_is_a_closed_solid_curvature_continuous_to_its_neighbours the fitted G2 corner patch bulges 6.9e-6 past the box (top at z 20.0000069), as on C++
+solidcraft-io::step_xml_pmi::tests::a_datum_established_by_the_diameter_is_a_separate_requirement PMI is not read from STEP
+solidcraft-io::step_xml_pmi::tests::a_nominal_diameter_has_neither_deviations_nor_a_fit PMI is not read from STEP
+solidcraft-io::step_xml_pmi::tests::basic_locations_match_by_datum_feature_and_axis_in_either_order PMI is not read from STEP
+solidcraft-io::step_xml_pmi::tests::linked_part_supplies_e3_pmi_and_checks_e4_only_with_explicit_identity PMI is not read from STEP
+solidcraft-io::step_xml_pmi::tests::millimetres_allow_conversion_roundoff_but_no_absolute_tolerance PMI is not read from STEP
+solidcraft-io::step_xml_pmi::tests::missing_ambiguous_or_unrelated_distances_cannot_confirm_a_location PMI is not read from STEP
+solidcraft-kernel::blend::tests::a_foot_s_blend_runs_on_past_a_smaller_chamfer_of_the_next_foot scx doesn't carry a round on past a smaller chamfer at the corner of the next foot
+solidcraft-kernel::blend::tests::a_plates_corner_with_a_radius_per_edge_takes_top_rounds_as_deep_as_the_plate kernel fault, scx #4851: a top round exactly as deep as the plate runs straight on over the rounded corner, 897.242859 mm3 for 896.074910 by hand
+solidcraft-kernel::blend::tests::a_recess_corner_is_rounded_at_exactly_its_depth scx refuses three rounds at a recess's corner whose radius is exactly the recess's depth, and names 0.01 mm less
+solidcraft-kernel::blend::tests::a_recess_corners_rounds_come_from_the_edges_picked scx refuses three rounds at a recess's corner whose radius is exactly the recess's depth
+solidcraft-kernel::blend::tests::a_round_a_hair_too_large_for_both_faces_carries_on_the_less_short_one scx refuses a round a hair larger than both faces it rests on
+solidcraft-kernel::blend::tests::a_round_a_hair_too_large_for_its_wall_and_its_floor_leaves_no_ledge scx refuses a round a hair larger than both faces it rests on
+solidcraft-kernel::blend::tests::a_shallow_angle_on_the_sphere_that_folds_on_its_curve_names_a_distance_that_builds Test change. scx builds 0.3 at 5 degrees and 1 at 15, where main's kernel can't. Measured along the sphere (decision 99) they should take 0.029751 and 0.819041 mm3, scx takes 0.029752 and 0.819042 (the build before). 1 at 5 degrees is refused as before, naming a size that builds.
+solidcraft-kernel::blend::tests::a_short_rim_whose_middle_the_upright_round_takes_is_still_rounded scx refuses three rounds at a recess's corner whose radius is exactly the recess's depth
+solidcraft-kernel::blend::tests::every_corner_of_a_pocket_is_rounded_at_exactly_its_depth scx refuses the rounds of a pocket's rim and uprights at exactly the pocket's depth
+solidcraft-kernel::blend::tests::the_largest_chamfer_that_fits_runs_past_a_pocket_s_rim scx should end the blend on the foot of the wall across and say so; scx's fault, issue to come
+solidcraft-kernel::chamfer_curved_holder::a_chamfer_wider_than_the_holder_top_takes_all_of_it scx doesn't run a chamfer on past a face that may lean back over it
+solidcraft-kernel::delete_face::tests::a_chamfer_comes_off_a_part_whose_faces_meet_only_within_its_edges_tolerance scx doesn't close the gap where the faces beside it meet only within a loose edge's tolerance
+solidcraft-kernel::delete_face::tests::a_chamfer_goes_strip_by_strip_in_any_order_and_no_other_strip_with_it scx doesn't take one strip off a chamfer that runs round a corner
+solidcraft-kernel::delete_face::tests::a_chamfer_taken_off_strip_by_strip_leaves_no_patch_on_the_rounds scx doesn't take one strip off a chamfer that runs round a corner
+solidcraft-kernel::delete_face::tests::a_step_between_two_flat_tops_is_levelled_by_its_riser_alone scx doesn't level a step between two flat faces when its riser alone is deleted
+solidcraft-kernel::delete_face::tests::a_strip_that_stays_beside_a_round_met_at_an_angle_stops_at_its_near_side scx doesn't take one strip off a chamfer that runs round a corner
+solidcraft-kernel::delete_face::tests::deleting_a_flat_chamfer_strip_between_a_bare_round_and_another_strip_ends_that_strip_on_the_wall scx doesn't take one strip off a chamfer that runs round a corner
+solidcraft-kernel::delete_face::tests::deleting_a_round_strip_beside_a_narrow_corner_leaves_the_strips_of_both_ends scx doesn't take one strip off a chamfer that runs round a corner
+solidcraft-kernel::delete_face::tests::deleting_one_flat_strip_of_a_chamfer_closes_the_bends_beside_it scx doesn't take one strip off a chamfer that runs round a corner
+solidcraft-kernel::delete_face::tests::deleting_the_chamfer_strip_on_a_rounded_edge_ends_the_strips_beside_it_alike_at_both_sides scx doesn't take one strip off a chamfer that runs round a corner
+solidcraft-kernel::delete_face::tests::deleting_the_curved_strip_of_a_chamfer_at_an_inside_corner_mitres_the_flat_ones scx doesn't take one strip off a chamfer that runs round a corner
+solidcraft-kernel::delete_face::tests::levelling_one_step_of_a_rib_leaves_the_other scx doesn't level a step between two flat faces when its riser alone is deleted
+solidcraft-kernel::delete_face::tests::strips_round_an_inside_corner_leave_the_one_past_the_corner scx doesn't take one strip off a chamfer that runs round a corner
+solidcraft-kernel::distance::tests::a_ring_along_the_top_of_a_wider_ring_is_as_far_as_over_the_top kernel fault: two rings 0.5 mm apart by hand are said to be 0.5000001425808207 mm apart, and that is called exact (scx, number to come)
+solidcraft-kernel::iges_in::tests::a_revolved_spline_cut_across_its_side_round_trips_through_iges scx writes no part of a surface turned from a spline to IGES
+solidcraft-kernel::inset_tests::a_leaning_notch_keeps_the_part_of_its_corner_arc_on_the_cylinder scx has no inset of a face that is not flat
+solidcraft-kernel::inset_tests::a_tightly_curved_wall_measures_the_keep_point_along_the_surface scx has no inset of a face that is not flat
+solidcraft-kernel::main_outcomes::a_shell_sees_a_roof_that_bulges_out_between_its_edges the block for it is not made: the kernel's check refuses it, as a face has a crease, a point or a cusp in it (the same in the build before)
+solidcraft-kernel::main_outcomes::bars_whose_open_ends_part_inside_the_wall_are_shelled scx refuses a shell of 2 mm of two joined bars of radius 13 where a flat notch 2 deep ends near their open ends: the faces round one corner would no longer meet in one point (1 mm builds); the cases without the notch come before it and hold
+solidcraft-kernel::modify_history_tests::a_fast_shell_names_the_rest_of_a_flat_end_at_once_only_where_no_wall_could_close_it scx refuses such a shell at every wall, also at 0.05 mm where it could be closed, and doesn't name the small faces
+solidcraft-kernel::modify_history_tests::a_shell_open_at_part_of_a_flat_end_names_the_rest_of_it_which_builds scx refuses a shell opened at part of a flat end without naming the small faces that have to be opened too; with them it builds
+solidcraft-kernel::repair::tests::a_loose_spline_sheet_with_a_hole_is_not_its_own_lid refused as it should be, but the refusal doesn't name the loose face
+solidcraft-kernel::scx_scx_kernel::conics_and_splines_where_walls_meet_cross scx's reader of the neutral model refuses the wall of a spline turned round an axis (step_waits_revolution)
+solidcraft-kernel::scx_scx_kernel::tolerances_cross_and_only_grow scx's reader of the neutral model doesn't read the tolerance an edge or a vertex states of its own (not lost on our side: nothing of scx-cadir's read.rs takes it)
+solidcraft-kernel::step_in::pmi_tests::a_datum_reads_through_its_members_and_from_both_ends_of_its_link PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::a_group_in_a_circle_or_too_large_is_listed PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::a_member_or_a_face_named_twice_counts_once PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::a_size_on_a_group_keeps_its_features_apart PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::a_tolerance_in_a_unit_that_is_no_known_length_is_listed_with_its_unit PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::a_tolerance_on_a_group_is_followed_to_its_members_face PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::a_tolerance_or_a_datum_on_several_faces_is_listed_with_their_number PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::a_vertex_is_found_at_the_size_the_bodies_came_in PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::all_around_inside_a_group_is_not_lost PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::an_empty_group_or_member_is_listed PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::an_inch_reads_at_its_size_whatever_it_is_defined_over PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::every_kind_of_pmi_reads_back_the_same_from_every_length_unit PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::many_tolerances_on_large_groups_are_each_read_or_listed PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::step_table_sources_check_dimension_subtypes_on_both_links PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::step_table_sources_discard_the_whole_list_on_record_or_text_overflow PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::step_table_sources_follow_relationships_to_the_containing_representation PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::step_table_sources_follow_reordered_and_missing_rows_without_rebinding PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::step_table_sources_keep_set_members_and_ordered_uses_distinct PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::step_table_sources_report_bad_links_and_units_and_limit_shared_lists PMI is not read from STEP
+solidcraft-kernel::step_in::pmi_tests::step_table_sources_validate_every_unit_in_a_conversion PMI is not read from STEP
+solidcraft-kernel::step_in::tests::a_faceted_solid_in_short_names_with_a_step_under_its_tolerance_is_closed 10 mm cube whose top steps up by 0.002 mm along y = 5, in a file stating 0.1 mm: scx takes the short sides for edges without length and gives an open surface; by hand 1000.1 mm3, closed (scx #4849)
+solidcraft-kernel::step_in::tests::a_moved_copy_of_an_arc_off_its_wall_by_nearly_the_files_accuracy_passes_the_check no warning is given where edges lie off their faces by less than the accuracy the file states
+solidcraft-kernel::step_in::tests::a_refused_part_keeps_the_wall_whose_arcs_are_written_as_chords scx doesn't rebuild the arc where a file writes an edge of a round wall as its chord yet (scx will, issue to come); it says so and the part comes in open, without the wall
+solidcraft-kernel::step_in::tests::a_shallow_cone_stays_a_cone_whatever_accuracy_its_file_states a pin of r 1, 5 mm long, its side a cone of 0.107 degrees, in a file stating 0.01 mm: no cone face on scx (scx #4145, cured in 0.12.0)
+solidcraft-kernel::step_in::tests::a_solid_whose_faces_share_no_edges_is_reported_as_the_solid_it_is the solid is whole, but scx doesn't say that it sewed the faces
+solidcraft-kernel::step_in::tests::parts_whose_arcs_were_chords_are_cut_and_exported_again scx doesn't rebuild the arc where a file writes an edge of a round wall as its chord yet (scx will, issue to come); it says so and the part comes in open, without the wall
+solidcraft-kernel::step_out::tests::a_placement_is_written_in_the_files_unit scx writes STEP files in millimetres only
+solidcraft-kernel::step_out::tests::every_length_unit_reads_back_as_the_same_body scx writes STEP files in millimetres only (tangency-labs/scx#4470)
+solidcraft-kernel::surface_calls_tests::a_loft_from_corners_to_a_circle_thickens scx doesn't thicken this loft yet (refused by name); by hand 4136.198, 4098.4941 and 4673.1500 mm3
+solidcraft-kernel::surface_calls_tests::a_patch_on_edges_is_filled_as_asked scx closes a loop with one continuity for all its edges; one that asks two (tangent but for one edge) is refused by name
+solidcraft-kernel::surface_calls_tests::a_patch_on_edges_takes_another_kernels_surfaces as a_patch_on_edges_is_filled_as_asked, on the same loop
+solidcraft-kernel::surface_calls_tests::a_round_corner_between_two_walls_leans_as_its_strips_do the round corner of a ruled strip between two walls is a flat fan instead of a cone at small angles, 20.662 for 20.436 mm2 (tangency-labs/scx#4803)
+solidcraft-kernel::surface_extend_ends_tests::an_arc_side_that_curves_in_goes_to_a_sheet_it_stands_past the longest extension is refused already because the edge beside it never meets the moved one
 solidcraft-kernel::surface_extend_ends_tests::an_edge_between_rounds_extends_to_a_plane_that_crosses_another_leg scx refuses to extend a straight edge that ends in a round on each side (tangency-labs/scx#4819: the arc beside it, carried on, never meets the moved edge), also without the other leg and already before this test came; right by hand is 766.137 mm2
 solidcraft-kernel::surface_extend_ends_tests::two_ends_side_by_side_at_an_inside_corner_extend_where_the_plane_crosses_a_third scx refuses two picked edges at once where one moves past the end of the edge beside it, which is on the other picked edge and moves too (its documented limit, refused by name); already before this test came; right by hand are 1540 and 1740 mm2
+solidcraft-kernel::surface_extend_first_crossing_tests::a_hooked_sheet_run_back_through_itself_is_refused_at_the_distances_it_was_only_noted scx can't prove that the extension stays clear of its own face and refuses, also where it does stay clear and main builds it
+solidcraft-kernel::surface_extend_first_crossing_tests::a_mutual_trim_does_not_reach_beside_a_sheet up to a sheet the extension passes beside, it is refused as never meeting it; main stops it on the sheet's surface, continued
+solidcraft-kernel::surface_extend_first_crossing_tests::a_side_past_a_flat_sheets_border_goes_to_its_plane refused beside the sheet's border
+solidcraft-kernel::surface_extend_first_crossing_tests::a_side_past_a_sheet_ends_on_its_narrow_faces_too_or_is_refused refused beside the sheet's border
+solidcraft-kernel::surface_extend_first_crossing_tests::a_side_past_a_sheet_of_several_faces_goes_to_the_nearest_ones refused beside the sheet's border
+solidcraft-kernel::surface_extend_first_crossing_tests::a_side_past_a_sheets_corner_does_not_depend_on_the_order_of_its_faces refused beside the sheet's border
+solidcraft-kernel::surface_extend_first_crossing_tests::a_side_past_the_end_of_a_round_sheet_goes_to_its_cylinder refused beside the sheet's border
+solidcraft-kernel::surface_extend_first_crossing_tests::a_strip_past_a_sheets_border_and_the_sheet_grown_to_it refused beside the sheet's border
+solidcraft-kernel::surface_extend_first_crossing_tests::an_end_that_one_free_edge_crosses_twice_is_open_between scx doesn't take a hole made of one closed cubic (not proved to turn less than half a turn), so the test's own sheet isn't built
+solidcraft-kernel::surface_extend_first_crossing_tests::an_extension_that_has_to_meet_a_body_is_not_looked_for_beside_it refused beside the sheet, with other words than main's
+solidcraft-kernel::surface_extend_first_crossing_tests::legs_past_the_border_of_a_spline_wall_as_wide_as_one_of_them_end_on_its_surface refused beside the sheet's border
+solidcraft-kernel::surface_offset::tests::a_face_past_the_crossing_moves_the_faces_apart_saying_so scx has no joined offset of a sheet with sharp edges (refused by name, with Corners: Apart as the way round)
+solidcraft-kernel::surface_offset::tests::a_flat_cones_point_opens_into_a_small_arc scx finds no offset surface for a part of a flat cone that reaches its point (refused by name)
+solidcraft-kernel::surface_offset::tests::a_sheet_that_falls_in_two_at_its_waist_keeps_both no joined offset of a sheet with sharp edges
+solidcraft-kernel::surface_offset::tests::a_wall_that_passes_the_end_of_another_moves_the_faces_apart_saying_so no joined offset of a sheet with sharp edges
+solidcraft-kernel::surface_offset::tests::walls_that_cross_end_there_whatever_their_lengths no joined offset of a sheet with sharp edges
+solidcraft-kernel::surface_trim_beside_tests::a_further_end_extended_with_one_that_meets_a_sheet_keeps_its_shape scx can't tell the side of the imprint where two ends come down at once, and refuses
+solidcraft-kernel::surface_trim_beside_tests::a_kept_part_is_not_extended_beside_a_sheet_of_two_faces for an arch that would go a whole turn first: refused as folding over itself
+solidcraft-kernel::surface_trim_beside_tests::a_nearest_side_that_only_passes_beside_a_sheet_is_left_and_the_other_end_extended refused beside the sheet's border
+solidcraft-kernel::surface_trim_beside_tests::an_arch_beside_a_sheet_ends_on_its_surface_short_of_a_full_turn for an arch that would go a whole turn first: refused as folding over itself
+solidcraft-kernel::sweep_faces_tests::a_bar_on_a_cylinder_has_the_screws_volume scx has no sweep at a fixed angle to the faces its path lies on
+solidcraft-kernel::sweep_faces_tests::a_bar_turns_over_an_edge_crossed_squarely scx has no sweep at a fixed angle to the faces its path lies on
+solidcraft-kernel::sweep_faces_tests::a_leaning_strip_keeps_its_angle_to_the_face_along_an_ellipse scx has no sweep at a fixed angle to the faces its path lies on
+solidcraft-kernel::sweep_faces_tests::a_normal_that_sways_between_the_first_stations_is_followed scx has no sweep at a fixed angle to the faces its path lies on
+solidcraft-kernel::sweep_faces_tests::a_path_along_the_border_of_a_rounding_is_followed scx has no sweep at a fixed angle to the faces its path lies on
+solidcraft-kernel::sweep_faces_tests::a_path_over_a_balls_pole_is_followed scx has no sweep at a fixed angle to the faces its path lies on
+solidcraft-kernel::sweep_faces_tests::a_path_over_a_rounded_edge_is_followed scx has no sweep at a fixed angle to the faces its path lies on
+solidcraft-kernel::sweep_faces_tests::a_slot_across_the_path_is_found_between_two_checked_points scx has no sweep at a fixed angle to the faces its path lies on
+solidcraft-kernel::sweep_faces_tests::a_strip_standing_on_a_cylinder_is_a_helicoid scx has no sweep at a fixed angle to the faces its path lies on
+solidcraft-kernel::sweep_faces_tests::along_a_flat_face_it_is_the_direction_of_its_normal scx has no sweep at a fixed angle to the faces its path lies on
+solidcraft-kernel::sweep_faces_tests::hostile_options_are_refused scx has no sweep at a fixed angle to faces, so the test gets no stations to spoil (the refusals of a wrong lean or station are tested in wrong_stations_and_leans_are_refused_in_their_own_words)
+solidcraft-kernel::sweep_faces_tests::paths_the_faces_do_not_carry_are_refused_with_the_place scx has no sweep at a fixed angle to the faces its path lies on
+solidcraft-kernel::sweep_faces_tests::twist_and_scale_run_on_top scx has no sweep at a fixed angle to the faces its path lies on
+solidcraft-kernel::sweeps_tests::a_profile_on_a_corner_between_a_line_and_an_arc_sweeps_one_body_from_any_first_side scx doesn't sweep a profile that stands aslant to an arc the path starts with (to a line it does); refused in the build before too. The half "square to the arc" builds right (1576.958434)
+solidcraft-kernel::sweeps_tests::a_twisted_sweep_from_a_corner_of_a_closed_path_is_one_body_from_any_first_side round a closed path with corners scx closes a twisted sweep only where each side of the profile meets itself; a square turned a quarter meets its next side (round a smooth path it does)
+solidcraft-kernel::tests::a_block_cut_a_hair_deep_by_a_cylinder_is_hollowed_as_a_whole_block scx keeps a groove 1.9e-5 mm deep, which is right by its rule (only what is thinner than 1e-5 goes), so the shell leaves a loose bar of 172.751564 mm3 under the closed groove; that the shell names the loose piece is a wish at scx
+solidcraft-kernel::tests::boxes_whose_edges_cross_by_a_hair_join_to_one_body kernel fault by scx's own rule: an overlap thinner than 1e-5 mm is a touch, so two boxes crossing 9e-6 deep should stay two solids; scx joins them (scx, number to come)
+solidcraft-kernel::unrouted_tests::a_loft_in_space_with_a_connector_gives_solidcores_shape scx has no connectors in a loft through curves in space
+solidcraft-kernel::unrouted_tests::a_wall_to_next_gives_solidcores_shapes scx has no rib or web up to the next face along a picked direction
+solidcraft-kernel::unrouted_tests::lofts_give_solidcores_shapes scx doesn't cut a surface loft back to two of the sections it runs through
+solidcraft-sketch::continuation_tests::a_line_end_far_away_comes_back two failed first attempts are compared in tests only; with our rounding of hypot, sin, cos and atan2 they name different unmet constraints; the edit's own answer is right in 1,518 of 1,518 edits. Test change
+solidcraft-ui-egui::dialogs::dense::all_tests::offset_opens_advanced_for_a_saved_tolerance_after_a_plain_one_left_it_folded SolidCraft doesn't use scx's joined sheet offset yet; refused with a message that names Corners: Apart
+solidcraft-ui-egui::dialogs_assembly::tests::interference_draws_the_overlap_of_a_design_on_a_kernel_of_its_own a design on a kernel other than scx, which no build offers; the overlap is listed but not drawn, and the step that fails isn't found; on scx it is drawn, which another test shows
+solidcraft-ui-egui::dialogs_weld::tests::the_preview_of_a_weld_is_built_on_the_designs_own_kernel a design on a kernel other than scx, which no build offers; main refuses the bead there, here scx builds it
+solidcraft-ui-egui::display_lod::tests::a_long_body_refined_in_part_is_fine_there_and_closed scx can't refine part of a body's picture, so the whole body is refined (decisions 42 and 45); what is shown is right
+solidcraft-ui-egui::forms_prototype::live_cad::tests::the_preview_of_a_form_is_built_on_the_designs_own_kernel a design on a kernel other than scx, which no build offers; main refuses the form's sheet there, here scx builds it
+solidcraft-ui-egui::i18n::mesh_messages::tests::reduce_mesh_says_why_it_stops_in_the_interface_language every one of the sheet's 25 points lies on its border or on a crease of 30 degrees or more, which scx's mesh reduction keeps; refused with a message, by the same code as in the build before
+solidcraft-ui-egui::preselect_tests::offset_surface_dialog_sets_the_corners_and_the_tolerance SolidCraft doesn't use scx's joined sheet offset yet; refused with a message that names Corners: Apart
+solidcraft-ui-egui::sweep_dialog_tests::editing_a_sweep_square_to_a_face_an_earlier_change_moved_keeps_the_face scx has no sweep at a fixed angle to the faces its path lies on (Square to Faces, tangency-labs/scx#4233); refused with that message
+solidcraft-ui-egui::sweep_dialog_tests::square_to_faces_picks_the_faces_of_the_path_and_keeps_them_in_an_edit scx has no sweep at a fixed angle to the faces its path lies on (Square to Faces, tangency-labs/scx#4233); refused with that message
+solidcraft-ui-egui::toolbar::header_report_tests::step_options_choose_the_length_unit_of_the_file scx writes STEP files in millimetres only; any other unit is refused with that message, and the earlier file stays; tangency-labs/scx#4470 (as kernel step_out::tests::every_length_unit_reads_back_as_the_same_body)
+solidcraft-ui-egui::tspline_edit::tests::a_click_on_the_rim_marks_it_when_the_preview_comes_during_the_click scx has no T-spline with a filled opening yet; the fill's preview is refused with that message, so no mark appears
+solidcraft-ui-egui::tspline_edit::tests::a_turn_pulled_along_the_rim_stays_shown_when_a_preview_moves_the_layout scx has no T-spline with a filled opening yet; the fill's preview is refused with that message, so no mark appears
+solidcraft-weld-curved::corner::tests::a_corner_past_the_seats_end_is_left_open_w143corner the corner piece of a bead on a round face is not made ("a bead's end does not stand in the upright edge"), so the corner stays open and the weld says so
+solidcraft-weld-curved::corner::tests::a_post_on_a_round_has_its_four_corners_w143corner the corner piece of a bead round a post on a cylinder isn't made ("a bead's end does not stand in the upright edge"); the weld says its corners are open; which condition fails is open
