@@ -955,6 +955,55 @@ fn a_wall_too_thin_to_stand_breaks_out() {
     }
 }
 
+/// A drill of 1 mm whose edge touches the board's, or runs 0.00001 mm over it, takes its disc and the
+/// sliver of wall beside it, whatever the order of the drills. By hand: where the wall is thinner than
+/// 0.01 mm, `h` to each side of the touch, the sliver holds the integral of r - sqrt(r² - y²).
+#[test]
+fn a_drill_that_just_touches_the_edge_takes_its_disc_and_the_sliver_in_any_order() {
+    let source = r#"(kicad_pcb (general (thickness 1.6)) (gr_rect (start 0 -10) (end 30 0) (layer "Edge.Cuts")))"#;
+    let drill = |x: f64| KicadDrill { center: [x, 5.0], size: [1.0, 1.0], angle: 0.0, plated: true };
+    let (r, h) = (0.5f64, (0.25f64 - 0.49 * 0.49).sqrt());
+    let sliver = 2.0 * r * h - (h * 0.49 + r * r * (h / r).det_asin());
+    assert!(sliver > 6e-4 && sliver < 7e-4, "{sliver}");
+    let disc = std::f64::consts::PI * r * r;
+    // A half-hole is drawn with chords inside its arc, each at most the curve tolerance off it.
+    let chords = 2.0 / 3.0 * CURVE_TOLERANCE * std::f64::consts::TAU * r;
+    for over in [0.0, 1e-5] {
+        let board = board_with_drills(source, vec![drill(r - over), drill(15.0)]);
+        let mut volumes = Vec::new();
+        for turn in 0..board.drills.len() {
+            for back in [false, true] {
+                let mut board = board.clone();
+                board.drills.rotate_left(turn);
+                if back {
+                    board.drills.reverse();
+                }
+                let (bodies, lost, notes) = board_bodies(&board, 1.6, false).unwrap();
+                assert!(!lost && notes.is_empty(), "{over}, {turn}, {back}: {notes:?}");
+                volumes.push(bodies.iter().map(|body| solidcraft_kernel::measure(body).unwrap().volume).sum::<f64>());
+            }
+        }
+        let whole = (300.0 - 2.0 * disc) * 1.6;
+        for volume in &volumes {
+            assert!(*volume > whole - sliver * 1.6 - 1e-6 && *volume < whole + 2.0 * chords * 1.6, "{over}: {volumes:?} against {whole}");
+            assert!((volume - volumes[0]).abs() < 1e-6, "{over}: the order changes it: {volumes:?}");
+        }
+    }
+}
+
+/// A drill the kernel can't cut, with nothing beside it that opens the wall, is named and not cut
+/// in silence.
+#[test]
+fn a_drill_that_stays_refused_is_named() {
+    let source = r#"(kicad_pcb (general (thickness 1.6)) (gr_rect (start 0 -10) (end 30 0) (layer "Edge.Cuts")))"#;
+    let mut board = parse_kicad_board(source.as_bytes(), "drills.kicad_pcb").unwrap();
+    // Without the openings that `broken_walls` adds.
+    board.drills = vec![KicadDrill { center: [0.5 - 1e-5, 5.0], size: [1.0, 1.0], angle: 0.0, plated: true }];
+    let mut notes = Vec::new();
+    regions_from_loops_noted(outline_loops(&board).unwrap(), Some(&board.drills), &mut notes);
+    assert!(matches!(notes.as_slice(), [note] if note.contains("the drill at (0.500, -5.000) mm")), "{notes:?}");
+}
+
 /// What stands beside a broken wall is no thinner than 0.01 mm, and the wall's plating goes with it.
 #[test]
 fn a_broken_wall_is_open_just_as_far_as_it_is_thin() {
