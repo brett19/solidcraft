@@ -401,7 +401,7 @@ fn deflection(g: &CurveGeometry) -> f64 {
 fn curve_of(id: &str, g: &CurveGeometry, out: &mut Vec<x::Curve>) {
     let carrier = match g.solved() {
         Some(solved) => solved_curve(id, solved, 0, out),
-        None => x::CurveCarrier::Other { kind: "a procedural curve without its solved form".into() },
+        None => x::CurveCarrier::Other { kind: "procedural curve without its solved form".into() },
     };
     out.push(x::Curve { id: id.to_string(), carrier });
 }
@@ -437,7 +437,7 @@ fn solved_curve(id: &str, g: &SolvedCurveGeometry, depth: usize, out: &mut Vec<x
             C::Placed { basis, placement: placement(placed.transform()) }
         }
         SolvedCurveGeometry::Composite { .. } => C::Other { kind: "composite curve".into() },
-        SolvedCurveGeometry::Unknown { .. } => C::Other { kind: "a curve of a kind the producer did not state".into() },
+        SolvedCurveGeometry::Unknown { .. } => C::Other { kind: "curve of a kind the producer did not state".into() },
     }
 }
 
@@ -448,10 +448,10 @@ fn surface_of(id: &str, g: &SurfaceGeometry, procedural: Option<&cadmpeg_ir::geo
     let (carrier, reversed) = match g.solved() {
         Some(SolvedSurfaceGeometry::Unknown { .. }) | None if procedural.is_some() => match procedural {
             Some(p) => swept(p.definition()),
-            None => (x::SurfaceCarrier::Other { kind: "a procedural surface".into() }, false),
+            None => (x::SurfaceCarrier::Other { kind: "procedural surface".into() }, false),
         },
         Some(solved) => solved_surface(id, solved, 0, out),
-        None => (x::SurfaceCarrier::Other { kind: "a procedural surface without its solved form".into() }, false),
+        None => (x::SurfaceCarrier::Other { kind: "procedural surface without its solved form".into() }, false),
     };
     out.push(x::Surface { id: id.to_string(), carrier });
     reversed
@@ -482,7 +482,7 @@ fn swept(d: &ProceduralSurfaceDefinition) -> (x::SurfaceCarrier, bool) {
             // u along the directrix and v round the axis unless transposed: the other way round.
             !*c.transposed(),
         ),
-        _ => (S::Other { kind: "a procedural surface of this kind with no solved form".into() }, false),
+        _ => (S::Other { kind: "procedural surface of this kind with no solved form".into() }, false),
     }
 }
 
@@ -533,6 +533,6 @@ fn solved_surface(id: &str, g: &SolvedSurfaceGeometry, depth: usize, out: &mut V
             (S::Placed { basis, placement: placement(placed.transform()) }, reversed)
         }
         SolvedSurfaceGeometry::Polygonal(_) => (S::Other { kind: "polygonal surface".into() }, false),
-        SolvedSurfaceGeometry::Unknown { .. } => (S::Other { kind: "a surface of a kind the producer did not state".into() }, false),
+        SolvedSurfaceGeometry::Unknown { .. } => (S::Other { kind: "surface of a kind the producer did not state".into() }, false),
     }
 }

@@ -49,12 +49,12 @@ pub fn read(model: &x::Model) -> Result<Vec<BodyRead>, String> {
         .into_iter()
         .map(|body| BodyRead {
             id: body.id,
-            outcome: body.outcome.map_err(|cause| cause.to_string()).map(|read| {
+            outcome: body.outcome.map_err(|cause| told(&cause)).map(|read| {
                 let regions = read
                     .regions
                     .into_iter()
                     .map(|region| {
-                        let loaded = region.outcome.map_err(|cause| cause.to_string())?;
+                        let loaded = region.outcome.map_err(|cause| told(&cause))?;
                         let (record, face_origin) = kept(&loaded)?;
                         Ok(RegionRead {
                             record,
@@ -62,7 +62,7 @@ pub fn read(model: &x::Model) -> Result<Vec<BodyRead>, String> {
                             // A solid that lost faces can still hold a closed region beside its
                             // open ones: no solid either.
                             sheet: matches!(loaded.kind, scx_step::SolidOrSheet::Sheet) || !crate::step_in::part::closed(&loaded.body),
-                            refused: region.refused.iter().map(|r| format!("face {}: {}", r.face, r.cause)).collect(),
+                            refused: region.refused.iter().map(|r| format!("face {}: {}", r.face, told(&r.cause))).collect(),
                         })
                     })
                     .collect();
@@ -70,6 +70,13 @@ pub fn read(model: &x::Model) -> Result<Vec<BodyRead>, String> {
             }),
         })
         .collect())
+}
+
+/// scx's words for why it refused something, in ours where it is a kind scx does not take.
+fn told(cause: &scx_cadir::Cause) -> String {
+    let scx_cadir::Cause::Unsupported { kind, id, name } = cause else { return cause.to_string() };
+    let article = if name.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+    format!("{kind} \"{id}\" is {article} {name}, which is not supported yet")
 }
 
 /// A region built, as its text record and the model face of each of its faces in face id order.

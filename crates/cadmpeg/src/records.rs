@@ -131,7 +131,7 @@ pub(crate) fn traced_records_with(
         let body = by_id.get(r.body.as_str());
         let (color, paint) = looks.as_ref().map_or((None, None), |l| l.paint_of(ir, &r.body, &r.face_origin));
         if let Some(why) = &r.opened {
-            warnings.push(format!("{}: not closed, so its faces came in as an open surface: {why}", label(&r.body)));
+            warnings.push(format!("{}: not closed: its faces came in as an open surface, and these were left out: {why}", label(&r.body)));
         }
         let record = RecordBody {
             name: body.and_then(|b| b.name.as_deref()).map(str::trim).unwrap_or_default().to_string(),
