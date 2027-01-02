@@ -1398,28 +1398,6 @@ impl Body {
         Ok(self)
     }
 
-    /// This body with each origin of its history renamed by `face` and `edge`, over `operands`.
-    pub(crate) fn with_history_mapped(
-        self,
-        operands: &[&Body],
-        face: impl Fn(crate::history::FaceOrigin) -> crate::history::FaceOrigin,
-        edge: impl Fn(&crate::history::EdgeOrigin) -> crate::history::EdgeOrigin,
-    ) -> Result<Self> {
-        let Some(mut history) = self.history().cloned() else { return Ok(self) };
-        history.operands = operands.len();
-        for f in &mut history.faces {
-            for o in &mut f.origins {
-                *o = face(*o);
-            }
-        }
-        for e in &mut history.edges {
-            for o in &mut e.origins {
-                *o = edge(o);
-            }
-        }
-        self.with_history(history, operands)
-    }
-
     /// [`Body::with_history`], given the operands' face and edge counts.
     pub(crate) fn with_history_counts(mut self, history: crate::history::History, operands: &[(usize, usize)]) -> Result<Self> {
         history.check_counts((self.face_count(), self.edge_count()), operands)?;

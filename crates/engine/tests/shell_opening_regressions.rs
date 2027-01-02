@@ -543,3 +543,29 @@ fn metal_over_an_opening_is_never_silent() {
     // just past the foot's end, over the plate
     check(s, json!([[2, 2, plate]]), t, want, [l / 2.0 + joint + 0.1, w / 2.0, plate + 0.5 * t]);
 }
+
+/// The walls round a block with a rounded edge beside its opened top keep their names: the outside is
+/// still the block's faces, a wall further out, and only the hollow's walls are the shell's own. Both had
+/// been called the shell's, `F3:inner(F1:+y)#1` and `#2`, where the kernel cuts the block out of the grown
+/// one, so a hole or a sketch on an outer wall lost its face (found on the test build of round 61).
+#[test]
+fn the_outer_walls_beside_an_opened_face_keep_their_names() {
+    let (l, w, h, r) = (40.0, 24.0, 20.0, 6.0);
+    for (direction, o, i) in [("outside", 1.2, 0.0), ("both", 0.6, 0.6)] {
+        let mut s = crate::session();
+        run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": l, "width": w, "height": h, "body_name": "P"}));
+        run(&mut s, "solid.fillet", json!({"body": "P", "edges": [[l / 2.0, 0, h]], "radius": r}));
+        run(&mut s, "solid.shell", json!({"body": "P", "faces": [[20, 16, h]], "thickness": 1.2, "direction": direction}));
+        let got = s.execute("model.faces", &json!({"body": "P"})).unwrap();
+        let faces = got["faces"].as_array().unwrap();
+        assert!(faces.iter().all(|f| !f["name"].as_str().unwrap().contains('#')), "{direction}: a wall is taken for a piece: {got}");
+        // each flat wall by its name: which coordinate it stands at, and where, outside and in the hollow
+        for (name, axis, outer, inner) in [("-x", 0, -o, i), ("+x", 0, l + o, l - i), ("-y", 1, -o, i), ("+y", 1, w + o, w - i), ("-z", 2, -o, i)] {
+            for (name, want) in [(format!("F1:{name}"), outer), (format!("F3:inner(F1:{name})"), inner)] {
+                let face = faces.iter().find(|f| f["name"] == name.as_str()).unwrap_or_else(|| panic!("{direction}: no `{name}`: {got}"));
+                let at = face["centroid"][axis].as_f64().unwrap();
+                assert!((at - want).abs() < 1e-6, "{direction}: `{name}` stands at {at}, not {want}");
+            }
+        }
+    }
+}
