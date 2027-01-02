@@ -342,6 +342,7 @@ crates/engine/src/tests/chamfer_beside_round_faces.rs::both_chamfers_of_a_flat_s
 crates/engine/src/tests/chamfer_beside_round_faces.rs::both_edges_of_a_flat_in_one_chamfer_are_built_at_the_size_asked D99+D195 the distance on the shaft is an arc round it, not a chord
 crates/engine/src/tests/chamfer_beside_round_faces.rs::chamfers_saved_too_large_by_0_73_0_that_are_refused_now_open_as_saved_and_say_so D99+D195 scx builds the three chamfers main refuses, at the size asked; the volume derived by hand
 crates/engine/src/tests/chamfer_beside_round_faces.rs::the_edges_of_two_flats_in_one_chamfer_are_built_at_the_size_asked D99 the second distance is an arc round the shaft, not a chord
+crates/engine/src/tests/chamfer_past_a_short_round_saved.rs::a_chamfer_0_78_0_made_too_deep_past_a_short_round_gets_its_size D99 the distance runs along the side, over the smooth joint onto the large arc; main's foot is 6.457 along it, not 4
 crates/engine/src/tests/chamfer_round_rim_saved.rs::a_chamfer_0_69_0_made_too_small_under_the_top_gets_its_size D99 the distance is measured along the hole's wall; the volume integrated anew apart from the kernel
 crates/engine/src/tests/chamfer_round_rim_saved.rs::a_chamfer_that_meets_itself_has_its_size_where_a_seam_splits_the_rim D99 the distance is measured along the hole's wall; the volume integrated anew apart from the kernel
 crates/engine/src/tests/chamfer_round_rim_saved.rs::a_chamfer_that_meets_itself_under_the_top_has_its_size D99 the distance is measured along the hole's wall; the volume integrated anew apart from the kernel
@@ -409,6 +410,8 @@ crates/engine/src/tests/reduced_rim_round_saved.rs::rounded D134+PF8766 the save
 crates/engine/src/tests/rim_blend_past_the_side_saved.rs::a_chamfer_past_the_side_refused_by_0_69_0_builds_on_open D99+PF7241 the foot in the ball stood 2 in a straight line, not 2 round it
 crates/engine/src/tests/rim_blend_past_the_side_saved.rs::a_refused_rim_blend_builds_on_open D148+PF6853 the blend's warning that it cut through the side's edge, with its two places; main says nothing
 crates/engine/src/tests/robustness.rs::rounds_wider_than_half_the_wall_meet_in_a_mitre_and_never_open_the_surface D39 radius 1 was refused, as the pin refuses it
+crates/engine/src/tests/round_past_plate_saved.rs::a_round_past_a_plate_refused_by_0_69_0_builds_when_opened D48+D154+D214 the round keeps the plate's bottom edge and ends square at the picked edge's ends; the volume by hand in the test
+crates/engine/src/tests/round_past_plate_saved.rs::blends_past_their_edges_ends_saved_by_0_69_0_reopen_as_saved D48+D99+D154+D214 the round keeps the bottom edge and ends square, the chamfer's distance is an arc; the saved bodies are kept and said
 crates/engine/src/tests/rounds_in_turns_left_sharp_saved.rs::rounds_in_turns_left_sharp_saved_by_0_69_0 unknown each side of the plate is one half cylinder and each corner one piece of a ball, 27 faces
 crates/engine/src/tests/shell_corner_slid_saved.rs::a_box_taller_by_less_than_a_corner_may_slide_is_another_shape unknown the message names the face that moved, not a corner
 crates/engine/src/tests/shell_lost_top_saved.rs::a_shell_that_loses_a_pocket_of_its_hollow_is_refused unknown the volume integrated again from the sizes; the old number was 0.0023 low
