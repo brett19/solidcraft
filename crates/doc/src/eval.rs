@@ -52523,21 +52523,26 @@ mod state_digest_tests {
 mod something_made_tests {
     use super::*;
 
-    /// The rectangle 40 x 30 swept from (0, 30) along its side in the profile's plane is a body with
-    /// no faces on scx 0.11.0. No feature takes one: not as a new body, nor as the tool of a join, a
-    /// cut or an intersection, which would leave the bodies as they were without a word; and with the
-    /// checks off too. A body with faces passes.
+    /// A regular octagon of side 40 with the profile square to the side that arrives at its corner at 0
+    /// degrees, listed from the corner opposite or near it: a body with no faces on scx 0.11.0. No feature
+    /// takes one: not as a new body, nor as the tool of a join, a cut or an intersection, which would leave
+    /// the bodies as they were without a word; and with the checks off too. A body with faces passes.
     #[test]
     fn a_body_with_nothing_in_it_is_refused_whatever_takes_it() {
-        let at = |x: f64, y: f64| Vec3::new(x, y, 0.0);
-        let corners = [at(0.0, 30.0), at(0.0, 0.0), at(40.0, 0.0), at(40.0, 30.0), at(0.0, 30.0)];
-        let path: Vec<kernel::PathSeg> = corners.windows(2).map(|w| kernel::PathSeg::Line { a: w[0], b: w[1] }).collect();
-        let plane = Plane::new(Vec3::ZERO, Vec3::Y, Vec3::Z).unwrap();
-        let outline = [Vec2::new(-4.0, 0.0), Vec2::new(0.0, 0.0), Vec2::new(0.0, 4.0), Vec2::new(-4.0, 4.0)];
+        let corner = |i: usize| {
+            let a = std::f64::consts::FRAC_PI_4 * (i % 8) as f64;
+            Vec3::new(a.det_cos(), a.det_sin(), 0.0) * (20.0 / std::f64::consts::FRAC_PI_8.det_sin())
+        };
+        let inwards = Vec3::Z.cross(corner(0) - corner(7)).normalized().unwrap();
+        let plane = Plane::new(corner(0), inwards, Vec3::Z).unwrap();
+        let outline = [Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), Vec2::new(4.0, 3.0), Vec2::new(0.0, 3.0)];
         let segs = (0..4).map(|i| solidcraft_values::Seg2::Line { a: outline[i], b: outline[(i + 1) % 4] }).collect();
         let region = Region2 { outer: solidcraft_values::Loop2 { segs }, holes: Vec::new() };
-        let empty = kernel::sweep(&plane, &region, &path).unwrap();
-        assert!(empty.holds_nothing());
+        let listed = |k: usize| (k..k + 8).map(|i| kernel::PathSeg::Line { a: corner(i), b: corner(i + 1) }).collect::<Vec<_>>();
+        let empty = (1..7)
+            .filter_map(|k| kernel::sweep(&plane, &region, &listed(k)).ok())
+            .find(Body::holds_nothing)
+            .expect("a kernel that gives no such body any more: take one from elsewhere");
         let block = kernel::box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
         assert!(!block.holds_nothing());
         assert!(something_made([&block]).is_ok() && something_made([&block, &empty]).is_err());
