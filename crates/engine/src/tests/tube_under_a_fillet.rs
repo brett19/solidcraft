@@ -581,7 +581,7 @@ fn hole_column(radius: f64, deep: impl Fn(f64) -> f64) -> f64 {
 /// times the length, less the hole's column from the rounds to its floor at y = 14.49. The two circles'
 /// centres are 8.56 apart and they touch halfway, 2.3 above the floor.
 fn blind_hole_rounded() -> f64 {
-    let (r, high) = (4.28, 4.6);
+    let (r, high) = (4.28_f64, 4.6_f64);
     let top_y = 9.89 + r;
     let foot_y = top_y - (4.0 * r * r - (2.0 * r - high) * (2.0 * r - high)).sqrt();
     let half = (top_y - foot_y) / 2.0;
