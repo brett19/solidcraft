@@ -102,12 +102,17 @@ fn volume(s: &Session) -> f64 {
 }
 
 fn sound(s: &Session) {
+    sound_of(s, 1);
+}
+
+/// The design has one body, without an error, of `shells` shells.
+fn sound_of(s: &Session, shells: usize) {
     let errors: Vec<_> = s.model.results.iter().filter_map(|r| r.error.clone()).collect();
     assert!(errors.is_empty(), "{errors:?}");
     let st = s.model.state();
     assert_eq!(st.bodies.len(), 1, "one body");
     for b in &st.bodies {
-        assert_eq!(b.body.shell_count(), 1, "one shell");
+        assert_eq!(b.body.shell_count(), shells, "shells");
         assert!(b.body.validity().is_empty(), "{:?}", b.body.validity());
     }
 }
@@ -1273,6 +1278,12 @@ fn a_shell_is_refused_where_a_low_hollow_under_its_open_top_is_lost() {
 /// Two sides of the last two slots run nearly along each other, so the corner between a leaning side
 /// and the next one reaches far, and every point across the slot was taken for a part of that corner.
 /// The shell may be refused, but never so.
+///
+/// Test change (r61): a shell that builds has two shells, not one. The first slot, grown by 2, leans
+/// over the inner corner (2, 2): along the walls x = 2 and y = 2 it leaves 2.173 and 3.764 free at the
+/// bottom, 0.100 and 0.172 at z = 19 and nothing at z = 20, and nowhere does that corner reach the
+/// rest of the hollow. So 24.2 of the hollow is a cavity that the open top doesn't reach, and it is in
+/// the 9743.530. Main refuses this shell, so its test never counted them.
 #[test]
 fn a_shell_is_refused_where_the_hollow_beside_leaning_slots_under_its_open_top_is_lost() {
     let mut s = crate::session();
@@ -1294,7 +1305,7 @@ fn a_shell_is_refused_where_the_hollow_beside_leaning_slots_under_its_open_top_i
     let block = volume(&s);
     assert!((block - 18693.093).abs() < 1e-2, "{block}");
     if s.execute("solid.shell", &json!({"faces": [[35.162807, 3.159342, 21.394711]], "thickness": 2.0, "body": "P"})).is_ok() {
-        sound(&s);
+        sound_of(&s, 2);
         let got = volume(&s);
         assert!((got - 8949.5625).abs() < 1e-2, "{got}");
     }
