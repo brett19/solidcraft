@@ -253,7 +253,8 @@ commands:
   math-api [--print]
                   check that crates/math and crates/geom gain no public item: fails on one
                   xtask/math-api.txt does not list (a new item needs `scx has no equivalent:
-                  PF<row>`), on a listed one that is gone, and on seed lines beyond the seed.
+                  PF<row>`), on a listed one that is gone, on seed lines beyond the seed, and on
+                  lines `scx has it: <scx path>` beyond the ones that wait to move there.
                   --print writes today's items
   drawn-samplers [--print]
                   check that no app crate or the adapter adds a curve-sampling loop of its own (a

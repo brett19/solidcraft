@@ -4,7 +4,8 @@
 # neither the seed's nor `scx has no equivalent: PF<row>`. These crates are where copies of scx's
 # maths land: before adding an item, look for it in scx's base crates (xtask/scx-base.txt) and call
 # it; only maths scx lacks gets a line, naming the scx row that will add it. Seeded 2026-12-18 from
-# catch-up c13 (8973c939c2); seed lines only go. Sorted.
+# catch-up c13 (8973c939c2); seed lines only go. An item scx has already says `scx has it: <scx path>;
+# the port moves to it, APP-291` and how scx's differs: as many as SCX_HAS in math_api.rs, never for a new item. Sorted.
 crates/geom/src/arcfit.rs:Loop2ArcFit seeded 2026-12-18 (c13)
 crates/geom/src/arcfit.rs:MAX_FIT_PIECES seeded 2026-12-18 (c13)
 crates/geom/src/arcfit.rs:Region2ArcFit seeded 2026-12-18 (c13)
