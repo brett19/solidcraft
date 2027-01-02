@@ -2342,7 +2342,8 @@ Each entry says:
 - **Now:** scx 0.5.0 builds it whole and leaves the hole open, whichever body was made first, mirrored too: it adds 432.695028 mm³, which is 432.695388 for the round less what the hole takes. The hole made after the round gives the same body (as decision 222). scx 0.4.0 refused it.
 - **Still refused:** a curvature round of 10 and a chamfer of 10 there, which don't build without the hole either.
 - **Decided:** the port coordinator, 2026-12-30.
-- **Tests:** engine `a_foot_s_blend_a_hole_stops_is_refused_however_the_part_was_made`.
+- **Blind holes too:** a low step with both edges rounded by 4.28 over a hole of radius 0.22 in its wall is 7327.498738 mm³, and a tread whose front and foot rounds of 4.55 and 5.04 cross a hole of radius 0.33 is 6510.090781. Both are worked out by hand, and the hole may be made first or last. SolidCraft on solidcore refuses both with the hole there first; 0.70.0 closed the first one's hole without a word.
+- **Tests:** engine `a_foot_s_blend_a_hole_stops_is_refused_however_the_part_was_made`, `a_low_step_s_rounds_do_not_close_a_hole_that_comes_out_in_the_top_one`, `a_narrow_tread_s_round_over_a_hole_in_it_is_refused`, `a_low_step_0_70_0_closed_a_hole_in_says_so_when_opened`.
 
 ### 267. Both edges of a low step whose floor is narrower than the round: the foot's round keeps its place, and says so (scx D165, PF10632)
 - **The case:** a step's wall is lower than its two rounds together, and the floor in front of it is narrower than the foot's round. In a block 30 x 20 x 10 the step stands 1.742 back and is 7.558 high, both edges rounded by 4.355.
