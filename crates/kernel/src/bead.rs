@@ -1169,9 +1169,11 @@ mod tests {
 
     /// A joint built only within stretches of it, legs 6 (18 mm2): along a web 100 long on a plate, one
     /// stretch and two, 50 mm in all, 900 mm3, where they were asked; the one with a taper and a rounded
-    /// end, each at the stretch's own end. A taper is as long as the bead is high, 6 / sqrt 2, its section
-    /// the square of the way along it, two thirds of it lost; a rounded end is 6 long, its section x (2 - x),
-    /// one third lost. Round a rod of radius 10, by Pappus, 2 pi 12 times 18 for the whole ring. A stretch
+    /// end, each at the stretch's own end: as on a web only as long as the stretch, where there is none. A
+    /// taper is as long as the bead is high, 6 / sqrt 2, its section the square of the way along it, two
+    /// thirds of it lost; a rounded end is 6 long, its section x (2 - x), one third lost. Round a rod of
+    /// radius 10, by Pappus, 2 pi 12 times 18 for the whole ring. scx fits a rounded end's face and one round
+    /// a rod to 0.01 mm, so their volumes are within that times the face. A stretch
     /// shorter than its two ends need is refused in the words the weld lays it square by.
     #[test]
     fn a_joint_is_built_only_within_its_stretches() {
@@ -1179,12 +1181,14 @@ mod tests {
         let web = crate::box_solid(Vec3::new(45.0, 0.0, 10.0), Vec3::new(55.0, 100.0, 60.0)).unwrap();
         let rod = crate::cylinder(Vec3::new(50.0, 50.0, 10.0), Vec3::new(0.0, 0.0, 1.0), 10.0, 50.0).unwrap();
         let on = |b: &Body, p: [f64; 3]| b.nearest_face(p.into()).unwrap().1;
-        let within = |standing: &Body, side: [f64; 3], stretches: &[[f64; 2]], ends: [End; 2]| {
+        let laid = |standing: &Body, side: [f64; 3], stretches: Option<Vec<[f64; 2]>>, ends: [End; 2]| {
             let faces = [on(standing, side), on(&plate, [20.0, 5.0, 10.0])];
             let meet = Placed::Meet(Meet { parts: [0, 1], faces, size: Size::Legs([6.0; 2]) });
-            let along = [Some(stretches.to_vec())];
+            let along = [stretches];
             weld_among(&[standing, &plate], &[meet], BeadFace::Arc(0.0), &[], ends, &[], &along, &OutsideCorners::default()).map(|(b, ..)| b)
         };
+        let within = |standing: &Body, side: [f64; 3], stretches: &[[f64; 2]], ends: [End; 2]| laid(standing, side, Some(stretches.to_vec()), ends);
+        let fit = 0.01;
         let side = [45.0, 50.0, 35.0];
         let square = [End::Square; 2];
         for stretches in [vec![[0.25, 0.75]], vec![[0.1, 0.3], [0.6, 0.9]]] {
@@ -1194,12 +1198,25 @@ mod tests {
         }
         let one = crate::measure(&within(&web, side, &[[0.25, 0.75]], square).unwrap()).unwrap().bbox;
         assert!((one.min.y - 25.0).abs() < 1e-5 && (one.max.y - 75.0).abs() < 1e-5, "{one:?}");
-        let shaped = within(&web, side, &[[0.25, 0.75]], [End::Taper, End::Round]).unwrap().volume_at(1e-9).unwrap();
-        let lost = 18.0 * (6.0 / 2f64.sqrt() * 2.0 / 3.0 + 6.0 / 3.0);
-        assert!((shaped - (900.0 - lost)).abs() < 1e-2, "{shaped}, by hand {}", 900.0 - lost);
+        let short_web = crate::box_solid(Vec3::new(45.0, 25.0, 10.0), Vec3::new(55.0, 75.0, 60.0)).unwrap();
+        let (taper, round) = (18.0 * 6.0 / 2f64.sqrt() * 2.0 / 3.0, 18.0 * 6.0 / 3.0);
+        // (a rounded end's face is no larger than its whole section's side run along the quarter circle)
+        let rounded = fit * 72f64.sqrt() * 3.0 * std::f64::consts::PI;
+        for (ends, lost, off) in [
+            ([End::Taper, End::Square], taper, 1e-5),
+            ([End::Square, End::Round], round, rounded),
+            ([End::Taper, End::Round], taper + round, rounded),
+        ] {
+            let got = within(&web, side, &[[0.25, 0.75]], ends).unwrap().volume_at(1e-9).unwrap();
+            let alone = laid(&short_web, side, None, ends).unwrap().volume_at(1e-9).unwrap();
+            assert!((got - alone).abs() < 1e-6, "{ends:?}: {got}, on a web as long as the stretch {alone}");
+            assert!((got - (900.0 - lost)).abs() < off, "{ends:?}: {got}, by hand {}", 900.0 - lost);
+        }
         let ring = 2.0 * std::f64::consts::PI * 12.0 * 18.0;
         let quarters = within(&rod, [50.0, 40.0, 35.0], &[[0.0, 0.25], [0.5, 0.75]], square).unwrap().volume_at(1e-9).unwrap();
-        assert!((quarters - 0.5 * ring).abs() < 1e-6 * ring, "{quarters} of {ring}");
+        // (the face between the circles of radius 10 and 16, half of it)
+        let face = std::f64::consts::PI * 13.0 * 72f64.sqrt();
+        assert!((quarters - 0.5 * ring).abs() < fit * face, "{quarters} of {ring}");
         let short = within(&web, side, &[[0.5, 0.54]], [End::Round; 2]).map(|_| ()).unwrap_err().to_string();
         assert!(short.contains("a span shorter than its two ends need"), "{short}");
     }
