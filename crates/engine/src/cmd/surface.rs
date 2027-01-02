@@ -13018,11 +13018,8 @@ mod tests {
 
     /// #43662: a strip made on two edges, as those saved before it kept a side, goes on facing as
     /// their order gives: the back edge first, that is in, so its Offset by 2 lies at x = 18. It
-    /// does so when it is opened and when its width or its picks are edited, and saves no side until its
-    /// picks are.
-    ///
-    /// Test change (main's #43662 saves the side of a strip whose picks an edit moves, also along the
-    /// same edges): the last edit saves one, where none was saved. It faces the same way.
+    /// does so when it is opened and when its width or its picks are edited. It saves no side: picks
+    /// moved along the same edges, in the same order, leave it none, as on main.
     #[test]
     fn a_ruled_strip_saved_without_a_side_faces_as_it_did() {
         let mut s = Session::default();
@@ -13037,7 +13034,7 @@ mod tests {
         assert_eq!(ruled_side(&cold), None);
         // The same two edges, picked at other places on them.
         edit_ruled(&mut cold, json!({"edges": [[5, 20, 20], [20, 5, 20]]}));
-        assert!(ruled_side(&cold).is_some());
+        assert_eq!(ruled_side(&cold), None);
         grown_lies_at(&cold, 18.0, "12 wide");
         assert!((volume(&cold, "Wall") - corner_wall(false, 12.0)).abs() < 1e-6, "{}", volume(&cold, "Wall"));
     }
