@@ -2767,7 +2767,7 @@ Each entry says:
 ### 326. A flange says so when the kernel leaves a slot in its corner
 - **The case:** a 90 degree wall beside a 45 or 135 degree flange runs on over the flange's end (#34869), so that no slot as deep as the sheet is thick is left there. SolidCraft tries it on the corner it has just closed.
 - **Before:** where the try failed, whatever the reason, the corner kept its slot and nothing was said.
-- **Now:** where the kernel refused it or couldn't tell, the Flange warns with the place, the kernel's reason, and that Corner Join sets the corner by hand. Where the sheet has no room (the wall would run into another panel, or its side is too short), it stays quiet, as on solidcore. A rebuild that is stopped there stops.
+- **Now:** where the kernel refused it or couldn't tell, or the flat of the joined corner couldn't be made, the Flange warns with the place, the kernel's reason, and that Corner Join sets the corner by hand. Where the sheet has no room (the wall would run into another panel, or its side is too short), it stays quiet, as on solidcore. A rebuild that is stopped there stops.
 - **Decided:** the port coordinator, 2027-01-02.
 - **Tests:** doc `a_slot_the_kernel_leaves_in_a_corner_is_told`; window `a_flange_corners_slot_note_is_translated_with_its_place_and_reason`.
 

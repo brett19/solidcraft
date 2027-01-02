@@ -151,6 +151,16 @@ pub fn corner_slot_notice(p: Vec3) -> String {
     )
 }
 
+/// A corner join whose flat or folded panels couldn't be made, in the words of the step that refused. It
+/// says nothing of the room the sheet has there, as a refusal of the sheet's own does, so it counts as
+/// the kernel's ([`slot_kept`]).
+fn untried(why: DocError) -> DocError {
+    match why {
+        DocError::Invalid(words) => solidcraft_kernel::KernelError::Failed(words).into(),
+        why => why,
+    }
+}
+
 /// Why a corner keeps its slot, from what letting one flange run on over the other's end came to:
 /// the kernel's reason where it refused or couldn't tell. `None` where it does run on, and where the
 /// sheet has no room for that (it would run into another panel, or its side is too short): that
@@ -162,6 +172,7 @@ fn slot_kept(set: Result<()>) -> Result<Option<String>> {
     match set {
         Err(stop) if crate::eval::rebuild_stopped(&stop) => Err(stop),
         Err(DocError::Kernel(why)) => Ok(Some(why.to_string())),
+        Err(DocError::Located(placed)) => slot_kept(Err(placed.0)),
         _ => Ok(None),
     }
 }
@@ -906,7 +917,7 @@ impl SurfaceSheet {
         for (i, source) in next_origins.into_iter().enumerate() {
             candidate.remember_panel_origins(i, source);
         }
-        let dev = candidate.develop().map_err(|e| DocError::Invalid(e.to_string()))?;
+        let dev = candidate.develop().map_err(|e| untried(DocError::Invalid(e.to_string())))?;
         self.check_corner_neighbours(&candidate, &dev, [a.panel, b.panel])?;
         *self = candidate;
         Ok(())
@@ -918,7 +929,7 @@ impl SurfaceSheet {
         {
             return Ok(());
         }
-        let after = candidate.corner_panel_solids(dev)?;
+        let after = candidate.corner_panel_solids(dev).map_err(untried)?;
         let mut before = None;
         for selected in joined {
             let Some(changed) = after.get(selected) else { continue };
@@ -929,7 +940,7 @@ impl SurfaceSheet {
                 }
                 if before.is_none() {
                     let dev = self.develop().map_err(|e| DocError::Invalid(e.to_string()))?;
-                    before = Some(self.corner_panel_solids(&dev)?);
+                    before = Some(self.corner_panel_solids(&dev).map_err(untried)?);
                 }
                 let Some(previous) = &before else { continue };
                 let old = panel_overlap(
@@ -7868,6 +7879,9 @@ mod tests {
         assert_eq!(super::slot_kept(super::err("the corner join interferes with panel Base")).unwrap(), None);
         let why = super::slot_kept(Err(KernelError::Failed("the cut is undecided".into()).into())).unwrap().unwrap();
         assert!(why.contains("the cut is undecided"), "{why}");
+        // the same where the flat of the joined corner is what was refused
+        let why = super::slot_kept(super::err("trimming panel 1: the cut is undecided").map_err(super::untried)).unwrap().unwrap();
+        assert!(why.contains("trimming panel 1: the cut is undecided"), "{why}");
         assert!(super::slot_kept(Err(KernelError::Stopped("stopped".into()).into())).is_err());
         assert!(super::corner_slot_notice(Vec3::new(1.0, -2.5, 0.0)).contains("at [1.000, -2.500, 0.000]"));
     }
