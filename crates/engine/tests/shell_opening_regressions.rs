@@ -543,3 +543,75 @@ fn metal_over_an_opening_is_never_silent() {
     // just past the foot's end, over the plate
     check(s, json!([[2, 2, plate]]), t, want, [l / 2.0 + joint + 0.1, w / 2.0, plate + 0.5 * t]);
 }
+
+/// A block with its top edge at y = 0 rounded by `r`, shelled with the face at `open` open.
+fn named_shell(size: [f64; 3], r: f64, open: [f64; 3], thickness: f64, direction: &str) -> Session {
+    let [l, w, h] = size;
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": l, "width": w, "height": h, "body_name": "P"}));
+    run(&mut s, "solid.fillet", json!({"body": "P", "edges": [[l / 2.0, 0, h]], "radius": r}));
+    run(&mut s, "solid.shell", json!({"body": "P", "faces": [open], "thickness": thickness, "direction": direction}));
+    s
+}
+
+/// The walls round a block with a rounded edge keep their names where a face beside the round is opened:
+/// the outside is still the block's faces, a wall further out, and only the hollow's walls are the shell's
+/// own. With the top opened, where the kernel cuts the block out of the grown one, both had been called
+/// the shell's, `F3:inner(F1:+y)#1` and `#2`. With the round opened it writes the walls directly.
+#[test]
+fn the_outer_walls_beside_an_opened_face_keep_their_names() {
+    let (small, large) = ([40.0, 24.0, 20.0], [100.0, 75.0, 40.0]);
+    let off = 12.0 * (1.0 - 0.5_f64.sqrt());
+    for (what, size, r, open, t, direction, o, i) in [
+        ("top, outside", small, 6.0, [20.0, 16.0, 20.0], 1.2, "outside", 1.2, 0.0),
+        ("top, both", small, 6.0, [20.0, 16.0, 20.0], 1.2, "both", 0.6, 0.6),
+        ("round, both", large, 12.0, [50.0, off, 40.0 - off], 2.0, "both", 1.0, 1.0),
+    ] {
+        let [l, w, h] = size;
+        let mut s = named_shell(size, r, open, t, direction);
+        let got = s.execute("model.faces", &json!({"body": "P"})).unwrap();
+        let faces = got["faces"].as_array().unwrap();
+        assert!(faces.iter().all(|f| !f["name"].as_str().unwrap().contains('#')), "{what}: a wall is taken for a piece: {got}");
+        let named = |name: &str| faces.iter().find(|f| f["name"] == name).unwrap_or_else(|| panic!("{what}: no `{name}`: {got}"));
+        // each flat wall by its name: which coordinate it stands at, and where, outside and in the hollow
+        let mut flats = vec![("-x", 0, -o, i), ("+x", 0, l + o, l - i), ("-y", 1, -o, i), ("+y", 1, w + o, w - i), ("-z", 2, -o, i)];
+        let round_opened = what.starts_with("round");
+        if round_opened {
+            flats.push(("+z", 2, h + o, h - i));
+        }
+        for (name, axis, outer, inner) in flats {
+            for (name, want) in [(format!("F1:{name}"), outer), (format!("F3:inner(F1:{name})"), inner)] {
+                let at = named(&name)["centroid"][axis].as_f64().unwrap();
+                assert!((at - want).abs() < 1e-6, "{what}: `{name}` stands at {at}, not {want}");
+            }
+        }
+        // the round, grown and in the hollow
+        let round = "F2:blend(F1:+z|F1:-y)";
+        let rounds = if round_opened { vec![(round.to_owned(), r)] } else { vec![(round.to_owned(), r + o), (format!("F3:inner({round})"), r - i)] };
+        for (name, want) in rounds {
+            let radius = named(&name)["cylinder"]["radius"].as_f64().unwrap_or_else(|| panic!("{what}: `{name}` is no cylinder: {got}"));
+            assert!((radius - want).abs() < 1e-6, "{what}: `{name}` has radius {radius}, not {want}");
+        }
+    }
+}
+
+/// A wall of the hollow moved by Offset Face is the one that moves, also when the design is built again from
+/// its file: its saved name is the wall's own, with no number. A design saved with that name by another build
+/// had moved the outer wall too, as both answered to it. By hand: the wall is `l - 2 i` by `h - i`.
+#[test]
+fn a_wall_of_the_hollow_picked_beside_an_opened_face_moves_alone() {
+    let (l, w, h) = (40.0, 24.0, 20.0);
+    for (direction, i) in [("outside", 0.0), ("both", 0.6)] {
+        let volume = |s: &mut Session| s.execute("inspect.measure", &json!({})).unwrap()["total"]["volume_mm3"].as_f64().unwrap();
+        let mut s = named_shell([l, w, h], 6.0, [20.0, 16.0, h], 1.2, direction);
+        let before = volume(&mut s);
+        run(&mut s, "solid.offset_face", json!({"body": "P", "faces": [[20, w - i, 8]], "distance": 0.3}));
+        let want = before + 0.3 * (l - 2.0 * i) * (h - i);
+        let saved = s.doc.to_json();
+        assert!(saved.contains("\"F3:inner(F1:+y)\""), "{direction}: the pick has another name: {saved}");
+        let mut again = crate::session_new(solidcraft_doc::Document::from_json(&saved).unwrap());
+        for (when, got) in [("made", volume(&mut s)), ("built again", volume(&mut again))] {
+            assert!((got - want).abs() < 1e-6 * want, "{direction}, {when}: {got}, not {want}");
+        }
+    }
+}
