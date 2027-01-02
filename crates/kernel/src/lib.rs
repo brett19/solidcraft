@@ -287,6 +287,7 @@ mod surface_bounds_sewn_tests;
 mod surface_calls_tests;
 mod surface_extend;
 mod surface_extend_beside;
+mod surface_extend_cut;
 #[cfg(test)]
 mod surface_extend_ends_tests;
 #[cfg(test)]

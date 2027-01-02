@@ -546,25 +546,24 @@ fn walls_on_a_long_wave_go_back_sewn_along_it() {
     }
 }
 
-/// A wall held by corners alone is not let go. Three walls 40 by 20 from the z axis, stitched:
-/// two share the edge on it and the third is held by that edge's two ends only (one shell, 11
-/// edges, 8 vertices, whichever two they are). A fourth, 30 by 20, stands on the far side of
-/// the first with its far top corner cut off (600 − 8 · 8 / 2 = 568 mm²): 2968 mm², 11 + 5 − 1
-/// = 15 edges, 8 + 5 − 2 = 11 vertices, one shell. That one back on its bounds (3000 mm²) could
-/// be sewn along its whole side again, but the faces are put side by side in sets that edges
-/// join, and the third wall would come off the axis's ends without a word. So it is left apart
-/// itself, with why, as 0.73.0 built it without: two shells, 11 + 4 = 15 edges, 8 + 4 = 12
-/// vertices. Two faces at once are refused for it.
+/// A wall held by corners alone is not let go. Three walls 40 by 20 from the z axis, stitched, share
+/// the one edge on it. A fourth, 30 by 20, stands on the far side of the first with its far top corner
+/// cut off (600 − 8 · 8 / 2 = 568 mm²): 3 · 800 + 568 = 2968 mm², 3 · 4 + 5 − 2 (the axis) − 1 = 14
+/// edges, 2 + 3 · 2 + 3 = 11 vertices, one shell. That one back on its bounds is sewn along its whole side
+/// again: 3000 mm², one edge and one vertex less, and nothing to say.
 ///
-/// The second wall's far top corner cut off too (800 − 32 mm²): 2936 mm², 16 edges, 12
-/// vertices. That wall back alone (2968 mm²) is left apart with the same reason, whether it is
-/// one of the two sewn on the axis or the one held there, which shares no edge to lose: two
-/// shells, 13 vertices, and 16 edges in the first case, 15 in the second.
+/// The second wall's far top corner cut off too (800 − 32 mm²): 2936 mm², 15 edges, 12
+/// vertices. That wall back alone is 2968 mm², the two back together 3000 mm², sewn as above.
 ///
-/// The reason does not hide another: beside the walls of
+/// Beside the walls of
 /// [`a_seam_sewn_back_in_part_is_refused_however_the_walls_are_drawn`], a fourth 10 by 10
-/// touching A's far top corner only (1367 + 100 mm², one shell, 14 + 4 = 18 edges). C back on
-/// its bounds would not be sewn as it was with or without that one, and is told so.
+/// touches A's far top corner only (1367 + 100 mm², 14 + 4 = 18 edges, and a shell of its own). C back on
+/// its bounds (1492 mm²) reaches down the axis from z = 20 to 10, along the seam of A and B, to which it was
+/// not sewn there: it is left apart, and that is the reason.
+///
+/// Test change (scx's ruling): main's kernel sews two of the three walls on the axis and holds the third
+/// by that edge's two ends alone, so a wall back on its bounds is left apart there, or refused, to keep it.
+/// scx makes one edge of all three, so no wall is held by corners and each goes back sewn.
 #[test]
 fn a_wall_held_by_corners_alone_is_not_let_go() {
     let rectangle = [(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)];
@@ -580,11 +579,11 @@ fn a_wall_held_by_corners_alone_is_not_let_go() {
             walls.push(fourth.clone());
             let sewn = crate::stitch(&walls.iter().collect::<Vec<_>>(), 0.0).unwrap();
             assert!(rel(area(&sewn), 2968.0) < 1e-9, "{order:?} {drawn}: {}", area(&sewn));
-            assert_eq!(shape(&sewn), ((4, 1, 15), 11), "{order:?} {drawn}");
+            assert_eq!(shape(&sewn), ((4, 1, 14), 11), "{order:?} {drawn}");
             let (out, said) = back(&sewn, &[corner]);
             assert!(rel(area(&out), 3000.0) < 1e-9, "{order:?} {drawn}: {}", area(&out));
-            assert_eq!(shape(&out), ((4, 2, 15), 12), "{order:?} {drawn}");
-            assert_eq!(said, [ExtendNote::BoundsLeftApart { why: BoundsApart::HeldByACorner }], "{order:?} {drawn}");
+            assert_eq!(shape(&out), ((4, 1, 13), 10), "{order:?} {drawn}");
+            assert_eq!(said, vec![], "{order:?} {drawn}");
         }
     }
     let far = Vec3::new(0.0, 36.0, 16.0);
@@ -597,16 +596,13 @@ fn a_wall_held_by_corners_alone_is_not_let_go() {
         let in_order: Vec<&Body> = order.iter().filter_map(|i| walls.get(*i)).chain([&fourth]).collect();
         let sewn = crate::stitch(&in_order, 0.0).unwrap();
         assert!(rel(area(&sewn), 2936.0) < 1e-9, "{order:?}: {}", area(&sewn));
-        assert_eq!(shape(&sewn), ((4, 1, 16), 12), "{order:?}");
+        assert_eq!(shape(&sewn), ((4, 1, 15), 12), "{order:?}");
         let (out, said) = back(&sewn, &[far]);
         assert!(rel(area(&out), 2968.0) < 1e-9, "{order:?}: {}", area(&out));
-        // The last two listed are the two the kernel sews.
-        let edges = if order[0] == 1 { 15 } else { 16 };
-        assert_eq!(shape(&out), ((4, 2, edges), 13), "{order:?}");
-        assert_eq!(said, [ExtendNote::BoundsLeftApart { why: BoundsApart::HeldByACorner }], "{order:?}");
-        let both = extend_surface(&sewn, &[corner, far], &with(ExtendMode::Natural, ExtendLimit::Bounds, true));
-        let held = matches!(&both, Err(KernelError::Invalid(m)) if m.contains("held to the others by a corner alone"));
-        assert!(held, "{order:?}: {:?}", both.map(|b| shape(&b)));
+        assert_eq!((shape(&out), said), (((4, 1, 14), 11), vec![]), "{order:?}");
+        let both = extend_surface(&sewn, &[corner, far], &with(ExtendMode::Natural, ExtendLimit::Bounds, true)).unwrap();
+        assert!(rel(area(&both), 3000.0) < 1e-9, "{order:?}: {}", area(&both));
+        assert_eq!(shape(&both), ((4, 1, 13), 10), "{order:?}");
     }
     let a = [(0.0, 0.0), (20.0, 0.0), (20.0, 30.0), (8.0, 30.0), (0.0, 28.0)];
     let b = [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)];
@@ -624,11 +620,10 @@ fn a_wall_held_by_corners_alone_is_not_let_go() {
         )
         .unwrap();
         assert!(rel(area(&sewn), 1467.0) < 1e-9, "{drawn}: {}", area(&sewn));
-        assert_eq!(shape(&sewn), ((4, 1, 18), 15), "{drawn}");
+        assert_eq!(shape(&sewn), ((4, 2, 18), 15), "{drawn}");
         let (out, said) = back(&sewn, &[Vec3::new(0.0, 2.5, 15.0)]);
         assert!(rel(area(&out), 1492.0) < 1e-9, "{drawn}: {}", area(&out));
-        let [ExtendNote::BoundsLeftApart { why }] = said.as_slice() else { panic!("{drawn}: {said:?}") };
-        assert_ne!(*why, BoundsApart::HeldByACorner, "{drawn}");
+        assert_eq!(said, [ExtendNote::BoundsLeftApart { why: BoundsApart::LiesAlong }], "{drawn}");
     }
 }
 

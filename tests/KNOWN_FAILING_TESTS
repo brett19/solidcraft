@@ -7,6 +7,8 @@
 # (`gh run download <run> -R tangency-labs/solidcraft -n <artifact> -D <dir>/<artifact>` for junit
 # and junit-gpu-1..4), run `cargo xtask known-failing --junit <dir>`, then drop each FIXED line and
 # add each REGRESSION line with its cause, from the test's failure message.
+solidcraft-doc::midsurface::tests::a_sheets_bound_is_read_from_the_kind_of_each_face scx has no proved bound yet for a sheet of a free-form face, so Midsurface refuses a free-form wall by name
+solidcraft-engine::cmd::surface::edge_pick_tests::a_second_extension_saved_on_another_side_stays_there_with_its_warning the saved name numbers the sheet's edges as solidcore orders them (the left edge), and here that number is the bottom edge: the saved body is kept and said to differ, 7024.463 mm2 rebuilt for 6966.298. The one-time lookup of saved picks (#45119) finds the edge the step used
 solidcraft-engine::integration::sheet_3d_first::check_1_two_free_form_panels_build_and_part_along_their_curved_edge Convert refuses a body with no plane, cylinder or cone (#6748; step 56 of the sheet metal plan, #34174)
 solidcraft-engine::integration::sheet_3d_first::check_1_two_panels_curved_both_ways_build_and_part_along_their_curved_edge Convert refuses a body with no plane, cylinder or cone (#6748; step 56)
 solidcraft-engine::integration::sheet_3d_first::check_2_a_closed_tube_is_whole_with_a_warning_and_unfolds_once_slit Convert slits the closed tube by itself, 36,249.14 mm3 instead of 36,442.47 (#6748; step 56)
@@ -17,7 +19,10 @@ solidcraft-engine::integration::sheet_3d_first::check_6_a_flat_that_runs_over_it
 solidcraft-engine::integration::sheet_3d_first::check_7_the_masters_are_faces_and_edges_in_space the masters can not be read from the design (#6748; step 55)
 solidcraft-engine::integration::sheet_3d_first::check_8_every_part_builds_with_the_flat_failing the solid is folded from the flat, so it fails with it (#6748; step 59)
 solidcraft-engine::tests::fillet_fit_taper_closes_to_a_point fillet status 1001 on the taper fit (radius 16 closing to 0), as on C++
+solidcraft-engine::tests::split_face_past_a_sharp_corner_saved::a_split_face_saved_by_0_70_0_keeps_its_next_step_on_the_same_piece Offset Face outwards of a face round an island level with it raises the island too on scx (tangency-labs/scx#4801), 120,000 mm3 instead of 119,300; after that, the piece saved as `in` #1 by solidcore is not the one scx calls `in` (#42580)
 solidcraft-io::native_cad::tests::a_freecad_parts_colours_come_in_without_step the cadmpeg reader drops a FreeCAD file's colours, all 18 faces of a part and its two instances, and says nothing (#42580)
 solidcraft-kernel-solidcore::blend::corner_tests::a_round_ending_in_an_earlier_round_matches_both_together fillet status 1001 on the round that ends in the earlier one, as on C++
 solidcraft-kernel-solidcore::corner_g2::tests::a_long_setback_keeps_the_g2_patch_inside_the_box at set backs 11 to 15 the G2 corner patch bulges past the box, by 3.4e-6 (set back 13) to 1.28e-3 (set back 12), as on C++
 solidcraft-kernel-solidcore::corner_g2::tests::the_box_corner_g2_patch_is_a_closed_solid_curvature_continuous_to_its_neighbours the fitted G2 corner patch bulges 6.9e-6 past the box (top at z 20.0000069), as on C++
+solidcraft-kernel::surface_extend_ends_tests::an_edge_between_rounds_extends_to_a_plane_that_crosses_another_leg scx refuses to extend a straight edge that ends in a round on each side (tangency-labs/scx#4819: the arc beside it, carried on, never meets the moved edge), also without the other leg and already before this test came; right by hand is 766.137 mm2
+solidcraft-kernel::surface_extend_ends_tests::two_ends_side_by_side_at_an_inside_corner_extend_where_the_plane_crosses_a_third scx refuses two picked edges at once where one moves past the end of the edge beside it, which is on the other picked edge and moves too (its documented limit, refused by name); already before this test came; right by hand are 1540 and 1740 mm2

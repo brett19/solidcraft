@@ -30,6 +30,10 @@ const MAX_PICKS: usize = 10_000;
 
 pub use solidcraft_kernel_api::{FurtherSide, OtherThere, ShortSides, TrimKeep};
 
+#[path = "surface_trim_slots.rs"]
+mod slots;
+use slots::Crossed;
+
 /// `keep` picks something, with finite points, and not too many.
 fn check_keep(keep: &TrimKeep<'_>) -> Result<()> {
     let at = keep.points();
@@ -2297,13 +2301,41 @@ fn trimmed(
     // does not move, so it stands. One on several surfaces cut the other only where it reaches,
     // and was grown at every end already ([`reach`]).
     let (sheet_a, sheet_b) = if a_first { (b, ea.as_ref().map_or(a, |g| &g.body)) } else { (eb.as_ref().map_or(b, |g| &g.body), a) };
-    let (to_b, to_a) = (SplitTool::Face { body: b, face: 0 }, SplitTool::Face { body: a, face: 0 });
-    let (ta, tb, further_a) = match &ea {
-        Some(g) if one_a => every_short_side(a, g, &Target { one: one_b, tool: &to_b, sheet: sheet_a }, b, tb, None, sides, "first", read)?,
-        _ => (ta, tb, None),
+    let to_b = SplitTool::Face { body: b, face: 0 };
+    let again = |x: &Body, other: &Body, one: bool, keep: TrimKeep, name: &'static str, read: &mut Vec<UnprovedSide>| match meet(
+        x, other, one, keep, name, read,
+    )? {
+        Meet::Cut(cut) => Ok(*cut),
+        Meet::Ends => Ok(whole(x)),
+        Meet::Reaches | Meet::Short => Err(short_of(name)),
     };
+    // One that crossed the other as it is can still stop short of it between two of its ends.
+    let target = Target { one: one_b, tool: &to_b, sheet: sheet_a };
+    let (ta, tb, further_a, grown_a) = match &ea {
+        Some(g) if one_a => {
+            let (ta, tb, further) = every_short_side(a, g, &target, b, tb, None, sides, "first", read)?;
+            (ta, tb, further, None)
+        }
+        None if one_a => {
+            let trim = |grown: &Body, read: &mut Vec<UnprovedSide>| again(grown, b, one_b, keep_a, "first", read);
+            let crossed = Crossed { x: a, name: "first", trimmed: ta, cut: tb, other: b, target, trim: &trim, recut: None };
+            let done = crossed.close_slots(extend, sides, read)?;
+            (done.trimmed, done.cut, done.told, done.grown)
+        }
+        _ => (ta, tb, None, None),
+    };
+    // The second is trimmed against the first as that was grown.
+    let (a, sheet_b) = grown_a.as_ref().map_or((a, sheet_b), |g| (g, g));
+    let to_a = SplitTool::Face { body: a, face: 0 };
+    let target = Target { one: one_a, tool: &to_a, sheet: sheet_b };
     let (tb, ta, further_b) = match &eb {
-        Some(g) if one_b => every_short_side(b, g, &Target { one: one_a, tool: &to_a, sheet: sheet_b }, a, ta, None, sides_b, "second", read)?,
+        Some(g) if one_b => every_short_side(b, g, &target, a, ta, None, sides_b, "second", read)?,
+        None if one_b => {
+            let trim = |grown: &Body, read: &mut Vec<UnprovedSide>| again(grown, a, one_a, keep_b, "second", read);
+            let crossed = Crossed { x: b, name: "second", trimmed: tb, cut: ta, other: a, target, trim: &trim, recut: None };
+            let done = crossed.close_slots(second.extend, sides_b, read)?;
+            (done.trimmed, done.cut, done.told)
+        }
         _ => (tb, ta, None),
     };
     told.extend(further_a.into_iter().chain(further_b));
@@ -2356,7 +2388,28 @@ fn mutual_trim_faces(
     }
     let ta = acted(a, &on_a, ra, keep_a, extend, "first", unproved)?;
     let tb = acted(b, &on_b, rb, keep_b, second.extend, "second", unproved)?;
-    Ok((ta, tb, Vec::new()))
+    // Two that cross as they are: either can still stop short of the other between two of its ends.
+    let mut further = Vec::new();
+    let trim = |grown: &Body, unproved: &mut Vec<UnprovedSide>| cut_by(grown, &on_a, keep_a, false, "first", unproved);
+    let recut =
+        |grown: &Body, unproved: &mut Vec<UnprovedSide>| cut_by(b, &SplitTool::Face { body: grown, face: 0 }, keep_b, false, "second", unproved);
+    let target = Target { one: true, tool: &on_a, sheet: b };
+    let first = Crossed { x: a, name: "first", trimmed: ta, cut: tb, other: b, target, trim: &trim, recut: Some(&recut) };
+    let first = first.close_slots(extend, sides, unproved)?;
+    further.extend(first.told);
+    let was = a;
+    let a = first.grown.as_ref().unwrap_or(was);
+    let on_b = SplitTool::Face { body: a, face: 0 };
+    let trim = |grown: &Body, unproved: &mut Vec<UnprovedSide>| cut_by(grown, &on_b, keep_b, false, "second", unproved);
+    let recut = |grown: &Body, unproved: &mut Vec<UnprovedSide>| {
+        let cut = cut_by(a, &SplitTool::Face { body: grown, face: 0 }, keep_a, false, "first", unproved)?;
+        Ok(if std::ptr::eq(a, was) { cut } else { crate::record::after(cut, a, &crate::record::counts(&[was])) })
+    };
+    let target = Target { one: true, tool: &on_b, sheet: a };
+    let crossed = Crossed { x: b, name: "second", trimmed: first.cut, cut: first.trimmed, other: a, target, trim: &trim, recut: Some(&recut) };
+    let done = crossed.close_slots(second.extend, second.sides(sides), unproved)?;
+    further.extend(done.told);
+    Ok((done.cut, done.trimmed, further))
 }
 
 /// Tells the feature running on this thread that what was kept of `body` hangs on `sides`, each
@@ -4480,6 +4533,139 @@ mod tests {
         assert!((shared - 120.0).abs() < 1e-5, "{shared}");
     }
 
+    /// The open cone about the z axis from radius `r0` at z = 0 to `r1` at z = `h` (down for a
+    /// negative one).
+    fn cone(r0: f64, r1: f64, h: f64) -> Body {
+        let xz = Plane::new(Vec3::ZERO, Vec3::X, Vec3::Z).unwrap();
+        let line = Seg2::Line { a: Vec2::new(r0, 0.0), b: Vec2::new(r1, h) };
+        crate::revolve_sheet(&xz, &[vec![line]], Vec2::ZERO, Vec2::Y, 0.0, 2.0 * PI).unwrap()
+    }
+
+    /// The sheet on x = `x`, y from -`y` to `y`, z from `z0` to `z1`, drawn from its bottom corner
+    /// up, or (`down`) from its top corner down: the point inside a piece of it that says which
+    /// side the piece is on is another one then.
+    fn upright_sheet(x: f64, y: f64, z0: f64, z1: f64, down: bool) -> Body {
+        let plane = if down {
+            Plane::new(Vec3::new(x, y, z1), Vec3::Y * -1.0, Vec3::Z * -1.0).unwrap()
+        } else {
+            Plane::new(Vec3::new(x, -y, z0), Vec3::Y, Vec3::Z).unwrap()
+        };
+        rect(&plane, 0.0, 0.0, 2.0 * y, z1 - z0)
+    }
+
+    /// The part of a sheet on x = `x` inside a cone of radius `r` at the sheet's foot, `s` narrower
+    /// each mm up: its half width at the cone's radius q is √(q² - x²), and q falls from r to x at
+    /// the cut's top, so the area is ∫ 2√(q² - x²) dq / s = (r√(r² - x²) - x² arcosh(r/x)) / s.
+    fn inside_cone(r: f64, x: f64, s: f64) -> f64 {
+        let tip = if x > 0.0 { x * x * (r / x).det_acosh() } else { 0.0 };
+        (r * (r * r - x * x).sqrt() - tip) / s
+    }
+
+    /// A sheet that reaches past a cone's tip is cut by the cone as far as the tip and keeps the
+    /// part its point is on (#38589). Above the tip the side of the cone was turned round: a point
+    /// there kept the piece inside, and a sheet whose outer piece was judged at a point there was
+    /// left whole, or lost a face that lies there. The cone from radius 20 to 2 over 40 has its
+    /// tip at 20 / 0.45 = 44.44; the others reach theirs, end just short of it, or narrow downwards.
+    /// In the 45° one the point to keep, 1 from the axis and 1 above the tip, is as near the tip
+    /// as any point of the cone.
+    #[test]
+    fn a_sheet_past_a_cones_tip_keeps_the_part_its_point_is_on() {
+        // The cone (radii at the bottom and top, height), the sheet's x and its height range.
+        for (name, r0, r1, h, x, z0, z1) in [
+            ("past the tip", 20.0, 2.0, 40.0, 1.0, 0.0, 100.0),
+            ("from below the cone", 20.0, 2.0, 40.0, 1.0, -50.0, 100.0),
+            ("its tip in the sheet", 20.0, 0.0, 40.0, 0.0, 0.0, 100.0),
+            ("just short of its tip", 20.0, 0.01, 44.4, 1.0, 0.0, 100.0),
+            ("narrowing down", 20.0, 2.0, -40.0, 1.0, 0.0, 100.0),
+            ("45 degrees", 20.0, 2.0, 18.0, 1.0, 0.0, 50.0),
+            ("nearly a cylinder", 20.0, 19.9, 40.0, 1.0, 0.0, 16000.0),
+        ] {
+            let tool = cone(r0, r1, h);
+            let (up, s) = (h.signum(), (r0 - r1) / h.abs());
+            let tip = r0 / s;
+            let inner = inside_cone(r0 - s * z0, x, s);
+            let on_cone = TrimKeep::Side(Vec3::new(-(r0 + r1) / 2.0, 0.0, h / 2.0));
+            for down in [false, true] {
+                let (lo, hi) = if up > 0.0 { (z0, z1) } else { (-z1, -z0) };
+                let sheet = upright_sheet(x, 60.0, lo, hi, down);
+                let outer = 120.0 * (z1 - z0) - inner;
+                for (y, z, want) in [
+                    (0.0, tip - 0.5 * x / s, outer),
+                    (0.0, tip + 1.0, outer),
+                    (0.0, z1, outer),
+                    (30.0, z1, outer),
+                    (50.0, 0.0, outer),
+                    (0.0, 0.0, inner),
+                ] {
+                    let at = Vec3::new(x, y, up * z);
+                    // On the cut itself: the cone's tip in the sheet.
+                    if x + (z - tip).abs() < 1e-9 {
+                        continue;
+                    }
+                    let what = format!("{name}, down {down}, keeping {at:?}");
+                    let (cut, _) = mutual_trim(&sheet, &tool, TrimKeep::Side(at), on_cone, false).unwrap_or_else(|e| panic!("{what}: {e}"));
+                    assert!(rel(area(&cut), want) < 1e-6, "{what}: {} vs {want}", area(&cut));
+                    let cut = trim(&sheet, &SplitTool::Face { body: &tool, face: 0 }, at).unwrap_or_else(|e| panic!("{what}, one tool: {e}"));
+                    assert!(rel(area(&cut), want) < 1e-6, "{what}, one tool: {} vs {want}", area(&cut));
+                }
+            }
+        }
+    }
+
+    /// Next to the cases above, the cone from radius 20 to 2 over 40 (tip at 44.44). A sheet of
+    /// two faces, split at z = 60, keeps the face wholly past the tip with the rest outside. One
+    /// that ends at z = 40, below the top of the cut (42.22, where the cone's radius is 1), is cut
+    /// in two outside, its inner part that of the whole cut less the part above z = 40. One
+    /// wholly above the tip isn't reached; extended, its lower edge (y -5 to 5, z = 50) runs down
+    /// to the cone's cut, z = 44.44 - √(y² + 1) / 0.45: 55.556 + (5√26 + arsinh 5) / 0.45 more.
+    #[test]
+    fn a_sheet_split_past_a_cones_tip_short_of_it_or_above_it() {
+        let (tool, s) = (cone(20.0, 2.0, 40.0), 0.45);
+        let on_cone = TrimKeep::Side(Vec3::new(-11.0, 0.0, 20.0));
+        let side = |y: f64, z: f64| TrimKeep::Side(Vec3::new(1.0, y, z));
+        let above = Plane::new(Vec3::new(0.0, 0.0, 60.0), Vec3::X, Vec3::Y).unwrap();
+        for down in [false, true] {
+            let two = crate::split_faces(&upright_sheet(1.0, 40.0, 0.0, 100.0, down), &[0], &SplitTool::Plane(above)).unwrap();
+            assert_eq!(two.face_count(), 2);
+            for (keep, want) in [
+                (side(30.0, 10.0), 8000.0 - inside_cone(20.0, 1.0, s)),
+                (side(0.0, 90.0), 8000.0 - inside_cone(20.0, 1.0, s)),
+                (side(0.0, 10.0), inside_cone(20.0, 1.0, s)),
+            ] {
+                let (cut, _) = mutual_trim(&two, &tool, keep, on_cone, false).unwrap();
+                assert!(rel(area(&cut), want) < 1e-6, "two faces, down {down}: {} vs {want}", area(&cut));
+            }
+            let (cut, _) = mutual_trim(&upright_sheet(1.0, 60.0, -50.0, 40.0, down), &tool, side(50.0, 0.0), on_cone, false).unwrap();
+            let want = 120.0 * 90.0 - (inside_cone(42.5, 1.0, s) - inside_cone(2.0, 1.0, s));
+            assert!(rel(area(&cut), want) < 1e-6 && cut.face_count() == 2, "below the cut's top, down {down}: {} vs {want}", area(&cut));
+            let high = upright_sheet(1.0, 5.0, 50.0, 100.0, down);
+            let e = mutual_trim(&high, &tool, side(0.0, 90.0), on_cone, false).unwrap_err().to_string();
+            assert!(e.contains("does not reach the other one"), "{e}");
+            let (grown, _) = mutual_trim(&high, &tool, side(0.0, 90.0), on_cone, true).unwrap();
+            let want = 500.0 + 10.0 * (50.0 - 20.0 / s) + (5.0 * 26.0_f64.sqrt() + 5.0_f64.det_asinh()) / s;
+            assert!(rel(area(&grown), want) < 1e-6, "above the tip, down {down}: {} vs {want}", area(&grown));
+        }
+    }
+
+    /// Split Face names a piece by its side of the tool, and designs hold those names: the sheet
+    /// x = 1 cut by the cone from radius 20 to 2 over 40 (tip at 44.44) keeps the sides it has
+    /// had, `true` outside the tool, whichever corner it is drawn from.
+    /// Test change: solidcore named the outer piece as inside (`false`) when the sheet was drawn from its top
+    /// corner, as it judged the piece at a point past the tip. The piece holds (1, 50, 0), which lies
+    /// 50 from the axis where the cone's radius is 20, so outside is right, and every design saved on scx
+    /// has that name.
+    #[test]
+    fn split_pieces_past_a_cones_tip_keep_the_sides_designs_name_them_by() {
+        let tool = cone(20.0, 2.0, 40.0);
+        let tool = SplitTool::Face { body: &tool, face: 0 };
+        for down in [false, true] {
+            let split = crate::split_faces(&upright_sheet(1.0, 60.0, -50.0, 100.0, down), &[0], &tool).unwrap();
+            let at = |y: f64| split.face_at(Vec3::new(1.0, y, 0.0), 1e-6).unwrap();
+            let sides = crate::split_piece_sides(&split, &[at(0.0), at(50.0)], &tool).unwrap().sides;
+            assert_eq!((sides[0][0], sides[1][0]), (Some(false), Some(true)), "down {down}");
+        }
+    }
+
     /// Mutual Trim says why when the surface that ends inside can't be continued: the cone of
     /// matrix 9b against the wall, refused as stopping short (as before continuing was asked),
     /// with the reason it wasn't continued.
@@ -5254,23 +5440,27 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
-    /// A point whose side the tool does not give is refused with its place, not taken as behind it.
-    /// The nearest point of the cone to one on its axis past its apex is the apex, which has no
-    /// normal.
+    /// A point on a cone's axis past its tip, where no way out from the axis is its own, is outside the
+    /// cone as every other point past the tip is. The cone r = z + 1 cuts z = 1 along the circle of
+    /// radius 2: the square 10 by 10 keeps 100 - 4π of its area for the point (0, 0, -4), and 4π for
+    /// (0, 0, 2), on the axis inside.
+    /// Test change: this was `a_side_that_cant_be_read_is_refused_at_the_pick`, which had the point (0, 0, -4)
+    /// refused, as the tip it is nearest to has no normal. The cone ends at its tip (0, 0, -1), so the point is
+    /// outside it, and the part kept is the square less the disc, 100 - 4π = 87.4336.
     #[test]
-    fn a_side_that_cant_be_read_is_refused_at_the_pick() {
+    fn a_side_on_a_cones_axis_past_its_tip_is_the_outside() {
         let line = Seg2::Line { a: Vec2::new(1.0, 0.0), b: Vec2::new(3.0, 2.0) };
         let cone =
             crate::revolve_sheet(&Plane::new(Vec3::ZERO, Vec3::X, Vec3::Z).unwrap(), &[vec![line]], Vec2::ZERO, Vec2::new(0.0, 1.0), 0.0, 2.0 * PI)
                 .unwrap();
         let sheet = rect(&Plane { origin: Vec3::new(0.0, 0.0, 1.0), ..Plane::XY }, -5.0, -5.0, 5.0, 5.0);
-        // The cone, r = z + 1, cuts z = 1 along the circle of radius 2.
-        let e = match meet(&sheet, &cone, true, TrimKeep::Side(Vec3::new(0.0, 0.0, -4.0)), "first") {
-            Err(e) => e.to_string(),
-            Ok(Meet::Cut(kept)) => panic!("{} kept", area(&kept)),
-            Ok(_) => panic!("not cut"),
-        };
-        assert!(e.contains("(0, 0, -4) is on can't be told"), "{e}");
+        for (z, want) in [(-4.0, 100.0 - 4.0 * PI), (2.0, 4.0 * PI)] {
+            match meet(&sheet, &cone, true, TrimKeep::Side(Vec3::new(0.0, 0.0, z)), "first") {
+                Ok(Meet::Cut(kept)) => assert!(rel(area(&kept), want) < 1e-9, "{z}: {} vs {want}", area(&kept)),
+                Ok(_) => panic!("{z}: not cut"),
+                Err(e) => panic!("{z}: {e}"),
+            }
+        }
     }
 
     /// The side a face leaves a cut on is read along the face itself. The sheet on the x, z polyline

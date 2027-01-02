@@ -29,6 +29,7 @@ crates/doc/src/end_plate_mating_tests.rs::a_real_miss_of_the_mating_wall_is_no_w
 crates/doc/src/eval.rs::a_blend_without_tangent_propagation_says_which_smooth_continuations_it_left_sharp unknown how many pieces the rim is stored in follows where the sphere's seam crosses it
 crates/doc/src/eval.rs::a_chamfer_too_large_for_the_designs_kernel_keeps_the_size_it_names unknown the words are ours: "it builds at a distance of" for main's "the largest distance that fits is"
 crates/doc/src/eval.rs::a_held_group_needs_neither_a_record_nor_a_detached_parts_history unknown main reads two pieces from a topology that isn't a body's; scx takes over a body of one piece
+crates/doc/src/eval.rs::a_plain_ribs_confirmed_chamfer_size_keeps_its_refusal_words D168 past 2 mm the two chamfers meet in a ridge and build, with the volume by hand, where main refuses
 crates/doc/src/eval.rs::a_propagated_chain_past_a_smaller_round_builds_its_tight_corner D138+PF7558 the corner is a rolled ball's, 7909.053555 by the test's own integral, where main's patch leaves 7909.022098
 crates/doc/src/eval.rs::a_refusal_names_only_the_results_own_inputs_that_failed_the_check D11 the lifted-edge block failed solidcore's check (its edge 2 µm off its face, the file stating 1e-6 mm), and...
 crates/doc/src/eval.rs::a_two_distance_chamfer_whose_line_meets_the_boss_before_its_foot_builds D39+D99+PF4599+PF5783 it failed inside the blend (status 1001) before the port to scx and was then refused naming the scale of...
@@ -63,6 +64,7 @@ crates/doc/src/forms.rs::large_form_with_a_triangle_finishes unknown solidcore's
 crates/doc/src/kernel_stamp.rs::opened_on_another_route_it_says_what_differs D10 unstamped means built on solidcore (main's rule)
 crates/doc/src/midsurface.rs::a_faces_edges_are_read_loop_by_loop_in_the_bodys_order unknown main's reads the loops of solidcore's record; here they are the body's own
 crates/doc/src/midsurface.rs::a_held_bodys_loops_are_read_without_its_record unknown main's counts besides that solidcore's record of the body isn't read; there is none here
+crates/doc/src/midsurface.rs::a_rib_whose_joint_cannot_be_sewn_is_built_without_bridging_its_root_fillets unknown two sheets that share one corner and no edge are two shells here, one on main; the faces and the area are the same
 crates/doc/src/midsurface.rs::a_round_hole_through_a_drafted_wall_is_a_true_circle_on_its_sheet unknown a round edge is one edge here, two halves on main; the areas are the same
 crates/doc/src/midsurface.rs::a_sheets_bound_is_read_from_the_kind_of_each_face unknown main's names a held face as each kind of solidcore's surfaces; on scx the round about a circle is a torus, not a blend
 crates/doc/src/midsurface.rs::walls_meeting_at_a_slight_kink_keep_their_edges_and_say_so D109 main's kernel calls planes within 0.5 degrees one plane and leaves each sheet its own edge; they meet in a line near where they touch, and both sheets end on it
@@ -701,6 +703,7 @@ crates/kernel/src/step_in/tests.rs::text_past_the_limit_of_an_import_is_left_out
 crates/kernel/src/step_in/tests.rs::the_next_shape_of_a_mapped_part_comes_in_where_it_is_mapped unknown scx lists a part's exact bodies before its meshes
 crates/kernel/src/step_out.rs::whole_spheres_are_written_bounded_by_a_pole_and_read_back PF9170 a ball with a hole across its seam is written with its rims and one pole, not the seam's pieces; it reads back the same
 crates/kernel/src/surface_bounds_sewn_tests.rs::a_seam_sewn_back_in_part_is_refused_however_the_walls_are_drawn unknown main's kernel sews two of three sides on one line, which two being up to the drawing; scx sews all three, so one reason is given in all 64 drawings, and every area and refusal is as main's
+crates/kernel/src/surface_bounds_sewn_tests.rs::a_wall_held_by_corners_alone_is_not_let_go unknown three walls on one axis share one edge here (scx's ruling), where main sews two and holds the third by its corners, so each wall goes back sewn
 crates/kernel/src/surface_calls_tests.rs::a_patch_on_edges_is_refused_for_bad_values unknown main also asks a kernel that has no patch with choices; there is no such call here
 crates/kernel/src/surface_calls_tests.rs::patches unknown main's call gives the patch alone; ours gives the sheet with its hole closed and the feature takes the patch out of it, as the test does now
 crates/kernel/src/surface_extend_first_crossing_tests.rs::a_tangent_extension_of_two_trimmed_ends_runs_each_off_flat unknown scx's ruling: the end face itself grows, with no seam at the old edge; main sews a flat strip on
@@ -716,8 +719,10 @@ crates/kernel/src/surface_offset.rs::joined_on_the_z_axis unknown main joins the
 crates/kernel/src/surface_offset.rs::same unknown main compares the joined and apart offsets' solidcore records; the port compares faces, edges, shells, area and box
 crates/kernel/src/surface_offset.rs::the_offset_sheet_of_a_c1_joined_loft_offsets_and_thickens_again unknown the second offset lies within the kernel's tolerance, 0.00001 mm, of its distance, not within 0.000001
 crates/kernel/src/surface_offset.rs::walls_that_lean_together_cross_once_moved_past_the_middle unknown scx's check compares the faces themselves, so it finds the two faces main's finds no edge through
+crates/kernel/src/surface_trim.rs::a_side_on_a_cones_axis_past_its_tip_is_the_outside unknown a point past a cone's tip is outside the cone (main's #38803), so the part is kept, 100 - 4 pi, and no longer refused
 crates/kernel/src/surface_trim.rs::an_unmeasurable_keep_pick_refuses_the_trim unknown scx's distance gives no reason of its own, so the port says there is no face there
 crates/kernel/src/surface_trim.rs::many_picks_take_the_faces_they_lie_on unknown a pick that is no number refuses the call, where main leaves that one pick without a face
+crates/kernel/src/surface_trim.rs::split_pieces_past_a_cones_tip_keep_the_sides_designs_name_them_by unknown solidcore named the outer piece as inside when drawn from the top; scx has always named it as outside, which it is
 crates/kernel/src/surfaces.rs::a_closed_sheet_that_records_its_inside_grows_outward D249 such faces can be turned over since scx 0.8.0
 crates/kernel/src/surfaces.rs::a_stitch_across_too_wide_a_gap_says_so_and_what_helps unknown scx draws the upright sheet to the seam, so the strip across the gap belongs to it
 crates/kernel/src/surfaces.rs::a_tube_with_a_lid_too_far_below_it_is_refused_without_a_wrong_size unknown main refuses from 0.3 mm on (four times the gap round a closed seam); here the gap itself is judged, so 0.45 mm is sewn

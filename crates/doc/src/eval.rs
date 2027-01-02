@@ -18166,18 +18166,24 @@ mod largest_fit_tests {
         assert_eq!(refused, stopped);
     }
 
-    /// #42547: the two top chamfers of a 4 mm wide rib meet at 2 mm;
-    /// the next larger size crosses them. Keep this already correct note word for
-    /// word while confirming through the command route, and build its named size.
+    /// #42547: the two top chamfers of a 4 mm wide rib meet at 2 mm. The size a refusal names builds.
+    ///
+    /// Test change: on main the next larger size is refused, and the note names 2 mm. Here the two planes
+    /// then meet in a ridge below the old top (behaviour decision 168), so any size above 2 builds too: of
+    /// the end, 4 wide and 20 high, a distance `d` leaves `84 - 4 d`, all 40 long.
     #[test]
     fn a_plain_ribs_confirmed_chamfer_size_keeps_its_refusal_words() {
         let body = kernel::box_solid(Vec3::ZERO, Vec3::new(40.0, 4.0, 20.0)).unwrap();
         let edges = [Vec3::new(20.0, 0.0, 20.0), Vec3::new(20.0, 4.0, 20.0)];
         let why = "the chamfer is larger than the faces beside its edges allow; the largest distance that fits is 2 mm";
         let refused = with_largest_fit(why.into(), "distance", || kernel::chamfer_max_why(&body, &edges, 3.0, Some(2.0)));
-        assert_eq!(refused, kernel::KernelError::TooLarge(why.into()));
         let named = kernel::named_fit(&refused.to_string()).unwrap();
-        kernel::chamfer_carrying_face(&body, &edges, named).unwrap();
+        assert!((2.0..3.0).contains(&named), "{refused}");
+        for d in [2.0, named, 3.0] {
+            let built = kernel::chamfer_carrying_face(&body, &edges, d).unwrap();
+            let volume = kernel::measure(&built).unwrap().volume;
+            assert!((volume - 40.0 * (84.0 - 4.0 * d)).abs() < 1e-6, "{d}: {volume}");
+        }
     }
 
     /// A refusal naming 0 mm as the largest radius that fits names no size at all: the clause is

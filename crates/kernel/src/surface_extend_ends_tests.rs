@@ -613,6 +613,32 @@ fn two_ends_side_by_side_at_an_inside_corner_extend_where_the_plane_crosses_a_th
     assert_flat_area(&extended(&s, &picks, ExtendLimit::UpTo(&plane_at([52.0, 0.0], [1.0, 0.0]))).unwrap(), 1740.0);
 }
 
+/// The same stair up to the planes x = 41, 42 and 49: 1,400 and 10 (x - 40) + 10 (x - 30), or refused. The
+/// second end moves on over the first one's corner at x = 40, and was left 0.0006 short of it, 20 and more
+/// mm² too little.
+#[test]
+fn two_ends_side_by_side_at_an_inside_corner_are_never_left_short_of_the_plane() {
+    let s = outline(&[
+        [0.0, 0.0],
+        [50.0, 0.0],
+        [50.0, 10.0],
+        [20.0, 10.0],
+        [20.0, 20.0],
+        [40.0, 20.0],
+        [40.0, 30.0],
+        [30.0, 30.0],
+        [30.0, 40.0],
+        [0.0, 40.0],
+    ]);
+    let picks = [Vec3::new(40.0, 25.0, 0.0), Vec3::new(30.0, 35.0, 0.0)];
+    for x in [41.0, 42.0, 49.0] {
+        match extended(&s, &picks, ExtendLimit::UpTo(&plane_at([x, 0.0], [1.0, 0.0]))) {
+            Ok(b) => assert_flat_area(&b, 1400.0 + 20.0 * x - 700.0),
+            Err(e) => assert!(matches!(e, crate::KernelError::Invalid(_)), "{x}: {e:?}"),
+        }
+    }
+}
+
 /// Between rounds a target that crosses the picked edge is refused, as what lies past it would go: 40 × 20,
 /// its lower corners rounded at 4, the edge y = 0 from 4 to 36 up to y = (x − 20)/16, which cuts back half of
 /// the 32 and a piece of the round beyond x = 36.

@@ -253,10 +253,13 @@ pub struct FacingCylinders {
     pub apart: f64,
 }
 
-/// The round wall between cylinders `a` and `b`; `None` where they make none.
+/// The round wall between cylinders `a` and `b`; `None` where they make none. Axes further apart than
+/// the zone, which `near` may still take for one on a large part, are [`facing_cylinders_within`]'s: it
+/// says how far apart they are.
 pub fn facing_cylinders(a: &CylinderFace, b: &CylinderFace, near: &Near) -> Result<Option<FacingCylinders>> {
+    let one_axis = |axis| (p3(a.axis_point) - p3(b.axis_point)).cross(axis).length() <= Resolution::DEFAULT.zone().mm();
     Ok(match bq::facing_cylinders(&a.x(), &b.x(), near)? {
-        bq::Facing::Pair(f) => Some(FacingCylinders {
+        bq::Facing::Pair(f) if one_axis(f.axis) => Some(FacingCylinders {
             thickness: f.thickness.mm(),
             mid_radius: f.mid_radius.mm(),
             axis_point: ap(f.axis_point),
