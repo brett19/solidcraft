@@ -82,7 +82,7 @@ fn a_chamfer_0_78_0_made_wrong_on_a_round_and_refused_now_opens_as_saved() {
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(failed(&s), [""; 0], "{:?}", s.model.results);
     full_check_clean(&s);
-    let (size, edge, centre) = (4.3221, [0.0, 34.008_394_695_748_954], [3.742_979_447_854_54, 30.990_651_250_962_55]);
+    let (size, edge, centre) = (4.3221, [0.0_f64, 34.008_394_695_748_954], [3.742_979_447_854_54_f64, 30.990_651_250_962_55]);
     let (out, up) = (edge[0] - centre[0], edge[1] - centre[1]);
     let r = (out * out + up * up).sqrt();
     let turn = size / r;
