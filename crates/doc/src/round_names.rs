@@ -104,7 +104,7 @@ impl Stored<'_> {
                         None => naming::locate_one(now, Some(&b.name), self.name).ok(),
                     };
                     let still = hit.is_some_and(|hit| hit.body == at && measured(hit.face).is_some_and(|m| saved.alike(m)));
-                    (still || self.same_corner(b, body, ruled)).then(|| self.name.to_owned())
+                    self.same_corner(b, body, ruled).or_else(|| still.then(|| self.name.to_owned()))
                 }
             });
         }
@@ -115,25 +115,33 @@ impl Stored<'_> {
         }
     }
 
-    /// Whether the name is that of a round corner of one of the steps `ruled`, each of the bodies `was`
-    /// and `now` has one face of that name, and the two have the same three corner points: the end of
-    /// the edge the strips hang off, and the strips' far ends beside it. A strip of another width or
-    /// angle, or off other edges, has them elsewhere. Only the way the corner leans between them can
-    /// then differ.
-    fn same_corner(self, was: &ModelBody, now: &ModelBody, ruled: &BTreeSet<u64>) -> bool {
-        let of_ruled = FaceName::parse(self.name).is_ok_and(|n| {
-            matches!(&n.base, Base::Blend { feature, .. } if ruled.contains(&feature.0)) && matches!(n.suffixes.as_slice(), [Suffix::Piece(_)])
-        });
-        if !of_ruled {
-            return false;
-        }
-        let face = |b: &ModelBody| {
-            let names = naming::face_names(b);
-            let mut named = names.iter().enumerate().filter(|(_, n)| *n == self.name).map(|(face, _)| face);
-            named.next().filter(|_| named.next().is_none())
+    /// What the round corner of one of the steps `ruled` that `was` has by this name is called in `now`:
+    /// the one corner of that step there with the same three corner points, the end of the edge the
+    /// strips hang off and the strips' far ends beside it. A strip of another width or angle, or off
+    /// other edges, has them elsewhere. Only the way the corner leans between them can then differ.
+    /// Its name can be another: it is that of one of its two edges, told apart by the other, and
+    /// solidcore, which saved it, could take them the other way round. That name can be a strip's now,
+    /// so the name alone does not tell.
+    fn same_corner(self, was: &ModelBody, now: &ModelBody, ruled: &BTreeSet<u64>) -> Option<String> {
+        // The step whose corner, or strip between two others, `name` may be.
+        let corner_of = |name: &str| {
+            let n = FaceName::parse(name).ok()?;
+            match (&n.base, n.suffixes.as_slice()) {
+                (Base::Blend { feature, .. }, [Suffix::Piece(_)]) => Some(feature.0),
+                _ => None,
+            }
         };
-        let (Some(saved), Some(built)) = (face(was), face(now)) else { return false };
-        was.body.face_corners_match(saved, &now.body, built, REFIT_TOL) == Some(3)
+        let maker = corner_of(self.name).filter(|maker| ruled.contains(maker))?;
+        let names = naming::face_names(was);
+        let mut named = names.iter().enumerate().filter(|(_, n)| *n == self.name).map(|(face, _)| face);
+        let saved = named.next().filter(|_| named.next().is_none())?;
+        let names = naming::face_names(now);
+        let mut same = names
+            .iter()
+            .enumerate()
+            .filter(|(built, n)| corner_of(n) == Some(maker) && was.body.face_corners_match(saved, &now.body, *built, REFIT_TOL) == Some(3));
+        let (_, name) = same.next().filter(|_| same.next().is_none())?;
+        Some(name.clone())
     }
 
     /// The faces of `was` with this very name, one at most of each body, or else the one the name

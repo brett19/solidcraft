@@ -228,7 +228,6 @@ crates/engine/src/cmd/surface.rs::a_certified_spline_shell_saved_by_0_69_0_opens
 crates/engine/src/cmd/surface.rs::a_fillet_that_lost_stitched_sheets_in_0_70_is_kept_as_saved_and_refused_when_rebuilt D116 one edge joins the three sheets, and the refusal says so
 crates/engine/src/cmd/surface.rs::a_g1_patch_on_a_square_rim_saved_by_0_67_0_says_it_came_out_differently unknown scx makes the lid 0.67.0 made; no area is the right one
 crates/engine/src/cmd/surface.rs::a_large_patch_saved_by_0_64_0_is_made_again_and_thickens D97 a vertex splits the trimmed edge: the same sheet, opened as rebuilt
-crates/engine/src/cmd/surface.rs::a_ruled_strip_saved_without_a_side_faces_as_it_did D231 our own test: main saves the side also when picks move along the same edges
 crates/engine/src/cmd/surface.rs::a_ruled_strip_that_loses_an_edge_keeps_its_side D231 our own test: main saves the side as a point on an edge that stays, not as its place in the list
 crates/engine/src/cmd/surface.rs::a_ruled_strip_wider_than_its_edge_bends_says_so D228 main builds the folded strips and warns; scx refuses a strip that isn't the asked width all along
 crates/engine/src/cmd/surface.rs::a_square_lofts_to_a_round_edge_the_same_however_it_is_drawn D217 the loft is through the square's own sides, so its corners are exact and nothing...
@@ -507,9 +506,6 @@ crates/engine/tests/unit/split_face_tests.rs::a_canopy_split_by_a_closed_3d_spli
 crates/engine/tests/unit/split_face_tests.rs::a_split_face_on_a_moved_part_saved_by_0_62_0_opens_as_rebuilt D97 the split line runs elsewhere across a flat top: the same solid, opened as rebuilt
 crates/exchange/tests/contract.rs::the_record_comes_when_asked_numbered_as_the_body D69 the record was scx's text record, read back as a body and compared corner by corner
 crates/exchange/tests/topology.rs::free_form_faces_are_nurbs_patches_their_mesh_lies_on unknown the two outlines are B-splines in the record
-crates/feature-contact/src/curved/tests.rs::a_cone_holds_its_apex_wherever_its_rims_arcs_meet unknown main's rim is two arcs that meet at the angle; here it is the whole circle from it
-crates/feature-contact/src/curved/tests.rs::a_surface_past_the_end_of_its_face_is_off_it unknown main asks its trim whether it holds each point; here the kernel gives the point's distance from the face
-crates/feature-contact/src/curved/tests.rs::clear unknown the parts are bodies here, as the kernel compares them; the gaps are main's
 crates/feature-contact/src/curves/tests.rs::a_spline_nose_whose_section_is_traced_in_short_pieces_is_read_from_its_caps_in_a_set_amount_of_work unknown scx cuts the wall's own curve, seven segments, not many short traced ones
 crates/feature-drawing/src/round_axes_tests.rs::* unknown main built these bodies as solidcore records by hand
 crates/feature-fabrication/src/machinability_tests.rs::a_held_body_that_answers_nothing_is_refused unknown no kernel gives a record here; the refusal is the hand-over's own, in place of `Failed` for the record

@@ -1407,8 +1407,7 @@ fn what_the_records_leave_out_by_the_step_route() {
     let old = built(&old.unwrap());
     assert!(round.iter().all(|b| b.0) && old.iter().all(|b| !b.0), "the elliptical cone is not read as the round one: {old:?} vs {round:?}");
     let (_, warnings) = by_records(&ir);
-    // scx's reader refuses the face by its surface's kind ("is a elliptical cone, which is not read").
-    assert!(warnings.iter().any(|w| w.contains("elliptical cone, which is not read")), "{warnings:?}");
+    assert!(warnings.iter().any(|w| w.contains("left out") && w.contains("is an elliptical cone, which is not supported yet")), "{warnings:?}");
 }
 
 /// A component whose placement mirrors is left out with the reason, and the part's other

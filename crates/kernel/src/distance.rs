@@ -25,9 +25,7 @@ use crate::body::{Body, PointClass};
 use crate::{KernelError, Result, guard};
 pub use solidcraft_kernel_api::{BodyGap, Penetration};
 
-mod gap;
 mod paths;
-pub use gap::{Gap, Interiors, boundary_gap, faces_contact};
 pub use paths::{path_closest, path_point_closest, paths_closest};
 
 /// Work for one scx query.

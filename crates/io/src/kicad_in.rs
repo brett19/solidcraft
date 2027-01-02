@@ -17,7 +17,7 @@ use solidcraft_math::det::DetMath;
 use solidcraft_math::rigid::Rigid2;
 use solidcraft_math::wide_ring::wide_ring;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use solidcraft_doc::Mat;
@@ -3427,9 +3427,12 @@ fn regions_from_loops_noted(loops: Vec<Loop2>, drills: Option<&[KicadDrill]>, no
         // The regions a drill took away whole.
         let mut gone: HashSet<usize> = HashSet::new();
         let mut done: HashSet<[i64; 5]> = HashSet::new();
-        for drill in first.into_iter().chain(rest) {
+        // A drill the kernel can't cut, such as one that only touches an edge, is tried once more
+        // after the others: the opening that breaks the thin wall there is cut by then.
+        let mut to_cut: VecDeque<(&KicadDrill, bool)> = first.into_iter().chain(rest).map(|drill| (drill, true)).collect();
+        while let Some((drill, again)) = to_cut.pop_front() {
             // A second drill just like one already cut has nothing left to cut.
-            if drill_key(drill).is_some_and(|key| !done.insert(key)) {
+            if again && drill_key(drill).is_some_and(|key| !done.insert(key)) {
                 continue;
             }
             let center = Vec2::new(drill.center[0], drill.center[1]);
@@ -3494,7 +3497,9 @@ fn regions_from_loops_noted(loops: Vec<Loop2>, drills: Option<&[KicadDrill]>, no
             if targets.len() > 1 && !regions.get(i).is_some_and(|(_, region)| leaves(region)) {
                 targets.truncate(1);
             }
-            for target in targets {
+            for (n, target) in targets.into_iter().enumerate() {
+                // Once it has cut a region it is not taken up again.
+                let again = again && n == 0;
                 let other = target != i;
                 let is_inner = |at: usize| inner.get(at).is_some_and(|inner| *inner);
                 // The pieces of one board share the opening that cut them apart.
@@ -3521,6 +3526,10 @@ fn regions_from_loops_noted(loops: Vec<Loop2>, drills: Option<&[KicadDrill]>, no
                     }
                     // The notch would leave more than one piece: the exact cut keeps them all.
                     cut = match cut_at_cutouts(region, boxes, &hole, center, reach, true) {
+                        CutoutCut::Failed if again => {
+                            to_cut.push_back((drill, false));
+                            break;
+                        }
                         CutoutCut::Failed => {
                             notes.push(format!(
                                 "the drill at ({:.3}, {:.3}) mm reaches the board's edge but could not be cut as a half-hole: it is {}",
@@ -3571,6 +3580,10 @@ fn regions_from_loops_noted(loops: Vec<Loop2>, drills: Option<&[KicadDrill]>, no
                                 (frames[target], areas[target]) = (loop_frame(&region.outer), None);
                                 continue;
                             }
+                        }
+                        if again {
+                            to_cut.push_back((drill, false));
+                            break;
                         }
                         let keep = !other && !in_cutout && !off_edge;
                         notes.push(format!(

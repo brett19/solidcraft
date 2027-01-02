@@ -170,3 +170,15 @@ fn an_offset_between_crossing_ribs_stays_on_its_sheet_when_they_grow() {
         check(&mut fresh, &[("Off", made)], &format!("made now, ribs {h} high"));
     }
 }
+
+/// The same design edited right after opening, before this build has made it again: the rib at x = 45
+/// moves 3.5 nearer. Its plate's sheets are numbered in another order than they were saved in, and the
+/// Offset stays on the one picked, cut shorter: `39 x 30` from x = 0.
+#[test]
+fn an_offset_stays_on_its_sheet_when_a_rib_moves_right_after_opening() {
+    let mut s = opened("midsurface-crossing-ribs-offset-0.70.0.sc");
+    let rib = s.doc.features[1].id;
+    run(&mut s, "timeline.edit", json!({"feature": rib, "set": {"corner": [40.0, 0.0, 4.0]}}));
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
+    check(&mut s, &[("Off", [39.0 * 30.0, 19.5, 15.0, 7.0])], "the rib moved");
+}

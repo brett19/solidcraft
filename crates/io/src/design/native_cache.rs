@@ -940,8 +940,7 @@ impl Encoded {
             data.extend_from_slice(bytes);
         }
         let payload = repeats::pack(&data);
-        let kernel =
-            solidcraft_kernel::persistent_cache_backend().ok_or_else(|| invalid("model cache disabled after an explicit kernel override"))?;
+        let kernel = solidcraft_kernel::persistent_cache_kernel().ok_or_else(|| invalid("model cache disabled after an explicit kernel override"))?;
         let manifest = serde_json::to_vec(&Manifest {
             app: env!("CARGO_PKG_VERSION"),
             bodies: table,
@@ -956,7 +955,7 @@ impl Encoded {
                 evaluation()
             },
             format: &model_format(records, true),
-            kernel,
+            kernel: &kernel,
             model: records,
             payload: digest(&payload),
             producer: PRODUCER,
@@ -1088,9 +1087,9 @@ const SAVED_BEFORE_SCX: &str = "solidcore";
 /// shown as saved while scx rebuilds the design, which then says what came out differently
 /// (scx PF5137).
 fn standing(manifest: &Value, document: &[u8]) -> Option<CacheStanding> {
-    let kernel = solidcraft_kernel::persistent_cache_backend()?;
+    let kernel = solidcraft_kernel::persistent_cache_kernel()?;
     let is = |key: &str, value: &str| manifest.get(key).and_then(Value::as_str) == Some(value);
-    let own = is("kernel", kernel);
+    let own = is("kernel", &kernel);
     let before_scx = kernel == "scx" && is("kernel", SAVED_BEFORE_SCX);
     // As [`read_bodies`] tells them apart: only a packed payload has a length to unpack to.
     let packed = manifest.get("unpacked").is_some_and(|n| !n.is_null());
@@ -1272,7 +1271,7 @@ thread_local! {
 /// [`solidcraft_kernel::ImportStore`]): the model cache's key, but the document. `None` when this
 /// build trusts no cache (its source could not be hashed) or its kernel keeps none.
 pub fn import_store_identity() -> Option<String> {
-    let kernel = solidcraft_kernel::persistent_cache_backend()?;
+    let kernel = solidcraft_kernel::persistent_cache_kernel()?;
     if !this_build_trusted() {
         return None;
     }

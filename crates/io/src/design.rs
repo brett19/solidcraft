@@ -2467,14 +2467,7 @@ fn resolve_import_blobs<R: Read + Seek>(
     let step_name = step_name.ok_or_else(|| invalid("missing `step_blob` reference"))?;
     match mode {
         BlobReadMode::Full => {
-            // Charge every reference against the resolved budget, even when its text is shared.
-            let bytes = read_inflated_blob(reader, step_name, "step")?;
-            if let Some(text) = records_parts.steps.get(step_name) {
-                *step = Arc::clone(text);
-            } else {
-                *step = std::str::from_utf8(bytes).map_err(invalid)?.into();
-                records_parts.steps.insert(step_name.to_owned(), Arc::clone(step));
-            }
+            *step = records_parts.step_named(reader, step_name)?;
         }
         BlobReadMode::WrittenStructureOnly => {
             reader.check_blob_named(step_name, "step")?;
@@ -2511,6 +2504,18 @@ fn resolve_mesh_blob<R: Read + Seek>(reader: &mut PackageReader<R>, mesh: &mut M
 impl RecordsParts {
     fn new(newer: bool, limit: usize) -> Self {
         Self { steps: BTreeMap::new(), read: BTreeMap::new(), bodies: 0, limit, newer }
+    }
+
+    /// The text of the STEP part `name`, shared by every import that names it.
+    fn step_named<R: Read + Seek>(&mut self, reader: &mut PackageReader<R>, name: &str) -> Result<Arc<str>> {
+        // Charge every reference against the resolved budget, even when its text is shared.
+        let bytes = read_inflated_blob(reader, name, "step")?;
+        if let Some(text) = self.steps.get(name) {
+            return Ok(Arc::clone(text));
+        }
+        let text: Arc<str> = std::str::from_utf8(bytes).map_err(invalid)?.into();
+        self.steps.insert(name.to_owned(), Arc::clone(&text));
+        Ok(text)
     }
 
     /// The records of the part named `name`.
@@ -2905,7 +2910,7 @@ fn read_known_document<R: Read + Seek>(
 fn read_imports<R: Read + Seek>(refs: &ContainerRefs, reader: &mut PackageReader<R>, records: &mut RecordsParts) -> BTreeMap<usize, ImportPart> {
     let mut one = |of: &FeatureBlobRefs| -> Result<ImportPart> {
         if let Some(name) = &of.step_blob {
-            let step = std::str::from_utf8(read_inflated_blob(reader, name, "step")?).map_err(invalid)?.into();
+            let step = records.step_named(reader, name)?;
             let records = match &of.records_blob {
                 BlobField::Present(Some(name)) => Some(solidcraft_kernel::SharedRecords::from(records.get_named(reader, name)?)),
                 _ => None,

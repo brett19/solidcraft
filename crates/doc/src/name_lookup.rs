@@ -4316,6 +4316,19 @@ fn walls_beside(b: &ModelBody, face: usize, (walls, now): (&[String], &[Vec3])) 
     walls.iter().all(|w| !w.is_empty()).then(|| (*walls).clone())
 }
 
+/// Whether every wall of a Midsurface is in the plane it was in: `saved` and `now` are the points on
+/// them, two of each a sheet. Then the pieces of a sheet that other walls part are where they were.
+fn walls_stand(saved: &[Vec3], now: &[Vec3], tol: f64) -> bool {
+    saved.len() == now.len()
+        && saved.as_chunks::<2>().0.iter().zip(now.as_chunks::<2>().0).all(|([a, c], [a_now, c_now])| {
+            // Each wall by its own plane, square to the way through the two.
+            let still = |was: &Vec3, is: &Vec3| {
+                above(&OutwardPlane { point: (*was).into(), outward: (*a - *c).into() }, *is).is_some_and(|moved| moved.abs() <= tol)
+            };
+            still(a, a_now) && still(c, c_now)
+        })
+}
+
 /// The sheet of a Midsurface picked as `name` at `p`, by the two walls it was between then
 /// ([`crate::SheetWalls`]): the one between them now, wherever they went and whatever its number.
 /// `walls` are the names of the Midsurface's walls, `saved` the points on them it was made with, and
@@ -4349,14 +4362,7 @@ pub(crate) fn midsurface_sheet_between(
             let across = |f: &usize| sheet_plane(b, *f).is_some_and(|on| is_across(b, *f, &on, p));
             let mut reached = several.iter().copied().filter(across);
             let reached = reached.next().filter(|_| reached.next().is_none());
-            let unmoved = saved.len() == now.len()
-                && saved.as_chunks::<2>().0.iter().zip(now.as_chunks::<2>().0).all(|([a, c], [a_now, c_now])| {
-                    // Each wall by its own plane, square to the way through the two.
-                    let still = |was: &Vec3, is: &Vec3| {
-                        above(&OutwardPlane { point: (*was).into(), outward: (*a - *c).into() }, *is).is_some_and(|moved| moved.abs() <= tol)
-                    };
-                    still(a, a_now) && still(c, c_now)
-                });
+            let unmoved = walls_stand(saved, now, tol);
             match (numbered, reached) {
                 (_, Some(reached)) if unmoved => (reached, false),
                 (Some(numbered), reached) => (numbered, reached != Some(numbered)),
@@ -4380,7 +4386,8 @@ pub(crate) fn midsurface_sheet_between(
 /// went to with its walls. So have the parts of a plate parted by a rib, which have a wall in common
 /// (`walls` are the names of the two walls of each sheet): there the rib may have moved past the
 /// point, so the number stands when it is of one of the parts, and the boolean says that the point
-/// went to another.
+/// went to another. While every wall is where it was, the parts are too, and it is the one the point is on:
+/// solidcore numbered the sheets of a design it saved in another order than scx.
 ///
 /// The number stands as well where its sheet still holds `p`: the sheet may have been picked after
 /// an edit had moved the walls. Where the walls are another sheet's, that and a parallel sheet of the
@@ -4449,7 +4456,7 @@ pub(crate) fn midsurface_sheet_by_walls(
     };
     let (face, doubtful) = match (own, found.as_slice(), first, second) {
         (Some((own, false, i)), _, Some((face, _, k)), None) => {
-            if parted(*i, *k) {
+            if parted(*i, *k) && !walls_stand(saved, now, tol) {
                 (own, true)
             } else {
                 (face, false)
