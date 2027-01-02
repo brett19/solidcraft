@@ -6728,11 +6728,16 @@ fn chamfers_beside_a_leaning_flat_that_ran_past_its_end_have_their_size() {
 
 /// #41907: two parts whose flat leans more, of which 0.74.0 left only the strip the chamfer cuts off (70.4445 and
 /// 65.8205), with no message. Each is right or refused, never the strip.
+///
+/// Test change (decision 99): a chamfer's size is measured along each face from the edge, in the plane square to
+/// the edge, not to where a ball touches both faces, as main measures it. Worked out by hand, apart from the
+/// kernel, by adding up over those planes what lies between the edge, the two ends and the round side: the
+/// strips are 75.78877 and 69.86524, so that 8088.55298 is left of 8164.34175 and 8114.04135 of 8183.90659.
 #[test]
 fn chamfers_beside_a_flat_that_leans_more_never_leave_the_strip() {
     for (height, base, axis, z, size, want) in [
-        (31.174, [-5.382_132_512, -6.504_070_617, 0.0], [-0.637_529_284, -0.770_426_123, 0.179_193], 11.534_38, 2.2975, 8_093.897_264),
-        (28.897, [-7.183_924_697, -6.051_135_195, 0.0], [-0.764_831_754, -0.644_230_074, 0.163_161], 10.691_89, 2.4179, 8_118.086_111),
+        (31.174, [-5.382_132_512, -6.504_070_617, 0.0], [-0.637_529_284, -0.770_426_123, 0.179_193], 11.534_38, 2.2975, 8_088.552_975),
+        (28.897, [-7.183_924_697, -6.051_135_195, 0.0], [-0.764_831_754, -0.644_230_074, 0.163_161], 10.691_89, 2.4179, 8_114.041_351),
     ] {
         let mut s = Session::default();
         run(
