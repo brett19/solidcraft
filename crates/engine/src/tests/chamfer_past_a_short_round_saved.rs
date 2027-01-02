@@ -56,13 +56,17 @@ fn a_chamfer_0_78_0_made_too_deep_past_a_short_round_gets_its_size() {
 
 /// #45289: `chamfer-in-a-corner-on-a-round-0.78.0.sc`, saved by SolidCraft 0.78.0, has a chamfer of
 /// 4.3221 in the corner between a wall and a round of radius 4.808 that a flat side follows, and a
-/// hole of radius 2 after it. 0.78.0 filled 2014.887 where the chamfer has 206.589. No offsets
-/// hold it, and it is refused now.
+/// hole of radius 2 after it. 0.78.0 filled 2014.887.
 ///
 /// The design opens as saved and the note says so, and a further hole goes into the body as saved. After
-/// Undo of both the chamfer says why it isn't built, and the part is the one without it, with
-/// the first hole still there: the block less the outline (its polygon and the arc's segment, 59.92
-/// degrees) and the hole.
+/// Undo of both the chamfer is built at its size, with the first hole still there: the block less the
+/// outline (its polygon and the arc's segment, 59.92 degrees) and the hole, 60619.029935867, and what
+/// the chamfer fills. That is the triangle of the edge and the chamfer's two feet and the arc's segment
+/// up to the foot on it, times the height. One foot is 4.3221 down the wall, the other 4.3221 round
+/// the arc, which is 5.028 long.
+///
+/// Test change: main refuses the chamfer as too large for the round face. scx builds it, with the distance
+/// round the arc (decision 99): it fills 196.308849.
 #[test]
 fn a_chamfer_0_78_0_made_wrong_on_a_round_and_refused_now_opens_as_saved() {
     let mut s = opened("chamfer-in-a-corner-on-a-round-0.78.0.sc");
@@ -76,9 +80,15 @@ fn a_chamfer_0_78_0_made_wrong_on_a_round_and_refused_now_opens_as_saved() {
     holds(&mut s, "a hole in the body as saved", saved - PI * height);
     run(&mut s, "edit.undo", json!({}));
     run(&mut s, "edit.undo", json!({}));
-    assert_eq!(failed(&s), ["Chamfer1"], "{:?}", s.model.results);
-    let why = s.model.results.iter().find_map(|r| r.error.as_ref()).map(|e| format!("{e:?}")).unwrap_or_default();
-    // (6 mm, which ends past the round, builds: so no largest size is named)
-    assert!(why.contains("): it is too large for the round face beside the edge; it builds at a distance of "), "{why}");
-    holds(&mut s, "rebuilt without the chamfer", 60_619.029_935_867);
+    assert_eq!(failed(&s), [""; 0], "{:?}", s.model.results);
+    full_check_clean(&s);
+    let (size, edge, centre) = (4.3221, [0.0, 34.008_394_695_748_954], [3.742_979_447_854_54, 30.990_651_250_962_55]);
+    let (out, up) = (edge[0] - centre[0], edge[1] - centre[1]);
+    let r = (out * out + up * up).sqrt();
+    let turn = size / r;
+    // the foot on the arc, clockwise from the edge; the other foot is straight below the edge
+    let foot = centre[0] + out * turn.det_cos() + up * turn.det_sin();
+    let filled = height * (0.5 * size * foot + 0.5 * r * r * (turn - turn.det_sin()));
+    let (got, right) = (sound_volume(&s, "K"), 60_619.029_935_867 + filled);
+    assert!((got - right).abs() < 1e-4, "rebuilt: {got} against {right}");
 }
