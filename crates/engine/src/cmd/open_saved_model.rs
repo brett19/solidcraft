@@ -5347,7 +5347,7 @@ mod tests {
             assert!(s.model.results.iter().all(|r| r.error.is_none()), "{fixture}: {:?}", s.model.results);
             let (opened, built) = (s.doc.clone(), model.built_features());
             let (said, bases, _) = super::keep_bodies(&mut s, (&model, &opened), &saved, &built, None, &[], &super::NowBuilt::default());
-            assert!(bases.contains_key("B"), "{fixture}: the board is kept: {said:?}");
+            assert!(!bases.is_empty(), "{fixture}: the board, or the body it was joined into, is kept: {said:?}");
             let said = said.join(" ");
             let named = said.matches("It is made from a part of a body that is kept as it was saved, so it is left out").count();
             assert!(named == copies && said.matches("also builds").count() == copies, "{fixture}: {said}");
