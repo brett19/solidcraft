@@ -2809,9 +2809,25 @@ fn a_shell_outward_tells_the_grown_walls_from_the_hollows() {
     let history = made.history().expect("a history");
     assert_eq!(history.operands, 2);
     let told = walls(history);
+    // One face more: the round's wall stands a wall's thickness over the opening and ends in a step, made
+    // along the block's edge between the two. It is outside the block, so the edge is the first operand's.
+    let off = radius * (1.0 - 0.5_f64.sqrt());
+    let (_, rounded) = block.nearest_face(Vec3::new(length / 2.0, off, height - off)).unwrap();
+    let topology = block.topology();
+    let between = |e: &usize| {
+        let faces = topology.edge_faces(*e);
+        faces.len() == 2 && faces.contains(&opened) && faces.contains(&rounded)
+    };
+    let between: Vec<usize> = (0..topology.edge_count()).filter(between).collect();
+    let &[foot] = between.as_slice() else { panic!("{between:?} between the round and the top") };
+    let mut steps = Vec::new();
     let mut count = [0, 0];
     for (i, (at, _, origins)) in told.iter().enumerate() {
         assert!(told.iter().skip(i + 1).all(|(_, _, other)| other != origins), "two walls from {origins:?}");
+        if origins.as_slice() == [FaceOrigin::Edge { operand: 0, edge: foot }] {
+            steps.push(inside[*at].unwrap());
+            continue;
+        }
         let &[FaceOrigin::Face { operand, .. }] = origins.as_slice() else { panic!("face {at} is from {origins:?}") };
         let hollow = block.classify_point(inside[*at].unwrap()).unwrap() == crate::PointClass::OnBoundary;
         assert_eq!(operand, usize::from(hollow), "face {at}, from {origins:?}");
@@ -2819,6 +2835,8 @@ fn a_shell_outward_tells_the_grown_walls_from_the_hollows() {
     }
     // the block's six faces that stay closed, each grown and in the hollow
     assert_eq!(count, [6, 6], "{told:?}");
+    let &[step] = steps.as_slice() else { panic!("{} steps: {told:?}", steps.len()) };
+    assert!((step.y - radius).abs() < 1e-9 && step.z > height && step.z < height + wall, "the step is at {step:?}");
 
     let untold = walls(&crate::offset_backend::hollow_and_grown(&made, &[opened], |_, _| Ok(None)).unwrap());
     assert_eq!(untold.len(), told.len());
