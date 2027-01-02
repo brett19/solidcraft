@@ -9243,7 +9243,11 @@ fn the_cylinder_midpoint_carries_its_direction_into_a_joint() {
         revision: h.app.session.revision,
         ..Default::default()
     };
-    let mid = Vec3::new(15., 0., 0.);
+    // Test change: the point picked is the one shown, as in the window; it lies within 1e-9 of halfway (15,
+    // 0, 0), where main's is exactly there. scx's certified range of the wall is rounded outwards.
+    let shown = h.app.viewport.woken.points.iter().find(|p| p.kind == solidcraft_engine::snap::SnapKind::AxisMiddle);
+    let mid = shown.expect("the middle of the axis is shown").at;
+    assert!(mid.dist(Vec3::new(15., 0., 0.)) < 1e-9, "{mid:?}");
     let pick = woken_pick(&h.app, true, Sel::Vertex { body: "Body1".into(), point: mid });
     let (kind, from) = face_point_source(&h.app, true, &pick).unwrap();
     let snap = face_tied(&h.app.session, &pick, kind, &from).unwrap();

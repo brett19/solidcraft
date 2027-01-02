@@ -791,6 +791,7 @@ crates/ui-egui/src/control.rs::the_edit_window_of_a_kept_bodys_feature_leaves_on
 crates/ui-egui/src/dialogs_all_tests.rs::dome_body_drives_a_command_without_desktop_widgets D302 a dome with Reverse is cut into the cylinder, 58.5 pi; main refuses it
 crates/ui-egui/src/dialogs_all_tests.rs::editing_a_coil_in_a_moved_component_uses_the_picked_world_plane unknown the coil's extent is read from its exact geometry (Body::exact_bounds, the decision-47 direction), not...
 crates/ui-egui/src/dialogs_all_tests.rs::inclined_rib_dialog_keeps_the_direction_and_releases_a_hidden_pick PF11633 with a depth, as to the next face waits for scx
+crates/ui-egui/src/dialogs_assembly_tests.rs::the_cylinder_midpoint_carries_its_direction_into_a_joint unknown the pick is the point shown, within 1e-9 of halfway: scx's certified range of a wall is rounded outwards
 crates/ui-egui/src/dialogs_dense.rs::a_too_large_fillet_names_the_fit_size_and_asks_whether_to_use_it D39 the oversized fillet was the 14 x 6 x 10 bar's four uprights at 3.5 (fit 3)
 crates/ui-egui/src/dialogs_dense.rs::edit_feature_lists_the_edges_an_upstream_edit_removed_and_drops_them_on_request D182 the form has one row more, so its question scrolls into view first
 crates/ui-egui/src/dialogs_motion.rs::contact_check_lists_the_depth_in_the_designs_units D92 scx proves an upper bound of the depth, so the row says that bound
@@ -834,6 +835,7 @@ crates/ui-egui/src/viewport.rs::corners_and_authored_splits_stay_single_to_hover
 crates/ui-egui/src/viewport.rs::curved_face_hover_selection_and_dialogs_cross_the_seam D42 the hover highlight lights the wall's triangles of the mesh the model is drawn from (drawn_mesh, the...
 crates/ui-egui/src/viewport.rs::measure_keeps_the_picked_piece_of_an_arc_a_seam_splits PF4335 this counted the hover's lines from the reference mesh (b.mesh())
 crates/ui-egui/src/viewport.rs::placed_three_times_is_drawn_from_one_copy D42 this read each placement's reference mesh
+crates/ui-egui/src/viewport.rs::sharp_edges_hide_only_the_two_tangent_sides_of_a_round_and_keep_them_selectable D42 the hidden lines are counted on the mesh the model is drawn from (drawn_mesh, the sampled display), not the reference mesh
 crates/ui-egui/src/viewport.rs::smooth_wall_display_preserves_wireframe_and_edge_selection D42 this read the reference mesh
 crates/ui-egui/src/viewport.rs::timeline_modifiers_highlight_on_hover_and_click D42 this counted the reference mesh's triangles
 crates/ui-egui/src/viewport_navigation_cache_tests.rs::wireframe_silhouettes_follow_orbit_without_changing_rims_or_model_buffers D42 this summed the sides' 3D length to 40 mm
