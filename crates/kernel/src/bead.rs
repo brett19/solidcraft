@@ -210,6 +210,10 @@ fn beads_error(e: &scx_weld::BeadsError) -> KernelError {
             if all.iter().any(|f| matches!(f.error, BeadError::Refused(BeadRefusal::HalfCutsFace { .. }))) {
                 return halves_error(all);
             }
+            if all.iter().all(|f| matches!(f.error, BeadError::Refused(BeadRefusal::SpanShort { .. }))) {
+                // (the weld lays such a length with square ends, and knows it by these words)
+                return KernelError::Invalid(format!("{WHAT}: a span shorter than its two ends need: {e}"));
+            }
             let fit = all.iter().find_map(|f| match &f.error {
                 BeadError::Refused(r) => r.largest_leg(Length::ZERO),
                 _ => None,
@@ -766,12 +770,13 @@ fn crown_of(face: impl Into<BeadFace>) -> scx_weld::Crown {
 /// ([`Placed::Meet`], each joint `scx_weld::joints_between` finds), the parts named by their
 /// places in `parts`; `face`, `spans`, `ends` and `corner` as [`weld`]'s. Main stops each joint
 /// with a limit in `stops` (one per joint, or none) where its faces open past it, and gives where,
-/// and builds each joint with stretches in `along` only within them; scx's weld has neither, so
-/// no stops are given. Every part is left as it was.
+/// which scx's weld has not, so no stops are given. Each joint with stretches in `along` (one list
+/// per joint, or none) is built only within them. Every part is left as it was.
 ///
 /// # Errors
 /// As [`weld`]'s, for each joint; a mesh part; a meet whose faces meet along no edge; not supported yet
-/// for a joint with a limit in `stops` or stretches in `along` (PF6257).
+/// for a joint with a limit in `stops` (PF6257), and for stretches in `along` of a joint that is neither
+/// straight nor round.
 pub fn weld_among(
     parts: &[&Body],
     joints: &[Placed],
@@ -785,8 +790,8 @@ pub fn weld_among(
     if stops.iter().any(Option::is_some) {
         return Err(not_yet(format!("{WHAT}: joints that stop past an angle")).into());
     }
-    if along.iter().any(Option::is_some) {
-        return Err(not_yet(format!("{WHAT}: joints built only within stretches")).into());
+    if !along.is_empty() && along.len() != joints.len() {
+        return Err(KernelError::Invalid(format!("{WHAT}: {} lists of stretches for {} joints", along.len(), joints.len())));
     }
     let outside = corner.every()?;
     let breps = breps_of(parts)?;
@@ -809,7 +814,7 @@ pub fn weld_among(
         return Err(KernelError::Invalid(format!("{WHAT}: joints, sizes and spans must be finite and positive")));
     }
     let crown = crown_of(face);
-    let out = placed_joints(parts, joints, crown)?;
+    let out = placed_joints(parts, joints, along, crown)?;
     let run = run_of(spans, ends)?;
     let welds = guard(WHAT, || crate::scx::with_cx(|cx| scx_weld::beads_with(&breps, &out, crown, &run, outside, cx)).map_err(|e| beads_error(&e)))?;
     let mut made: Option<Body> = None;
@@ -829,9 +834,43 @@ pub fn weld_among(
     made.map(|body| (body, Vec::new(), Vec::new())).ok_or_else(|| KernelError::Failed(format!("{WHAT}: scx made no bead")))
 }
 
+/// `joint` only within `stretches`, fractions of its length from its start: a joint of its own for each,
+/// whose ends scx shapes as the bead's, or joins where another joint's piece begins there.
+///
+/// # Errors
+/// Not supported yet for a joint along another curve than a line or a circle, whose lengths are shares of
+/// its parameter; a stretch that is none.
+fn within(joint: scx_weld::BeadJoint, parts: &[&Body], stretches: &[[f64; 2]]) -> Result<Vec<scx_weld::BeadJoint>> {
+    use scx_weld::BeadJoint;
+    let unplaced = || KernelError::from(not_yet(format!("{WHAT}: a joint of this kind built only within stretches")));
+    let (two, faces, legs, curve, interval) = match joint {
+        BeadJoint::Faces { parts, faces, legs, curve, interval } => (parts, faces, legs, curve, interval),
+        BeadJoint::Edge { part, joint: scx_weld::Joint { edge, legs, along: Some(f), across: Some(g) } } => {
+            let brep = brep_of(parts.get(part).ok_or_else(unplaced)?)?;
+            let edge = brep.edge(edge).ok_or_else(unplaced)?;
+            let scx_brep::EdgeShape::Curve { curve, interval } = edge.shape() else { return Err(unplaced()) };
+            ([part; 2], [f, g], legs, curve.clone(), *interval)
+        }
+        BeadJoint::Edge { .. } => return Err(unplaced()),
+    };
+    if !matches!(curve, scx_curve::Curve::Line(_) | scx_curve::Curve::Circle(_)) {
+        return Err(unplaced());
+    }
+    let at = |share: f64| interval.min() + (interval.max() - interval.min()) * share;
+    stretches
+        .iter()
+        .map(|&[from, to]| {
+            let interval = scx_num::extent1d::Extent1d::new(at(from), at(to))
+                .filter(|_| 0.0 <= from && from < to && to <= 1.0)
+                .ok_or_else(|| KernelError::Invalid(format!("{WHAT}: the stretch {from} to {to} is not inside its joint")))?;
+            Ok(BeadJoint::Faces { parts: two, faces, legs, curve: curve.clone(), interval })
+        })
+        .collect()
+}
+
 /// The scx joints of `joints` among `parts` for beads of profile `crown` ([`weld_among`],
-/// [`holes_under`]).
-fn placed_joints(parts: &[&Body], joints: &[Placed], crown: scx_weld::Crown) -> Result<Vec<scx_weld::BeadJoint>> {
+/// [`holes_under`]), each only within its stretches in `along` (one list per joint, or none at all).
+fn placed_joints(parts: &[&Body], joints: &[Placed], along: &[Option<Vec<[f64; 2]>>], crown: scx_weld::Crown) -> Result<Vec<scx_weld::BeadJoint>> {
     let legs_at = |size: Size, wedge: f64| -> Result<scx_weld::Legs> {
         match size {
             Size::Legs([a, b]) => Ok(scx_weld::Legs::Distances([Length::from_mm(a), Length::from_mm(b)])),
@@ -840,8 +879,9 @@ fn placed_joints(parts: &[&Body], joints: &[Placed], crown: scx_weld::Crown) -> 
         }
     };
     let part = |i: usize| parts.get(i).copied().ok_or_else(|| KernelError::Invalid(format!("{WHAT}: there is no part {i}")));
-    let mut out = Vec::with_capacity(joints.len());
-    for p in joints {
+    let mut all = Vec::with_capacity(joints.len());
+    for (i, p) in joints.iter().enumerate() {
+        let mut out = Vec::new();
         match p {
             Placed::Run { part: at, run } => {
                 let body = part(*at)?;
@@ -910,8 +950,16 @@ fn placed_joints(parts: &[&Body], joints: &[Placed], crown: scx_weld::Crown) -> 
                 });
             }
         }
+        match (along.get(i).and_then(Option::as_ref), out.as_slice()) {
+            (None, _) => all.extend(out),
+            (Some(stretches), _) if stretches.is_empty() => {}
+            (Some(stretches), _) if *stretches == [[0.0, 1.0]] => all.extend(out),
+            (Some(stretches), [one]) => all.extend(within(one.clone(), parts, stretches)?),
+            // (shares of a joint in several stretches are of no one of them)
+            (Some(_), _) => return Err(not_yet(format!("{WHAT}: joints in several stretches built only within others")).into()),
+        }
     }
-    Ok(out)
+    Ok(all)
 }
 
 /// The run of a bead over `spans` of each joint with `ends` at each span's ends.
@@ -938,7 +986,7 @@ fn run_of(spans: &[[f64; 2]], ends: [End; 2]) -> Result<scx_weld::BeadRun> {
 pub fn holes_under(parts: &[&Body], joints: &[Placed], face: impl Into<BeadFace>, spans: &[[f64; 2]]) -> Result<Vec<HoleUnder>> {
     let breps = breps_of(parts)?;
     let crown = crown_of(face);
-    let out = placed_joints(parts, joints, crown)?;
+    let out = placed_joints(parts, joints, &[], crown)?;
     let run = run_of(spans, [End::Square; 2])?;
     let found = crate::scx::with_cx(|cx| scx_weld::holes_under(&breps, &out, &run, cx)).map_err(|e| beads_error(&e))?;
     Ok(found.into_iter().map(|h| HoleUnder { joint: h.joint, part: h.part }).collect())
@@ -1117,5 +1165,42 @@ mod tests {
             assert!(told.contains("6.5 mm") && !told.contains("77"), "{told}");
             assert_eq!(place.located().point, told.contains("(1.000, 2.000, 3.000)").then_some([1.0, 2.0, 3.0]), "{told}");
         }
+    }
+
+    /// A joint built only within stretches of it, legs 6 (18 mm2): along a web 100 long on a plate, one
+    /// stretch and two, 50 mm in all, 900 mm3, where they were asked; the one with a taper and a rounded
+    /// end, each at the stretch's own end. A taper is as long as the bead is high, 6 / sqrt 2, its section
+    /// the square of the way along it, two thirds of it lost; a rounded end is 6 long, its section x (2 - x),
+    /// one third lost. Round a rod of radius 10, by Pappus, 2 pi 12 times 18 for the whole ring. A stretch
+    /// shorter than its two ends need is refused in the words the weld lays it square by.
+    #[test]
+    fn a_joint_is_built_only_within_its_stretches() {
+        let plate = crate::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(100.0, 100.0, 10.0)).unwrap();
+        let web = crate::box_solid(Vec3::new(45.0, 0.0, 10.0), Vec3::new(55.0, 100.0, 60.0)).unwrap();
+        let rod = crate::cylinder(Vec3::new(50.0, 50.0, 10.0), Vec3::new(0.0, 0.0, 1.0), 10.0, 50.0).unwrap();
+        let on = |b: &Body, p: [f64; 3]| b.nearest_face(p.into()).unwrap().1;
+        let within = |standing: &Body, side: [f64; 3], stretches: &[[f64; 2]], ends: [End; 2]| {
+            let faces = [on(standing, side), on(&plate, [20.0, 5.0, 10.0])];
+            let meet = Placed::Meet(Meet { parts: [0, 1], faces, size: Size::Legs([6.0; 2]) });
+            let along = [Some(stretches.to_vec())];
+            weld_among(&[standing, &plate], &[meet], BeadFace::Arc(0.0), &[], ends, &[], &along, &OutsideCorners::default()).map(|(b, ..)| b)
+        };
+        let side = [45.0, 50.0, 35.0];
+        let square = [End::Square; 2];
+        for stretches in [vec![[0.25, 0.75]], vec![[0.1, 0.3], [0.6, 0.9]]] {
+            let bead = within(&web, side, &stretches, square).unwrap();
+            let volume = bead.volume_at(1e-9).unwrap();
+            assert!((volume - 900.0).abs() < 1e-5, "{stretches:?}: {volume}");
+        }
+        let one = within(&web, side, &[[0.25, 0.75]], square).unwrap().bounds();
+        assert!((one.min.y - 25.0).abs() < 1e-5 && (one.max.y - 75.0).abs() < 1e-5, "{one:?}");
+        let shaped = within(&web, side, &[[0.25, 0.75]], [End::Taper, End::Round]).unwrap().volume_at(1e-9).unwrap();
+        let lost = 18.0 * (6.0 / 2f64.sqrt() * 2.0 / 3.0 + 6.0 / 3.0);
+        assert!((shaped - (900.0 - lost)).abs() < 1e-2, "{shaped}, by hand {}", 900.0 - lost);
+        let ring = 2.0 * std::f64::consts::PI * 12.0 * 18.0;
+        let quarters = within(&rod, [50.0, 40.0, 35.0], &[[0.0, 0.25], [0.5, 0.75]], square).unwrap().volume_at(1e-9).unwrap();
+        assert!((quarters - 0.5 * ring).abs() < 1e-6 * ring, "{quarters} of {ring}");
+        let short = within(&web, side, &[[0.5, 0.54]], [End::Round; 2]).map(|_| ()).unwrap_err().to_string();
+        assert!(short.contains("a span shorter than its two ends need"), "{short}");
     }
 }
