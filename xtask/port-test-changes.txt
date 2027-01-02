@@ -286,7 +286,7 @@ crates/engine/src/tests.rs::fillet_fit_reduce_uses_the_largest_radius_that_fits 
 crates/engine/src/tests.rs::fillet_fit_taper_follows_the_room_along_the_edge PF5378+PF5401 against the wall R3 was asserted refused and tapered down to 1.8 mm
 crates/engine/src/tests.rs::issue_32976_variable_fillet_on_crossing_cylinders_knife_edge unknown the picked chain is refused with scx's own reason
 crates/engine/src/tests.rs::parts_of_a_ball_scaled_unevenly_by_0_75_0_say_so_when_opened D230 main opens the two parts as large as 0.75.0 showed them and then says they came out differently; scx reads them at their right size at once and says that
-crates/engine/src/tests/ball_corner_delete_saved.rs::a_round_deleted_beside_a_round_by_0_70_0_rebuilds_closed D97 the message says the rebuild could not be verified; the rebuilt volume is as before
+crates/engine/src/tests/ball_corner_delete_saved.rs::a_round_deleted_beside_a_round_by_0_70_0_rebuilds_closed D328 the saved shape is open at a corner: the rebuilt one is shown at once and Undo gives the saved one
 crates/engine/src/tests/ball_post_rim_round_saved.rs::a_rim_round_0_71_0_built_whole_beside_a_post_rebuilds_and_follows_its_radius D144 the part's own five faces, without the seam's splits
 crates/engine/src/tests/balls_off_their_seam_saved.rs::a_ball_with_a_hole_edge_beside_its_pole_saved_by_0_71_0_comes_out_whole unknown scx cannot read the wrong saved ball and says so; the ball is rebuilt whole at once, its volume integrated from the sizes
 crates/engine/src/tests/bent_rod_saved.rs::a_loft_shell_saved_by_0_70_0_with_a_thick_wall_at_a_seam_says_it_came_out_differently unknown scx's own volumes at the two other walls: its loft holds 0.108 mm3 less than main's

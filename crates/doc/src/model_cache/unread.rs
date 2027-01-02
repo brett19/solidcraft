@@ -21,6 +21,8 @@ pub struct ReadBody {
     pub whole: bool,
     /// The version that saved it showed it at another size than it has ([`solidcraft_kernel::SavedBody`]).
     pub shown_wrong: bool,
+    /// How far (mm) its saved shape leaves an edge short of its corner ([`solidcraft_kernel::SavedBody`]).
+    pub open_corner: Option<f64>,
 }
 
 /// A body of the final state whose saved shape could not be read.
@@ -71,6 +73,9 @@ impl SavedModel {
         for r in records.get_mut("model_bodies").and_then(Json::as_array_mut)? {
             let own = index(r.get("body"), read.len()).and_then(|k| read.get(k)?.as_ref());
             let (changed, shown_wrong) = own.map_or((false, false), |b| (!b.same_faces, b.shown_wrong));
+            if let (Some(r), Some(gap)) = (r.as_object_mut(), own.and_then(|b| b.open_corner)) {
+                r.insert("open_corner".into(), json!(gap));
+            }
             if let Some(r) = r.as_object_mut().filter(|_| shown_wrong) {
                 r.insert("shown_wrong".into(), json!(true));
             }
@@ -262,6 +267,18 @@ impl SavedModel {
             .filter_map(|r| r.get("name")?.as_str().map(str::to_string))
             .collect()
     }
+
+    /// The bodies of its final state whose saved shape leaves an edge short of its corner, each with
+    /// how far (mm, [`ReadBody::open_corner`]).
+    pub fn open_corners(&self) -> std::collections::BTreeMap<String, f64> {
+        let model_bodies = list(&self.records, "model_bodies");
+        let last = model_bodies.and_then(|all| final_bodies(&self.records, all.len())).unwrap_or_default();
+        let open = |m: usize| {
+            let r = model_bodies?.get(m)?;
+            Some((r.get("name")?.as_str()?.to_string(), r.get("open_corner")?.as_f64()?))
+        };
+        last.into_iter().filter_map(open).collect()
+    }
 }
 
 /// The last feature that was evaluated and did not fail: the state after it is the final one.
@@ -378,6 +395,7 @@ mod tests {
                     same_faces,
                     whole,
                     shown_wrong: false,
+                    open_corner: None,
                 })
             })
             .collect();
@@ -468,7 +486,11 @@ mod tests {
         let saved = model.saved(&doc).unwrap();
         assert_eq!(saved.records["rounds"].as_array().unwrap().len(), 1);
         let faces = saved.bodies.iter().map(Body::face_count).max();
-        let read = saved.bodies.iter().map(|b| Some(ReadBody { body: b.clone(), same_faces: true, whole: false, shown_wrong: false })).collect();
+        let read = saved
+            .bodies
+            .iter()
+            .map(|b| Some(ReadBody { body: b.clone(), same_faces: true, whole: false, shown_wrong: false, open_corner: None }))
+            .collect();
         let (kept, _) = SavedModel::of_read(saved.records, read).unwrap();
         let kept = kept.unwrap();
         assert_eq!(kept.records["rounds"], json!([]));

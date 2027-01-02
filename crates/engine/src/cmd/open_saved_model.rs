@@ -1185,6 +1185,9 @@ struct NowBuilt {
     /// The bodies only those steps make, where the open names those steps: it says nothing more of
     /// them ([`shown_new`]).
     made: BTreeSet<String>,
+    /// The bodies whose saved shape stops short of a corner, each with how far
+    /// ([`SavedModel::open_corners`]): one that differs is shown as rebuilt.
+    open: BTreeMap<String, f64>,
 }
 
 /// The steps of `saved` that had an error when it was saved.
@@ -1247,7 +1250,7 @@ impl NowBuilt {
         } else {
             with.bodies.iter().filter(|body| without.body(&body.name).is_none()).map(|body| body.name.clone()).collect()
         };
-        NowBuilt { steps, bodies, made }
+        NowBuilt { steps, bodies, made, open: BTreeMap::new() }
     }
 
     /// What is said of `left`, the bodies shown as rebuilt; Undo gives `back` as they were saved.
@@ -1326,17 +1329,24 @@ struct Keeping {
 }
 
 /// Keep the saved bodies of `s` with `keep`, all but those of `now_built`, which are shown as
-/// rebuilt. The design `keep` makes with those kept as well is what Undo gives back.
+/// rebuilt, as those are whose saved shape has an open corner. The design `keep` makes with those kept as well is what Undo gives back.
 fn keep_but_now_built(s: &mut Session, now_built: NowBuilt, keep: impl Fn(&mut Session, &NowBuilt) -> Keeping) -> Keeping {
-    let every = (!now_built.bodies.is_empty()).then(|| {
+    let every = (!now_built.bodies.is_empty() || !now_built.open.is_empty()).then(|| {
         let mut on = Session::with_model(s.doc.clone(), s.visibility.clone(), s.model.clone());
         let kept = keep(&mut on, &NowBuilt::default());
         (kept.bodies, on.doc)
     });
     let mut kept = keep(s, &now_built);
-    if let Some((bodies, doc)) = every.filter(|_| !kept.left.is_empty()) {
-        kept.said.push(now_built.said(&kept.left, &bodies));
-        kept.as_saved = kept.left.iter().any(|left| bodies.contains(&left.body)).then(|| (*doc).clone());
+    if let Some((bodies, doc)) = every {
+        if !kept.left.is_empty() {
+            kept.said.push(now_built.said(&kept.left, &bodies));
+        }
+        let open: Vec<String> = now_built.open.keys().filter(|name| bodies.contains(*name) && !kept.bodies.contains(*name)).cloned().collect();
+        if !open.is_empty() {
+            kept.said.push(format!("Undo shows {} as this version reads the file, which is one way to close that corner", listed(&open)));
+        }
+        let back = !open.is_empty() || kept.left.iter().any(|left| bodies.contains(&left.body));
+        kept.as_saved = back.then(|| (*doc).clone());
     }
     kept.now_built = now_built;
     kept
@@ -1591,7 +1601,7 @@ fn leave_copy_out(s: &mut Session, k: &super::kept_body::KeptBody, last: Option<
 fn keep_whole(s: &mut Session, saved: &SavedModel, opened: &Document) -> Keeping {
     let Ok(saved_state) = saved.final_state() else { return Keeping::default() };
     let unread = unread_bodies(opened, saved);
-    let now_built = NowBuilt::find(s, saved, &saved_state, &unread);
+    let now_built = NowBuilt { open: saved.open_corners(), ..NowBuilt::find(s, saved, &saved_state, &unread) };
     let (built, rebuilt) = (saved.built_features(), s.model.state());
     let mut new = new_bodies(&s.doc, &refused_ids(&s.model.results, &built), &saved_state, &rebuilt, &unread);
     new.retain(|name| !now_built.made.contains(name));
@@ -2445,6 +2455,7 @@ fn keep_edited(s: &mut Session, early: &Early, now_built: &NowBuilt) -> Keeping 
         steps: now_built.steps.clone(),
         bodies: now_built.bodies.iter().map(|name| now_called(name)).collect(),
         made: now_built.made.iter().map(|name| now_called(name)).collect(),
+        open: now_built.open.iter().map(|(name, gap)| (now_called(name), *gap)).collect(),
     };
     let (mut said, bases, left) = keep_bodies(
         s,
@@ -2631,6 +2642,7 @@ fn keep_bodies(
     let linked: Vec<(String, String)> =
         changes.iter().map(|(body, _, _)| body.name.as_str()).chain(edited_too).filter_map(|name| Some((name.to_string(), link_of(name)?))).collect();
     let shown_linked = linked.iter().map(|(name, _)| name.clone()).collect();
+    let now_built_then = now_built;
     let now_built = building_now(&opened, design, &s.model, (model, saved_state), &shown_linked, &|name| link_of(name).is_some());
     // A new piece can also be listed beside an unchanged sibling, or inside an unrelated
     // saved body. Neither is a reason to remove a piece we are showing as rebuilt.
@@ -2693,6 +2705,14 @@ fn keep_bodies(
         }
         if let Some(component) = component {
             linked_kept.push((body.name.as_str(), component));
+        }
+        // What was read of a shape whose outline stops short of a corner is one way to close it, not
+        // known to be the one the design showed: it is not put in the rebuilt one's place, nor is its
+        // size said to be the saved one's. Undo gives it ([`keep_but_now_built`]).
+        if let Some(gap) = now_built_then.open.get(&body.name).filter(|_| still_built) {
+            let why = Differs::Changed(format!("the saved shape is not closed: one of its edges stops {gap:.3} mm short of a corner"));
+            warnings.push(not_kept(&body.name, &why, "the file does not say what closes it there"));
+            continue;
         }
         match freeze_as_saved(s, body) {
             Ok(frozen) => candidates.push((body, why, still_built, frozen, stands_for(&s.model, saved_state, &rebuilt, &body.name, &apart, unread))),

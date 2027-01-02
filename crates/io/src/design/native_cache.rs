@@ -628,7 +628,13 @@ fn same_mesh(a: &solidcraft_kernel::Body, b: &solidcraft_kernel::Body) -> bool {
 /// kernel stored it ([`solidcraft_kernel::decode_saved_body`]).
 fn decode_cached_body(bytes: &[u8], another: bool) -> Option<solidcraft_doc::ReadBody> {
     if bytes.starts_with(MESH_TAG) {
-        return decode_mesh_body(bytes).map(|body| solidcraft_doc::ReadBody { body, same_faces: true, whole: true, shown_wrong: false });
+        return decode_mesh_body(bytes).map(|body| solidcraft_doc::ReadBody {
+            body,
+            same_faces: true,
+            whole: true,
+            shown_wrong: false,
+            open_corner: None,
+        });
     }
     let read = if another {
         solidcraft_kernel::decode_saved_body(bytes)
@@ -638,13 +644,20 @@ fn decode_cached_body(bytes: &[u8], another: bool) -> Option<solidcraft_doc::Rea
             same_faces: true,
             whole: true,
             shown_wrong: false,
+            open_corner: None,
         })
     };
     let read = read.inspect_err(|e| log::warn!("a saved body cannot be read: {e}")).ok()?;
     if !read.whole {
         log::info!("a saved body is opened without its history: opening it changed its faces or edges (the same faces: {})", read.same_faces);
     }
-    Some(solidcraft_doc::ReadBody { body: read.body, same_faces: read.same_faces, whole: read.whole, shown_wrong: read.shown_wrong })
+    Some(solidcraft_doc::ReadBody {
+        body: read.body,
+        same_faces: read.same_faces,
+        whole: read.whole,
+        shown_wrong: read.shown_wrong,
+        open_corner: read.open_corner,
+    })
 }
 
 /// Whether this version reads `bytes`, the saved shape of a body an earlier one kept because it could

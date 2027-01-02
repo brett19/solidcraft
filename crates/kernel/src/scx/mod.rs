@@ -21,6 +21,7 @@ pub(crate) mod ops;
 pub(crate) mod picks;
 pub(crate) mod pipe;
 pub(crate) mod queries;
+mod saved_corners;
 mod saved_trims;
 pub(crate) mod told;
 pub(crate) mod warned;
@@ -897,6 +898,9 @@ pub(crate) struct OpenedSaved {
     pub(crate) edges: bool,
     /// Whether the record trims a face further than once round its surface ([`saved_trims`]).
     pub(crate) past_a_turn: bool,
+    /// How far (mm) the record leaves an edge short of its corner, where that is no tolerance
+    /// ([`saved_corners`]); `None` for a record whose edges reach their corners.
+    pub(crate) open_corner: Option<f64>,
 }
 
 /// A body saved by SolidCraft before scx (solidcore's saved form, `SCBREP05` bytes, in old
@@ -923,7 +927,8 @@ pub(crate) fn read_saved(bytes: &[u8]) -> Result<OpenedSaved, BackendError> {
         body.ids().faces.len(),
         body.ids().edges.len()
     );
-    Ok(OpenedSaved { body, faces, edges, past_a_turn: saved_trims::past_a_turn(&read.solid) })
+    let open_corner = saved_corners::open_corner(&read.solid, &opened.index.vertices, &opened.report.raised);
+    Ok(OpenedSaved { body, faces, edges, past_a_turn: saved_trims::past_a_turn(&read.solid), open_corner })
 }
 
 /// For measurement: the scx body a held body is, if scx holds it.
