@@ -644,38 +644,62 @@ pub(crate) fn shell_outward(b: &Body, open: &[Vec3], thickness: f64) -> Result<B
     let brep = b.scx()?;
     let done = with_cx(|cx| scx_offset::shell(brep, &open, Length::from_mm(thickness), Join::Extend, cx))
         .map_err(|e| shell_said(refused_on(Some(b), "shell", Some(thickness), e)))?;
-    hollow_and_grown(result("shell", b, done, |_| false)?, b, &opened, thickness)
+    let made = result("shell", b, done, |_| false)?;
+    let inside = crate::splitface::unless_stopped(crate::splitface::inner_points(&made))?.unwrap_or_default();
+    let near = b.tolerance().min(0.5 * thickness);
+    let history = hollow_and_grown(&made, &opened, |at, face| match inside.get(at).copied().flatten() {
+        Some(p) => Ok(crate::splitface::unless_stopped(b.point_lies_on_face(face, p, near))?.map(|on| on.is_some())),
+        None => Ok(None),
+    })?;
+    made.with_history(history, &[b, b])
 }
 
-/// `made`, the shell of `b` with walls grown out by `thickness` and the faces `opened` open, with its
-/// history over `b` twice: the body's own faces that line the hollow are faces of the second, the grown
-/// faces and what is left of the opened ones faces of the first.
+/// Which wall a face of an outward shell is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wall {
+    /// Grown out of the body, or what is left of an opened face.
+    Outer,
+    /// A face of the body, lining the hollow.
+    Hollow,
+    /// One of the two, and no point told which.
+    Untold,
+}
+
+/// The history of `made`, the shell of a body with walls grown out of it and the faces `opened` open, over
+/// that body twice: its own faces that line the hollow are faces of the second, the grown faces and what is
+/// left of the opened ones faces of the first.
 ///
 /// scx states a grown face as an offset where it writes the shell directly. Where it cuts the body out of
 /// the grown one, the grown face keeps its id and is stated as the body's face, as the one in the hollow
-/// is: which of the two it is, a point inside it tells. The hollow's lies on the body's face, the grown
-/// one's is the thickness of the wall away.
-fn hollow_and_grown(made: Body, b: &Body, opened: &[usize], thickness: f64) -> Result<Body> {
+/// is: `lines` tells which it is, whether face `.0` of the shell lies on the body's face `.1`. The hollow's
+/// does, the grown one's is the thickness of the wall away. Where it can't tell, the wall is an offset of the
+/// hollow's, a name neither of the two ever has: what was picked there is lost and said, never found on the
+/// other wall.
+pub(crate) fn hollow_and_grown(
+    made: &Body,
+    opened: &[usize],
+    lines: impl Fn(usize, usize) -> Result<Option<bool>>,
+) -> Result<solidcraft_kernel_api::history::History> {
     use solidcraft_kernel_api::history::{Change, EdgeOrigin, FaceOrigin, Side, mark_shared_split};
-    let Some(mut history) = made.history().cloned() else { return Ok(made) };
-    let inside = crate::splitface::inner_points(&made)?;
-    let near = b.tolerance().min(0.5 * thickness);
-    let mut lines = vec![false; history.faces.len()];
-    for (i, face) in history.faces.iter_mut().enumerate() {
+    let mut history = made.history().cloned().ok_or_else(|| KernelError::Internal("shell: a result without a history".into()))?;
+    history.operands = 2;
+    let mut walls = vec![Wall::Outer; history.faces.len()];
+    for (i, (face, wall)) in history.faces.iter_mut().zip(&mut walls).enumerate() {
         for origin in &mut face.origins {
             *origin = match *origin {
                 FaceOrigin::Offset { face, .. } => FaceOrigin::Face { operand: 0, face },
                 FaceOrigin::Face { face, .. } if opened.contains(&face) => FaceOrigin::Face { operand: 0, face },
-                FaceOrigin::Face { face, .. } => {
-                    let own = match inside.get(i).copied().flatten() {
-                        Some(p) => b.point_lies_on_face(face, p, near)?.is_some(),
-                        None => true,
-                    };
-                    if own && let Some(line) = lines.get_mut(i) {
-                        *line = true;
+                FaceOrigin::Face { face, .. } => match lines(i, face)? {
+                    Some(true) => {
+                        *wall = Wall::Hollow;
+                        FaceOrigin::Face { operand: 1, face }
                     }
-                    FaceOrigin::Face { operand: usize::from(own), face }
-                }
+                    Some(false) => FaceOrigin::Face { operand: 0, face },
+                    None => {
+                        *wall = Wall::Untold;
+                        FaceOrigin::Offset { operand: 1, face }
+                    }
+                },
                 other => other,
             };
         }
@@ -688,17 +712,21 @@ fn hollow_and_grown(made: Body, b: &Body, opened: &[usize], thickness: f64) -> R
     }
     mark_shared_split(&mut history.faces);
     for edge in &mut history.edges {
-        // An edge of the body is one of the hollow's where a face of the hollow ends in it.
-        let own = edge.faces.iter().any(|f| lines.get(*f).copied().unwrap_or(false));
+        let beside = |wall: Wall| edge.faces.iter().any(|f| walls.get(*f) == Some(&wall));
         let side = |f: usize| history.faces.get(f).and_then(|p| Side::new(p.origins.iter().copied()));
         let meet = match *edge.faces.as_slice() {
             [f, g] => side(f).zip(side(g)).filter(|(a, b)| a != b).map(|(a, b)| EdgeOrigin::meet(a, b)),
             _ => None,
         };
+        // An edge of the body is one of the hollow's where a face of the hollow ends in it.
+        let of = match (beside(Wall::Untold), beside(Wall::Hollow)) {
+            (true, _) => None,
+            (false, hollow) => Some(usize::from(hollow)),
+        };
         edge.origins = std::mem::take(&mut edge.origins)
             .into_iter()
             .filter_map(|o| match o {
-                EdgeOrigin::Edge { edge, .. } => Some(EdgeOrigin::Edge { operand: usize::from(own), edge }),
+                EdgeOrigin::Edge { edge, .. } => of.map(|operand| EdgeOrigin::Edge { operand, edge }),
                 EdgeOrigin::Meet { .. } => meet.clone(),
             })
             .collect();
@@ -706,7 +734,7 @@ fn hollow_and_grown(made: Body, b: &Body, opened: &[usize], thickness: f64) -> R
             edge.origins.extend(meet);
         }
     }
-    made.with_history(history, &[b, b])
+    Ok(history)
 }
 
 /// Why a shell of `thickness` that left no solid was refused, in the user's words, and the

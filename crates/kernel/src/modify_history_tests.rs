@@ -2775,3 +2775,56 @@ fn a_refused_shells_thinner_walls_share_the_work_of_one_step() {
     assert!(!shelled(&little, 2.0), "it needs twice that");
     assert_eq!(little.get(), 0);
 }
+
+/// A block with a rounded edge beside its opened top, its walls grown out: scx cuts the block out of the
+/// grown one and states the faces of both as the block's. The shell is made, as large as by hand, and no
+/// two of its walls come from one face of one operand: those in the hollow, on the block's boundary, are
+/// of the second, the grown ones of the first. Where no point tells which of the two a wall is, it comes
+/// from an offset of the hollow's, which neither of them is, and two such walls of one face are pieces of
+/// it, which the names number.
+#[test]
+fn a_shell_outward_tells_the_grown_walls_from_the_hollows() {
+    let (length, width, height, radius, wall) = (40.0, 24.0, 20.0, 6.0, 1.2);
+    let block = box_solid(Vec3::ZERO, Vec3::new(length, width, height)).unwrap();
+    let block = crate::fillet(&block, &[Vec3::new(length / 2.0, 0.0, height)], radius).unwrap();
+    let top = Vec3::new(20.0, 16.0, height);
+    let (_, opened) = block.nearest_face(top).unwrap();
+    let (made, thick) = crate::shell_outward(&block, &[top], wall).unwrap().unwrap();
+    assert!(thick.is_empty());
+    // By hand, each a section times its length: the grown block up to the opening, with the round's wall
+    // standing a wall's thickness over it, less the block.
+    let corner = 1.0 - std::f64::consts::PI / 4.0;
+    let round = radius + wall;
+    let grown = ((width + 2.0 * wall) * (height + wall) + wall * round - corner * round * round) * (length + 2.0 * wall);
+    let want = grown - (width * height - corner * radius * radius) * length;
+    let got = crate::measure(&made).unwrap().volume;
+    assert!((got - want).abs() < 1e-9 * want, "{got}, not {want}");
+
+    let inside = crate::splitface::inner_points(&made).unwrap();
+    let of_opened = FaceOrigin::Face { operand: 0, face: opened };
+    let walls = |history: &History| -> Vec<(usize, Change, Vec<FaceOrigin>)> {
+        let closed = history.faces.iter().enumerate().filter(|(_, f)| !f.origins.contains(&of_opened));
+        closed.map(|(i, f)| (i, f.change, f.origins.clone())).collect()
+    };
+    let history = made.history().expect("a history");
+    assert_eq!(history.operands, 2);
+    let told = walls(history);
+    let mut count = [0, 0];
+    for (i, (at, _, origins)) in told.iter().enumerate() {
+        assert!(told.iter().skip(i + 1).all(|(_, _, other)| other != origins), "two walls from {origins:?}");
+        let &[FaceOrigin::Face { operand, .. }] = origins.as_slice() else { panic!("face {at} is from {origins:?}") };
+        let hollow = block.classify_point(inside[*at].unwrap()).unwrap() == crate::PointClass::OnBoundary;
+        assert_eq!(operand, usize::from(hollow), "face {at}, from {origins:?}");
+        count[operand] += 1;
+    }
+    // the block's six faces that stay closed, each grown and in the hollow
+    assert_eq!(count, [6, 6], "{told:?}");
+
+    let untold = walls(&crate::offset_backend::hollow_and_grown(&made, &[opened], |_, _| Ok(None)).unwrap());
+    assert_eq!(untold.len(), told.len());
+    for (i, (at, change, origins)) in untold.iter().enumerate() {
+        assert!(!origins.iter().any(|o| matches!(o, FaceOrigin::Face { .. })), "face {at} has a wall's own name: {origins:?}");
+        let shared = untold.iter().enumerate().any(|(k, (_, _, other))| k != i && other == origins);
+        assert!(!shared || *change == Change::Split, "face {at} and another from {origins:?}, not told to be pieces");
+    }
+}
