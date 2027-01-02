@@ -1946,6 +1946,22 @@ pub fn analyze(body: &Body, opts: &Options) -> Result<Analysis> {
 /// # Errors
 /// As [`analyze`].
 pub fn analyze_with(body: &Body, opts: &Options, bridge: bool) -> Result<Analysis> {
+    unless_cut_short(analyze_faces(body, opts, bridge))
+}
+
+/// `made`, or the kernel's stop where the work over it was stopped: some of the kernel's questions then
+/// answer as for a face that has no such thing, so what is made from them lacks something, or is
+/// refused for another reason.
+fn unless_cut_short<T>(made: Result<T>) -> Result<T> {
+    let cut_short = solidcraft_kernel::Stop::current().is_some_and(|stop| stop.is_stopped());
+    if cut_short && !matches!(&made, Err(e) if stopped(e)) {
+        return Err(DocError::Kernel(KernelError::Stopped("midsurface: the work was stopped".into())));
+    }
+    made
+}
+
+/// [`analyze_with`], whether or not the work was stopped on the way.
+fn analyze_faces(body: &Body, opts: &Options, bridge: bool) -> Result<Analysis> {
     let bad = |m: &str| DocError::Invalid(format!("midsurface: {m}"));
     check(opts)?;
     if body.is_mesh() {
@@ -7435,6 +7451,11 @@ pub struct Built {
 /// As [`analyze`], [`pairs_at`], [`sheets_with`] and [`surface_bodies`]; [`DocError::Invalid`] when there
 /// is no sheet to build ([`something_built`]).
 pub fn build_at(body: &Body, opts: &Options, points: &[[[f64; 3]; 2]], build: &Build, sew: bool, one_way: bool, bridge: bool) -> Result<Built> {
+    unless_cut_short(build_sheets_at(body, opts, points, build, sew, one_way, bridge))
+}
+
+/// [`build_at`], whether or not the work was stopped on the way.
+fn build_sheets_at(body: &Body, opts: &Options, points: &[[[f64; 3]; 2]], build: &Build, sew: bool, one_way: bool, bridge: bool) -> Result<Built> {
     let made = |analysis: &Analysis| -> Result<(Built, Vec<Patch>)> {
         let chosen = pairs_at(body, analysis, points)?;
         let (sheets, bodies) = sheets_and_bodies(body, &chosen, build, sew, one_way)?;
