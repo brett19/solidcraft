@@ -2712,7 +2712,7 @@ Each entry says:
 - **Decided:** the port coordinator, 2026-12-31.
 - **Tests:** kernel `an_extension_up_to_a_body_leaves_the_other_faces_whole`, `an_extension_up_to_a_body_starts_at_the_extended_face`, `a_target_grows_for_a_face_of_a_sheet_as_for_the_face_alone`, `an_extension_up_to_an_awkward_post_is_as_of_the_face_alone`, `an_extension_up_to_a_body_through_another_face_cuts_nothing_off_it`.
 
-### 322. The offset of a hollow's wall looks away from the material
+### 323. The offset of a hollow's wall looks away from the material
 - **Before:** a surface offset from the wall of a bore, a conical hole, a hollow ball or another hollow came out facing back at the block. Thicken then grew it towards the block instead of into the hollow, and so did what was made from such a sheet after Trim, Extend or a second Offset. Emboss and Deboss on a freeform hollow had the same fault.
 - **Now:** the offset looks the way the picked face does, away from the material, as on the outside of a part and as on solidcore. Which way it looks is read by comparing scx's normal of the offset face with the picked face's own at the same place. scx leaves the sheet on its surface's own side; once it keeps the face's side, nothing is turned here.
 - **Saved designs:** a design saved by an earlier test build with such an offset thickened changes shape when it is rebuilt: the wall lies on the other side of the sheet. The step says that it came out differently. There is no special rule to keep the old side.
