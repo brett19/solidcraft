@@ -472,6 +472,11 @@ fn rim_gap(body: &scx_brep::Brep, faces: &[scx_brep::FaceId]) -> Result<f64> {
 /// ("patch_iso_rim_corner"), which goes to the log. `what` failed; the error is at the point scx names, if any.
 fn refused(what: &str, e: &scx_repair::RepairError) -> KernelError {
     use scx_repair::{PatchCause, RepairCause, RepairError};
+    // (main's words: scx's name the vertex by its number)
+    if let RepairError::Cause(RepairCause::Patch(PatchCause::NotALoop { .. })) = e {
+        log::info!("patch refused: {e}");
+        return KernelError::Invalid("the edges do not form a closed loop".into());
+    }
     if let RepairError::Cause(RepairCause::Patch(PatchCause::Obstructed { at, .. })) = e {
         log::info!("patch refused: {e}");
         let through = "and the patch would run through it: patch the opening before that part is made, or divide the opening";
