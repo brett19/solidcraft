@@ -1192,7 +1192,7 @@ mod tests {
             let volume = bead.volume_at(1e-9).unwrap();
             assert!((volume - 900.0).abs() < 1e-5, "{stretches:?}: {volume}");
         }
-        let one = within(&web, side, &[[0.25, 0.75]], square).unwrap().bounds();
+        let one = crate::measure(&within(&web, side, &[[0.25, 0.75]], square).unwrap()).unwrap().bbox;
         assert!((one.min.y - 25.0).abs() < 1e-5 && (one.max.y - 75.0).abs() < 1e-5, "{one:?}");
         let shaped = within(&web, side, &[[0.25, 0.75]], [End::Taper, End::Round]).unwrap().volume_at(1e-9).unwrap();
         let lost = 18.0 * (6.0 / 2f64.sqrt() * 2.0 / 3.0 + 6.0 / 3.0);
