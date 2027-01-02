@@ -121,8 +121,9 @@ fn cylinders_overlapping_a_hair_far_out_refused_by_0_69_0_intersect_on_open() {
 /// the design with `Block` failing and `Cone` the cone alone. This build refuses it too: the design
 /// opens as it was saved, `Block` still says why, and the cone is untouched.
 ///
-/// Test change (r46): scx builds the join, so the refusal is gone. The design still opens as it was
-/// saved, the cone alone, and keeps that until Undo, which shows the two joined. By hand: the cone's
+/// Test change (r46, r61): scx builds the join, so the refusal is gone. The design opens as it was
+/// saved, the cone alone; the rebuild shows the two joined, as main shows a step that failed when
+/// the design was saved and builds now (#37848), and Undo the cone. By hand: the cone's
 /// `pi 15^2 20 / 3 = 1500 pi` and the block's `60 x 40 x 25`, less what they share, the cone's tip
 /// 2e-5 high: about `pi (1.5e-5)^2 2e-5 / 3`, under 1e-14 mm³.
 #[test]
@@ -133,19 +134,13 @@ fn a_leaning_cone_tip_in_a_block_refused_by_0_71_0_opens_as_saved() {
     run(&mut opened, "doc.open", json!({ "path": path }));
     let refused = opened.model.results.iter().find(|r| r.name == "Block").unwrap();
     assert!(refused.error.is_some(), "0.71.0 refused it");
-    for when in ["opened", "checked again", "computed again"] {
-        match when {
-            "checked again" => {
-                let said = opened.settle_recheck(true).join(" ");
-                assert!(said.contains("Cone came out differently"), "{said}");
-            }
-            "computed again" => drop(run(&mut opened, "timeline.compute_all", json!({}))),
-            _ => {}
-        }
-        assert!(rel(volume(&mut opened), cone) < 1e-9, "{when}: {}", volume(&mut opened));
-    }
-    run(&mut opened, "edit.undo", json!({}));
-    assert!(opened.model.results.iter().all(|r| r.error.is_none()), "{:?}", opened.model.results);
+    assert!(rel(volume(&mut opened), cone) < 1e-9, "opened: {}", volume(&mut opened));
+    let said = opened.settle_recheck(true).join(" ");
     let joined = cone + 60.0 * 40.0 * 25.0;
     assert!(rel(volume(&mut opened), joined) < 1e-9, "joined: {} not {joined}", volume(&mut opened));
+    full_check_clean(&opened);
+    crate::tests::rebuilt_then_undone(&mut opened, &said, "Cone");
+    assert!(rel(volume(&mut opened), cone) < 1e-9, "undone: {}", volume(&mut opened));
+    run(&mut opened, "timeline.compute_all", json!({}));
+    assert!(rel(volume(&mut opened), cone) < 1e-9, "computed again: {}", volume(&mut opened));
 }

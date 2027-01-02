@@ -5300,6 +5300,36 @@ mod tests {
         assert!(!said.contains("A came out differently") && !said.contains("This version also builds"), "{said}");
     }
 
+    /// APP-182, decision 247: the copies a mirror and a pattern make of the pieces of a board kept whole
+    /// lie clear of it, and are left out by name with that reason. Where no such copy is made, nothing is
+    /// said of the pieces, whose material the board has. Opened, these designs show the pieces, as their
+    /// split failed when they were saved (#37848); the board is kept whole here as it is beside another
+    /// step that fails.
+    #[test]
+    fn copies_of_the_pieces_of_a_board_kept_whole_are_left_out_by_name() {
+        for (fixture, copies) in [
+            ("split-refused-then-split-0.70.0.sc", 0),
+            ("split-refused-then-mirrored-0.70.0.sc", 2),
+            ("split-refused-then-joined-0.70.0.sc", 0),
+            ("split-refused-then-whole-mirrored-0.70.0.sc", 0),
+            ("split-refused-between-patterns-0.70.0.sc", 2),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures").join(fixture);
+            let file = solidcraft_io::read_design_file_once(&path.to_string_lossy(), None::<fn(solidcraft_io::DesignPreview)>, false).unwrap();
+            let model = file.model.or(file.stale).expect("the model it was saved with");
+            let saved = model.final_state().unwrap();
+            let mut s = Session::with_model(Arc::new(file.doc), solidcraft_doc::Visibility::default(), solidcraft_doc::Model::default());
+            s.refresh();
+            assert!(s.model.results.iter().all(|r| r.error.is_none()), "{fixture}: {:?}", s.model.results);
+            let (opened, built) = (s.doc.clone(), model.built_features());
+            let (said, bases, _) = super::keep_bodies(&mut s, (&model, &opened), &saved, &built, None, &[], &super::NowBuilt::default());
+            assert!(bases.contains_key("B"), "{fixture}: the board is kept: {said:?}");
+            let said = said.join(" ");
+            let named = said.matches("It is made from a part of a body that is kept as it was saved, so it is left out").count();
+            assert!(named == copies && said.matches("also builds").count() == copies, "{fixture}: {said}");
+        }
+    }
+
     /// A 10 mm three-sided prism, equal sides bowed out by `bow`, its top a crowned patch whose edges were picked from the
     /// one at `first` on, stitched to it when `stitch`.
     fn capped(first: usize, bow: f64, crown: f64, stitch: bool) -> Session {

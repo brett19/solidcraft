@@ -8,6 +8,7 @@
 # and junit-gpu-1..4), run `cargo xtask known-failing --junit <dir>`, then drop each FIXED line and
 # add each REGRESSION line with its cause, from the test's failure message.
 solidcraft-doc::midsurface::tests::a_sheets_bound_is_read_from_the_kind_of_each_face scx has no proved bound yet for a sheet of a free-form face, so Midsurface refuses a free-form wall by name
+solidcraft-engine::cmd::open_saved_model::tests::a_loose_tolerance_hides_no_changed_face_and_makes_none_up SolidCraft 0.80.0 makes another dome for a crowned loop (#45366), scx the earlier one: the saved dome is kept and said to differ
 solidcraft-engine::cmd::surface::edge_pick_tests::a_second_extension_saved_on_another_side_stays_there_with_its_warning the saved name numbers the sheet's edges as solidcore orders them (the left edge), and here that number is the bottom edge: the saved body is kept and said to differ, 7024.463 mm2 rebuilt for 6966.298. The one-time lookup of saved picks (#45119) finds the edge the step used
 solidcraft-engine::integration::sheet_3d_first::check_1_two_free_form_panels_build_and_part_along_their_curved_edge Convert refuses a body with no plane, cylinder or cone (#6748; step 56 of the sheet metal plan, #34174)
 solidcraft-engine::integration::sheet_3d_first::check_1_two_panels_curved_both_ways_build_and_part_along_their_curved_edge Convert refuses a body with no plane, cylinder or cone (#6748; step 56)
@@ -18,6 +19,7 @@ solidcraft-engine::integration::sheet_3d_first::check_5_walls_that_run_through_e
 solidcraft-engine::integration::sheet_3d_first::check_6_a_flat_that_runs_over_itself_is_a_note_that_goes_once_it_does_not a flat that overlaps itself says nothing (#6748; step 60)
 solidcraft-engine::integration::sheet_3d_first::check_7_the_masters_are_faces_and_edges_in_space the masters can not be read from the design (#6748; step 55)
 solidcraft-engine::integration::sheet_3d_first::check_8_every_part_builds_with_the_flat_failing the solid is folded from the flat, so it fails with it (#6748; step 59)
+solidcraft-engine::tests::boundary_crown_saved::a_dome_in_a_plate_with_its_faces_in_another_order_opens_with_no_message SolidCraft 0.80.0 makes another dome for a crowned loop (#45366), scx the earlier one: the saved dome is kept and said to differ
 solidcraft-engine::tests::fillet_fit_taper_closes_to_a_point fillet status 1001 on the taper fit (radius 16 closing to 0), as on C++
 solidcraft-engine::tests::split_face_past_a_sharp_corner_saved::a_split_face_saved_by_0_70_0_keeps_its_next_step_on_the_same_piece Offset Face outwards of a face round an island level with it raises the island too on scx (tangency-labs/scx#4801), 120,000 mm3 instead of 119,300; after that, the piece saved as `in` #1 by solidcore is not the one scx calls `in` (#42580)
 solidcraft-io::native_cad::tests::a_freecad_parts_colours_come_in_without_step the cadmpeg reader drops a FreeCAD file's colours, all 18 faces of a part and its two instances, and says nothing (#42580)
