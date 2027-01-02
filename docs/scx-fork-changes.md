@@ -516,3 +516,5 @@ The groups are those of section 1. The figures above don't count these rows.
 | Loft | A loft saved with an older rule is built by that rule through scx; sections whose arcs turn by unlike angles, along rails or a centerline, still come out up to 1e-3 of the volume different, and the saved body stays. | C | 276 |
 | Offset curve | One on a face that does not reach its tolerance is refused, with how far off it is. | C | 277 |
 | Surfaces | A Boundary Surface saves the side it faces; main saves none. | C | 287 |
+| Drawings | A hatch runs up to round holes anywhere in its region; scx takes them only about the centre of a round outline. | B | 324 |
+| Shell | A shell to the outside keeps the body grown around the part, with its warning, where the kernel's own shell comes out faulty. | B | 325 |

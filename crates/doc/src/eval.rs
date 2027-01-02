@@ -46488,6 +46488,13 @@ fn eval_feature_kind(
                             };
                             let whole = crate::shell_outward::whole_walls(&mb.body, &made, &open_whole, (out, inn))?
                                 && crate::shell_outward::runs_over(&mb.body, &made, &open_whole, out)?.is_none();
+                            // The check after the feature would refuse a faulty one, and the grown body with what is said of
+                            // it is lost then. (A stop is passed on.)
+                            let whole = whole
+                                && match check_feature_body(&made, Some(&mb.body), &[&mb.body]).map_err(DocError::Kernel) {
+                                    Err(stop) if rebuild_stopped(&stop) => return Err(stop),
+                                    checked => checked.is_ok(),
+                                };
                             Ok(whole.then(|| (made, operands, thick.iter().map(thick_wall_placed).collect())))
                         };
                         let (cut, outer, cavity) = match hollowed {

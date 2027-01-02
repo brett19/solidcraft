@@ -128,6 +128,7 @@ pub mod spread;
 pub mod spread_sum;
 pub mod stepped_lines;
 pub mod stock_surf;
+pub mod strokes_past_circles;
 pub mod symmetry;
 pub mod tangent_chain;
 pub mod tangent_draft;
