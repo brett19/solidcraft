@@ -2,7 +2,9 @@
 //! main's kernel's): the midpoint rule over each face's trimmed parameter box, on scx's own
 //! trims and surfaces (`scx_bodyq::trimmed_face`). No mesh.
 
+use scx_num::budget::Budget;
 use scx_num::domain::ParamDomain;
+use scx_num::extent1d::Extent1d;
 use scx_num::vector2d::Point2;
 use scx_nurbs::Approach;
 use solidcraft_kernel_api::{AreaPart, AreaPlace, AreaSample, AreaSamples};
@@ -17,6 +19,16 @@ const SPACING_ROUNDS: usize = 40;
 /// between, so a surface whose derivative peaks inside the box is read there too.
 const LENGTH_GRID: u32 = 9;
 
+/// The pieces of its face's edges that one line across a face may look at, and how many more for
+/// each edge. Where a line just touches an edge, scx can halve that edge down to neighbouring
+/// numbers and look at a billion pieces; a line that crosses or misses its edges takes a few each.
+const LINE_WORK: u64 = 1 << 16;
+const LINE_WORK_AN_EDGE: u64 = 1 << 8;
+
+/// Where a strip is read, from its middle and in its widths: in the middle, and where that line
+/// spends its work, a little to either side of it.
+const BESIDE: [f64; 3] = [0.0, 1.0 / 64.0, -1.0 / 64.0];
+
 const WHAT: &str = "area samples";
 
 /// A face's points of one part, each with the area it stands for, and the strip the next part
@@ -27,6 +39,8 @@ type Made = (Vec<([f64; 3], f64)>, Option<u32>);
 struct Sampled<'a> {
     trims: scx_bodyq::TrimmedFace<'a>,
     surface: &'a scx_surface::Surface,
+    /// How many edges its loops run along, one that they run along twice counted twice.
+    edges: u64,
 }
 
 /// `uv` in the surface's domain: a trim's parameters may stray from it by a rounding.
@@ -96,8 +110,32 @@ impl Sampled<'_> {
         Ok([most[0] * (hi.x - lo.x), most[1] * (hi.y - lo.y)])
     }
 
-    /// The face's points, its box cut into `nu` strips across u and each strip's middle line, span
-    /// by span inside the trims, into pieces no longer than the box over `nv`: the middle of each
+    /// A line along v across the strip `du` wide round `u`, by its u, and its spans inside the trims:
+    /// the strip's middle line, or one beside it ([`BESIDE`]) where the middle one spends
+    /// [`LINE_WORK`]. The limit counts work and no time, so every machine reads the same line.
+    fn line(&self, u: f64, du: f64, budget: &mut Budget, stop: &crate::scx::CallStop) -> std::result::Result<(f64, Vec<Extent1d>), Unread> {
+        for beside in BESIDE {
+            let at = u + beside * du;
+            let allowed = LINE_WORK.saturating_add(LINE_WORK_AN_EDGE.saturating_mul(self.edges)).min(budget.remaining());
+            let mut work = Budget::new(allowed);
+            match self.trims.v_spans(at, &mut work, stop) {
+                Err(e @ scx_bodyq::BodyqError::Exhausted { .. }) => {
+                    budget.record(allowed);
+                    if budget.remaining() == 0 {
+                        return Err(unread(e));
+                    }
+                }
+                read => {
+                    budget.record(work.used());
+                    return read.map(|spans| (at, spans)).map_err(unread);
+                }
+            }
+        }
+        Err(Unread::Unsampled)
+    }
+
+    /// The face's points, its box cut into `nu` strips across u and the line of each
+    /// ([`Self::line`]), span by span inside the trims, into pieces no longer than the box over `nv`: the middle of each
     /// piece, with the strip's width times the piece's length times the area element there. Then
     /// the points of the trims, standing for no area, so that the edges and vertices are read: they
     /// are the strip past the last. Starts at strip `from` and ends after the strip that brings it
@@ -111,7 +149,8 @@ impl Sampled<'_> {
         let mut out = Vec::new();
         for i in from..nu {
             let u = lo.x + (f64::from(i) + 0.5) * du;
-            for span in self.trims.v_spans(u, &mut budget, stop).map_err(unread)? {
+            let (u, spans) = self.line(u, du, &mut budget, stop)?;
+            for span in spans {
                 let (a, b) = (span.min(), span.max());
                 let pieces = ((b - a) / longest).ceil().max(1.0).min(f64::from(nv));
                 let dv = (b - a) / pieces;
@@ -144,8 +183,8 @@ impl Body {
     /// the spacing coarsened to keep to about `max` points at most: points of the faces' own
     /// surfaces inside their trims, exact, no mesh. The points of the trims come too, standing for
     /// no area and outside that count. A face scx can't open, cut or evaluate gives none and is
-    /// listed as unsampled, in the part it starts in. The points of `part` of the body, with where
-    /// the next part starts ([`AreaSamples::next`]): a part ends with a strip of a face, so it may
+    /// listed as unsampled, and so is one
+    /// with a strip whose lines all spend their work. The points of `part` of the body, with where the next part starts ([`AreaSamples::next`]): a part ends with a strip of a face, so it may
     /// hold somewhat more than it asks. The spacing is the whole body's in every part. Stops with the
     /// work over this thread.
     ///
@@ -161,9 +200,10 @@ impl Body {
         let mut faces = Vec::with_capacity(self.face_count());
         for index in 0..self.face_count() {
             let id = self.face_id(index)?;
-            let surface = body.face(id).ok_or_else(|| KernelError::Internal(format!("{WHAT}: no face {index}")))?.surface();
+            let face = body.face(id).ok_or_else(|| KernelError::Internal(format!("{WHAT}: no face {index}")))?;
+            let (surface, edges) = (face.surface(), face.loops().map(|l| l.uses().len() as u64).sum());
             let read = scx_bodyq::trimmed_face(body, id).map_err(unread).and_then(|trims| {
-                let face = Sampled { trims, surface };
+                let face = Sampled { trims, surface, edges };
                 face.lengths(&stop).map(|lengths| (face, lengths))
             });
             faces.push(sampled(read)?);
@@ -198,8 +238,9 @@ impl Body {
                 Some((face, [u, v])) => sampled(face.points([pieces(*u, h) as u32, pieces(*v, h) as u32], from, left, &stop))?,
                 None => None,
             };
+            let unread = made.is_none();
             let (made, next) = made.unwrap_or_default();
-            if made.is_empty() && next.is_none() && from == 0 {
+            if unread || (made.is_empty() && next.is_none() && from == 0) {
                 out.unsampled.push(index);
             }
             out.points.extend(made.into_iter().map(|(point, area)| AreaSample { face: index, point, area }));
