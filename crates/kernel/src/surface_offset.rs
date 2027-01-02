@@ -4,7 +4,7 @@
 //! meet within the tolerance, so neighbouring faces moved to the same place along their shared
 //! edge (meeting smoothly) keep sharing it. Across a sharp edge, faces moved with
 //! [`OffsetCorners::Extended`] are to stay joined, each extended until the offsets meet or
-//! trimmed where they cross (tangency-labs/solidcraft#32027); scx has no joined sheet offset yet,
+//! trimmed where they cross (tangency-labs/solidcraft#32027); scx's joined sheet offset isn't used yet,
 //! so where such an edge would come apart the offset is not supported yet
 //! ([`crate::surfaces::offset_faces_joined`]). With [`OffsetCorners::Apart`] ([`offset_surface`])
 //! they come apart. Faces that

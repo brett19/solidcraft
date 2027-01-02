@@ -2544,8 +2544,8 @@ fn faces_back(body: &Body, face: usize, distance: f64, sheet: &scx_brep::Brep, m
 /// meeting smoothly, components none of which turns), that is the face-by-face offset itself,
 /// as main builds it. An edge three or more of them share has no one way their offsets meet
 /// across it: they move apart, as main moves them, with an [`OffsetKeptApart`] naming that edge.
-/// Any other sharp edge the faces share needs the joined construction, which scx has no
-/// counterpart of yet (`scx_offset::offset_sheets` moves each face on its own): refused as
+/// Any other sharp edge the faces share needs the joined construction, scx's
+/// `scx_offset::offset_sheets_with` with extended corners, which isn't used here yet: refused as
 /// not supported yet, naming the faces, never built apart in silence.
 ///
 /// # Errors
@@ -2580,7 +2580,7 @@ pub fn offset_faces_joined(body: &Body, picked: &[usize], distance: f64, toleran
     }
     let faces: Vec<String> = picked.iter().map(|&f| solidcraft_values::numbering::shown(f).to_string()).collect();
     Err(crate::route::not_yet(format!(
-        "Surface Offset with corners extended: faces {} turn across a sharp edge they share, and scx has no joined sheet offset (each face extended to meet its neighbour or trimmed where they cross); set Corners to Apart to offset each face on its own",
+        "Surface Offset with corners extended: faces {} turn across a sharp edge they share, and joining their offsets there isn't built in yet (each face extended to meet its neighbour or trimmed where they cross); set Corners to Apart to offset each face on its own",
         faces.join(", ")
     )))
 }

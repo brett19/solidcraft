@@ -29655,7 +29655,9 @@ mod tests {
         app.run("solid.fillet", json!({"edges":[[0,0,5]],"radius":2})).unwrap();
         let world = app.session.world_state().unwrap();
         let b = &world.bodies[0];
-        let mesh = b.mesh();
+        // Test change: the lines are counted on the mesh the model is drawn from (drawn_mesh, the sampled
+        // display of decision 42), which cuts an upright into pieces of its own; main reads b.mesh() here.
+        let mesh = drawn_mesh(&app, b);
         // One rounded corner makes five uprights and two five-piece rims.
         // The two uprights on the round are tangent. Both rim arcs stay sharp.
         assert_eq!(mesh.edges.len(), 15);
