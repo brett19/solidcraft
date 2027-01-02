@@ -389,10 +389,16 @@ fn begun_at(plane: &Plane, pieces: &[Piece], path: &[crate::PathSeg]) -> Vec<cra
 /// - square to the side that leaves its corner, inside, is `d = 4`: `V = 3 (1280 - 16 S) =
 ///   4224 - 384 sqrt 2`. It could come out as if drawn across the side that arrives.
 ///
-/// One square to the side that arrives, the path given from its corner, is carried as before, as if
+/// One square to the side that arrives, the path given from its corner, is carried in main as if
 /// across the side that leaves, `d = 2 sqrt 2`: `V = 3 (640 sqrt 2 - 8 S) = 1728 sqrt 2 + 192`. So
 /// is one 44 wide in the plane of a side of 40, over both its corners, from the one it is drawn
 /// at, `d = 44 sin 45 = 22 sqrt 2` inside: `V = 3 (7040 sqrt 2 - 968 S) = 23232 - 2112 sqrt 2`.
+///
+/// Test change (behaviour decision 316): these two don't depend on the side the path is given from either.
+/// The first follows the side it is square to, `d = 4` inside, as above. The second starts at the corner
+/// nearer its middle, the side's other one, 4 past it and 40 over the side, both at 45 degrees:
+/// `d = 2 sqrt 2` outside and `20 sqrt 2` inside, `V = 3 (320 (22 sqrt 2) + S (8 - 800)) =
+/// 2112 sqrt 2 + 19008`. Main gives that too for the path given from that corner.
 #[test]
 fn a_profile_on_a_corner_of_a_closed_path_sweeps_one_body_from_any_first_side() {
     let r = 20.0 / (PI / 8.0).det_sin();
@@ -420,9 +426,10 @@ fn a_profile_on_a_corner_of_a_closed_path_sweeps_one_body_from_any_first_side() 
         swept(&at(0, side(0)), &wide(-4.0, 0.0), &back(k), outside, &format!("beside the first side, the other way round, from {k}"));
         swept(&at(0, Vec3::Z.cross(side(0))), &wide(0.0, 4.0), &from(k), inside, &format!("square to the first side, from {k}"));
     }
-    let narrower = 1728.0 * root + 192.0;
-    swept(&at(0, Vec3::Z.cross(side(7))), &wide(0.0, 4.0), &from(0), narrower, "square to the last side");
-    swept(&at(1, side(0)), &wide(-44.0, 0.0), &from(1), 23232.0 - 2112.0 * root, "over the whole of the last side");
+    for k in 0..8 {
+        swept(&at(0, Vec3::Z.cross(side(7))), &wide(0.0, 4.0), &from(k), inside, &format!("square to the last side, from {k}"));
+        swept(&at(1, side(0)), &wide(-44.0, 0.0), &from(k), 2112.0 * root + 19008.0, &format!("over the whole of a side, from {k}"));
+    }
 }
 
 /// #38472: a profile clear of the path's corners is swept from the path's start, on its plane, as
@@ -2223,6 +2230,8 @@ fn a_closed_path_with_two_runs_in_the_profiles_plane_is_swept_from_either() {
     let plane = Plane { origin: Vec3::new(-30.0, 0.0, 0.0), x: Vec3::Y, y: Vec3::Z };
     for (lo, hi) in [(16.0, 18.0), (-18.0, -16.0)] {
         let bar = region(Loop2::polygon(&[Vec2::new(lo, 0.0), Vec2::new(hi, 0.0), Vec2::new(hi, 3.0), Vec2::new(lo, 3.0)]));
+        // Test change: the path is begun at the profile first.
+        let path = begun_at(&plane, &pieces_of(&bar), &path);
         let b = sweeps::sweep(&plane, &pieces_of(&bar), &path, true).unwrap_or_else(|e| panic!("{lo}..{hi}: {e}"));
         assert_eq!(b.validity(), Vec::<String>::new(), "{lo}..{hi}");
         close(volume(&b), 1176.0, 1e-9, "once round");

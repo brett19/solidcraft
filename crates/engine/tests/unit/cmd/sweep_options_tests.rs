@@ -448,13 +448,62 @@ fn a_leaning_sweep_round_a_closed_path_is_the_same_from_any_corner() {
     assert_eq!(said.len(), 1, "{said:?}");
 }
 
-/// Behaviour decision 316: a sweep saved before keeps the start it had. Round a circle of radius 20
-/// listed from (20, 0), a profile 4 x 3 at (-20, 0) was swept from (20, 0), on its plane too. A new
-/// sweep starts at the profile: Pappus, 12 x 40 pi, and it stays on the path. A redefine keeps the
-/// old start, and the field is saved only when set.
+/// Behaviour decision 316: a sweep saved before keeps the start it had. A regular octagon of side 40
+/// listed from its corner at 0 degrees, and a profile 4 inwards from that corner and 3 high, square to the
+/// side that arrives there. A new sweep follows that side, so the strip is 4 wide all round; the old one
+/// ran along the side that leaves, which the profile stands 45 degrees aslant to, so it is 2 sqrt 2 wide. A
+/// strip `d` wide inside holds `3 (320 d - S d^2)`, `S = 8 tan 22.5 = 8 (sqrt 2 - 1)`:
+/// 4224 - 384 sqrt 2 = 3680.942 and 1728 sqrt 2 + 192 = 2635.761. A redefine keeps the old start, and the
+/// field is saved only when set.
 #[test]
 fn a_sweep_saved_before_keeps_where_it_starts() {
-    let circle = || {
+    let radius = 20.0 / (PI / 8.0).det_sin();
+    let corner = |i: usize| {
+        let a = PI / 4.0 * (i % 8) as f64;
+        [radius * a.det_cos(), radius * a.det_sin()]
+    };
+    let octagon = || {
+        let mut s = crate::session();
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Path"}));
+        for i in 0..8 {
+            run(&mut s, "sketch.line", json!({"points": [corner(i), corner(i + 1)], "infer": false, "ids": [format!("l{i}")]}));
+        }
+        run(&mut s, "sketch.finish", json!({}));
+        // Inwards, square to the side from corner 7 to corner 0.
+        let (from, to) = (corner(7), corner(0));
+        let inwards = [(from[1] - to[1]) / 40.0, (to[0] - from[0]) / 40.0, 0.0];
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [to[0], to[1], 0], "x_dir": inwards, "y_dir": [0, 0, 1]}, "name": "Prof"}));
+        run(&mut s, "sketch.line", json!({"points": [[0, 0], [4, 0], [4, 3], [0, 3]], "closed": true, "infer": false}));
+        run(&mut s, "sketch.finish", json!({}));
+        s
+    };
+    let path: Vec<String> = (0..8).map(|i| format!("l{i}")).collect();
+    let root = 2f64.sqrt();
+    let saved = |s: &Session, id: u64| serde_json::to_value(&s.doc.feature(id).unwrap().kind).unwrap().to_string().contains("starts_at_crossing");
+
+    let mut new = octagon();
+    let id = sweep_rectangle(&mut new, json!({"path": path})).unwrap()["feature"].as_u64().unwrap();
+    let (volume, want) = (measure(&new, "Ring").volume, 4224.0 - 384.0 * root);
+    assert!((volume - want).abs() < 1e-6 * want, "{volume} for {want}");
+    assert!(saved(&new, id));
+
+    let mut old = octagon();
+    let id = sweep_rectangle(&mut old, json!({"path": path, "starts_at_crossing": false})).unwrap()["feature"].as_u64().unwrap();
+    let want = 1728.0 * root + 192.0;
+    for edit in ["as saved", "redefined"] {
+        let volume = measure(&old, "Ring").volume;
+        assert!((volume - want).abs() < 1e-6 * want, "{edit}: {volume} for {want}");
+        assert!(!saved(&old, id), "{edit}");
+        run(&mut old, "timeline.redefine", json!({"feature": id, "set": {"twist": "0 deg"}}));
+    }
+}
+
+/// Behaviour decision 316: round a circle the start makes no difference. Of radius 20, listed from (20, 0),
+/// with a profile 4 x 3 at (-20, 0), it is the same ring from either start: Pappus, 12 x 40 pi.
+#[test]
+fn a_sweep_round_a_circle_is_one_ring_from_either_start() {
+    let want = 12.0 * 40.0 * PI;
+    for at_crossing in [true, false] {
         let mut s = crate::session();
         run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Path"}));
         run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 20, "id": "l0"}));
@@ -462,24 +511,11 @@ fn a_sweep_saved_before_keeps_where_it_starts() {
         run(&mut s, "sketch.create", json!({"plane": {"origin": [-20, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "Prof"}));
         run(&mut s, "sketch.rectangle.center", json!({"center": [0, 0], "corner": [2, 1.5]}));
         run(&mut s, "sketch.finish", json!({}));
-        s
-    };
-    let mut new = circle();
-    let id = sweep_rectangle(&mut new, json!({"path": ["l0"]})).unwrap()["feature"].as_u64().unwrap();
-    let m = measure(&new, "Ring");
-    let want = 12.0 * 40.0 * PI;
-    assert!((m.volume - want).abs() < 1e-6 * want, "{} for {want}", m.volume);
-    assert!((m.bbox.max.x - 22.0).abs() < 0.01 && (m.bbox.min.x + 22.0).abs() < 0.01, "{:?}", m.bbox);
-    let saved = |s: &Session, id: u64| serde_json::to_value(&s.doc.feature(id).unwrap().kind).unwrap().to_string().contains("starts_at_crossing");
-    assert!(saved(&new, id));
-
-    let mut old = circle();
-    let id = sweep_rectangle(&mut old, json!({"path": ["l0"], "starts_at_crossing": false})).unwrap()["feature"].as_u64().unwrap();
-    assert!(!saved(&old, id));
-    let was = measure(&old, "Ring");
-    assert!((was.volume - want).abs() > 1.0 || (was.bbox.max.x - 22.0).abs() > 1.0, "the old start gives another shape: {was:?}");
-    run(&mut old, "timeline.redefine", json!({"feature": id, "set": {"twist": "0 deg"}}));
-    assert!(!saved(&old, id));
+        sweep_rectangle(&mut s, json!({"path": ["l0"], "starts_at_crossing": at_crossing})).unwrap();
+        let m = measure(&s, "Ring");
+        assert!((m.volume - want).abs() < 1e-6 * want, "{at_crossing}: {} for {want}", m.volume);
+        assert!((m.bbox.max.x - 22.0).abs() < 0.01 && (m.bbox.min.x + 22.0).abs() < 0.01, "{at_crossing}: {:?}", m.bbox);
+    }
 }
 
 /// Behaviour decision 316: where the old start gave no body at all, or was refused, a sweep saved
