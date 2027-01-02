@@ -2784,7 +2784,8 @@ Each entry says:
 - **Update Links** keeps the rule the import was made with, since the picks on it go by that.
 - **Decided:** the coordinator, 2027-01-01.
 - **Tests:** kernel `a_new_import_and_a_saved_one_read_the_same_bodies_by_their_own_numbers`; doc `file_numbers_are_saved_only_on_imports_that_have_it`; engine `an_import_keeps_the_numbers_it_was_made_with`.
-- **Status:** built; the time it saves is still to be measured.
+- **Measured (2027-01-01, scx 0.11.0):** 130 STEP imports of the repository's test files, each rebuilt with the mark and without it, processor time, best of three: 11.08 s and 11.76 s, with the same bodies. The saving is in files with a body that is read only as surfaces: `rod_doubled_edge.step` 0.33 s for 0.63 s, `ball_screw_flank.step` 3.92 s for 4.34 s.
+- **Status:** done.
 
 ### 315. A body the kernel's check refuses is a fault at once, without a second, certified run
 - **Before:** with "Certify geometry" off, a feature whose bodies the per-feature check refused, or in which the kernel panicked, ran once more certified (main's #34565 and #38767, decision 16). A window made that second run beside itself, and the feature stayed unsettled until it ended.
