@@ -1725,7 +1725,8 @@ fn keeps_far_edge(body: &Body, long: &Body, picked: Option<&[(usize, usize)]>, c
 }
 
 pub(crate) fn failed(what: &str, e: impl std::fmt::Display) -> KernelError {
-    KernelError::Failed(format!("extend: {what}: {e}"))
+    let said = format!("extend: {what}: {e}");
+    if crate::watch::stopped() { KernelError::Stopped(said) } else { KernelError::Failed(said) }
 }
 
 #[cfg(test)]

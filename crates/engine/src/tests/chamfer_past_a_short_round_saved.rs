@@ -17,10 +17,30 @@ fn failed(s: &Session) -> Vec<&str> {
     s.model.results.iter().filter(|r| r.error.is_some()).map(|r| r.name.as_str()).collect()
 }
 
+/// The plate of #45289 with a chamfer of `size`, by hand. Its outline is y = 0 from (32, 0) to the
+/// origin, x = 0 up to the edge, an arc of radius 3 about (2.5, h) and one of radius 20 about (12, 0),
+/// which join smoothly. The chamfer's foot on the wall is `size` below the edge. The other is `size`
+/// round the side from it, over the small arc (1.176433 long) and on along the large one. The plate is 6
+/// thick, and its area is the large arc's up to that foot and the flat's, by Green's theorem.
+fn chamfered_by(size: f64) -> f64 {
+    let h = (17.0_f64 * 17.0 - 9.5 * 9.5).sqrt();
+    let rise = (3.0_f64 * 3.0 - 2.5 * 2.5).sqrt();
+    let joint = solidcraft_math::det::atan2(h, -9.5);
+    let small = 3.0 * (solidcraft_math::det::atan2(rise, -2.5) - joint);
+    assert!(size > small, "{size} ends on the small arc");
+    let turn = joint - (size - small) / 20.0;
+    let (x, large) = (12.0 + 20.0 * turn.det_cos(), 0.5 * (400.0 * turn + 240.0 * turn.det_sin()));
+    6.0 * (large + 0.5 * x * (h + rise - size))
+}
+
 /// #45289: `chamfer-past-a-short-round-0.78.0.sc`, saved by SolidCraft 0.78.0, is the plate of the
 /// issue with a chamfer of 4, which took 9.14 off the flat side, and a hole of radius 2 after it.
-/// It opens as saved and the note says so. Undo shows the chamfer of 4: 3156.433092 by hand (the
-/// kernel's `a_chamfer_past_a_short_arc_keeps_its_flat_on_to_the_next_arc`) less the hole.
+/// It opens as saved and the note says so. Undo shows the chamfer of 4 ([`chamfered_by`]) less the hole.
+///
+/// Test change: main's test wants 3156.433092 less the hole. Main puts the chamfer's foot a straight 4
+/// from the edge on the circle of the small arc, carried on past the arc's end, and runs the flat on to
+/// the large arc, where it ends 6.457 round the side from the edge. Here the foot is 4 round the side,
+/// over the smooth joint onto the large arc (decision 99).
 #[test]
 fn a_chamfer_0_78_0_made_too_deep_past_a_short_round_gets_its_size() {
     let mut s = opened("chamfer-past-a-short-round-0.78.0.sc");
@@ -31,7 +51,7 @@ fn a_chamfer_0_78_0_made_too_deep_past_a_short_round_gets_its_size() {
     holds(&mut s, "kept as saved", saved);
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(failed(&s), [""; 0], "{:?}", s.model.results);
-    holds(&mut s, "rebuilt", 3_156.433_092 - 24.0 * PI);
+    holds(&mut s, "rebuilt", chamfered_by(4.0) - 24.0 * PI);
 }
 
 /// #45289: `chamfer-in-a-corner-on-a-round-0.78.0.sc`, saved by SolidCraft 0.78.0, has a chamfer of

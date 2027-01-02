@@ -454,7 +454,11 @@ fn a_wall_to_next_gives_solidcores_shapes() {
 }
 
 /// A face To Next names is the body's own number of it, for a body whose kernel numbers its faces
-/// otherwise: the underside of the third body, which reaches over half the profile.
+/// otherwise: the top of the third body, which reaches over half the profile.
+///
+/// Test change: main's kernel in this test makes its answer up and names the underside. Here scx gives
+/// the answer: the face that turns away from the start, beyond which the other half runs on
+/// ([`ToNextEnd::RunsOnPast`]), and of this box that is its top alone.
 #[test]
 fn to_next_names_faces_by_our_numbers_whatever_the_kernels_ids() {
     let probe = |a: [f64; 3], b: [f64; 3]| Body::held(std::sync::Arc::new(solidcraft_kernel_probe::ProbeBox::new(a, b).expect("a box")));
@@ -467,7 +471,7 @@ fn to_next_names_faces_by_our_numbers_whatever_the_kernels_ids() {
     let high = probe([-1.0, -1.0, 30.0], [11.0, 11.0, 32.0]);
     let end = extrude_to_next(&column, &[&aside, &mesh, &half, &high], v(0.0, 0.0, 1.0)).expect("an answer");
     let ToNextEnd::RunsOnPast { body: 2, face } = end else { panic!("{end:?}") };
-    assert!(half.planar_face(face).expect("a flat face").normal().z < -0.999, "face {face} is not the underside");
+    assert!(half.planar_face(face).expect("a flat face").normal().z > 0.999, "face {face} is not the top");
 }
 
 /// The loft from the rim of one round body to the rim of another, 20 mm further up, and from
