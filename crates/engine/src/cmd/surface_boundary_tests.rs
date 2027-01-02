@@ -700,6 +700,11 @@ fn g2_between_cut_edges_that_cross_knot_lines_builds() {
 /// curve's middle, `x = 240 (1/4 - t²)` and `y = 154 t³ + 121.5 t`: it passes (60, 0) with
 /// `y' = 121.5` and `x'' = -480`, so with radius `121.5² / 480 = 30.8`, bent towards -x.
 fn sheets_cut_along_a_bend(s: &mut Session) {
+    sheets_cut_along(s, [[0, -80], [80, -1], [80, 1], [0, 80]]);
+}
+
+/// The sheets of [`sheets_cut_along_a_bend`], cut along the cubic with control points `cut`.
+fn sheets_cut_along(s: &mut Session, cut: [[i32; 2]; 4]) {
     for (side, z) in [("Left", 0.0), ("Right", 300.0)] {
         let mut drawn = Vec::new();
         for (k, offset) in [-60.0, 60.0].into_iter().enumerate() {
@@ -714,7 +719,7 @@ fn sheets_cut_along_a_bend(s: &mut Session) {
         run(s, "surface.loft", json!({"sections": drawn, "body_name": side}));
     }
     run(s, "sketch.create", json!({"plane": "XY", "name": "Cut"}));
-    let cut = first(&run(s, "sketch.spline.control_point", json!({"points": [[0, -80], [80, -1], [80, 1], [0, 80]]}))["curves"]);
+    let cut = first(&run(s, "sketch.spline.control_point", json!({"points": cut}))["curves"]);
     run(s, "sketch.finish", json!({}));
     for (side, keep) in [("Left", [-100, 0, 0]), ("Right", [150, 0, 300])] {
         run(s, "surface.trim", json!({"body": side, "curves": {"sketch": "Cut", "curves": [cut]}, "keep": keep}));
@@ -768,6 +773,41 @@ fn a_boundary_surface_beside_a_tight_bend_stitches_to_both_sheets() {
         let mid = first(&made["created_bodies"]);
         let refused = s.execute("surface.stitch", &json!({"bodies": ["Left", "Right", mid]}));
         assert!(refused.is_err(), "{continuity}: {refused:?}");
+    }
+}
+
+/// How a tangent boundary surface meets the sheets beside it is measured with little work, also
+/// with "Certify geometry" on. The gap of the body sewn for it was proved to 1e-9 mm, which took
+/// 5 to 12 s for these edges, a gentle bend and a tight one; the surface itself takes half a second.
+///
+/// Both sheets are flat and the surface leaves each tangent to it, so a side that is measured has
+/// no gap and no angle. scx cannot read these sides at one of its places: such a side counts as
+/// unmeasured, and is not called sharp with an infinite angle.
+#[test]
+fn the_sides_of_a_boundary_surface_on_curved_edges_are_measured_with_little_work() {
+    for (cut, x) in [([[0, -80], [20, -30], [20, 30], [0, 80]], 15), ([[0, -80], [80, -1], [80, 1], [0, 80]], 60)] {
+        let mut s = Session::default();
+        sheets_cut_along(&mut s, cut);
+        let made = run(
+            &mut s,
+            "surface.boundary",
+            json!({"u": [
+                {"body": "Left", "edges": [[x, 0, 0]], "continuity": "g1"},
+                {"body": "Right", "edges": [[x, 0, 300]], "continuity": "g1"},
+            ], "body_name": "Mid"}),
+        );
+        let id = made["feature"].as_u64().unwrap();
+        let (sides, spent) = solidcraft_kernel::stop::within_polls(1 << 18, || s.model.boundary_sides(&s.doc, id));
+        assert!(!spent, "{cut:?}: the measurement takes more work than it should");
+        let sides = sides.unwrap();
+        assert_eq!(sides.len(), 2, "{cut:?}");
+        for side in &sides {
+            let r = &side.report;
+            assert_eq!((r.skipped, r.unmeasured + r.seams.len()), (0, 1), "{cut:?}, {}: {r:?}", side.curve);
+            for seam in &r.seams {
+                assert!(seam.gap_mm.value < 1e-3 && seam.normal_angle_deg.value < 0.01, "{cut:?}, {}: {seam:?}", side.curve);
+            }
+        }
     }
 }
 

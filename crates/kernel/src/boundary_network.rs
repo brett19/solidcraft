@@ -202,6 +202,16 @@ fn edge_chain(body: &Body, at: &[Vec3]) -> Result<(crate::surfaces::Chain, bool)
     }
 }
 
+/// `report` with the seams that scx could not read at every place counted as unmeasured. Such a
+/// seam's worst angle or curvature is infinite and its verdict "sharp", however smoothly the faces
+/// meet.
+fn read_all_along(mut report: crate::ContinuityReport) -> crate::ContinuityReport {
+    let found = report.seams.len();
+    report.seams.retain(|s| [&s.gap_mm, &s.normal_angle_deg, &s.curvature_jump_per_mm].iter().all(|w| w.value.is_finite()));
+    report.unmeasured += found - report.seams.len();
+    report
+}
+
 /// How the surface `made` (a boundary surface through `curve`, or the body it was joined into)
 /// meets the faces beside `curve`'s edges, between the surface's corners, which the edges may run
 /// past: each seam measured as `inspect.continuity` measures one (main's #40199), its edge a number
@@ -241,14 +251,17 @@ pub fn boundary_side_seams(
     // Joined, the chain's edges are seams of the body the surface went into.
     let joined = along(made)?;
     if !joined.is_empty() {
-        return crate::seam_diagnostics(made, &joined, samples, tolerances).map(Some);
+        return crate::seam_diagnostics(made, &joined, samples, tolerances).map(|r| Some(read_all_along(r)));
     }
-    let sewn = crate::surfaces::stitch_at_requested_tolerance(&[body, made], near)?;
+    // This body is measured and dropped, so how far its edges lie apart is sampled, whatever the
+    // design's "Certify geometry": proving it takes seconds where the edges are curved. What is
+    // reported is measured on the faces below.
+    let sewn = crate::rigor::with_rigor(crate::rigor::Rigor::Fast, || crate::surfaces::stitch_at_requested_tolerance(&[body, made], near))?;
     let seams = along(&sewn)?;
     if seams.is_empty() {
         return Ok(Some(crate::ContinuityReport { seams: Vec::new(), skipped: chain.len(), unmeasured: 0 }));
     }
-    crate::seam_diagnostics(&sewn, &seams, samples, tolerances).map(Some)
+    crate::seam_diagnostics(&sewn, &seams, samples, tolerances).map(|r| Some(read_all_along(r)))
 }
 
 /// The furthest a surface may stray from a straight line drawn in one of its curves, mm (main's

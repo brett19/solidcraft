@@ -2841,6 +2841,16 @@ Each entry says:
 - **Decided:** the owner, 2026-12-14, for the corner (PF3962); scx, 2026-12-31 and 2027-01-02, for the low side.
 - **Tests:** engine `two_rounds_that_use_up_a_split_bevel_are_both_built`, `a_split_bevel_0_71_0_gave_one_round_gets_both_when_its_design_is_opened` (Test change).
 
+### 332. A side of a Boundary Surface that can't be read all along counts as not measured
+- **The case:** Boundary Surface reports how it meets the faces beside each tangent or curvature side (main's #40199). For that the surface and the face are sewn into a body that is measured and dropped.
+- **SolidCraft's main:** reports the largest gap, angle and curvature difference among the places it can read.
+- **Now:** a side with a place that scx can't read is counted in `unmeasured`, and the window shows no figures for it. It was reported as sharp, with an infinite angle, on surfaces that are tangent there.
+- **The sewing:** the gap between the joined edges is sampled, whatever "Certify geometry" says, as the body is dropped. Proving it took 5 to 12 s of processor time on a side along one bent edge. The boundary surface itself isn't touched, and the figures come from the faces, not from the sewing.
+- **Inspect > Continuity** is unchanged: it still reports such an edge as sharp, without an angle.
+- **Decided:** the coordinator, 2027-01-02.
+- **Tests:** engine `the_sides_of_a_boundary_surface_on_curved_edges_are_measured_with_little_work`.
+- **Status:** done.
+
 ### 312. A chamfer wider than its floor ends at the wall's foot, and the feature says so
 - **The case:** a chamfer, or a round, on the edge of a step's floor or beside a boss, wider than the floor between the edge and the wall. Decision 179 covers the same case with "keep edges"; this one is for the usual setting and for "roll past".
 - **On solidcore (0.79.0):** a chamfer is cut on under the wall, so the wall above it overhangs. A round stops at the wall.

@@ -528,3 +528,4 @@ The groups are those of section 1. The figures above don't count these rows.
 | Surfaces | A surface offset from a hollow's wall looks away from the material, as the picked face does. | B | 323 |
 | Files | A saved body that is open at a corner is shown as rebuilt, and the open says so; no other saved body gives way. | C | 328 |
 | Fillet | Two rounds over a bevel they take whole stay one round where the side is lower than the radius; main goes back to two. | C | 330 |
+| Surfaces | A tangent side of a Boundary Surface that can't be read at every place counts as not measured; main gives the largest figure of the places it can read. | C | 332 |
