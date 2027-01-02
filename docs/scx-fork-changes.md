@@ -521,3 +521,10 @@ The groups are those of section 1. The figures above don't count these rows.
 | Shell | A shell to the outside keeps the body grown around the part, with its warning, where the kernel's own shell comes out faulty. | B | 325 |
 | Sheet metal | A flange warns where the kernel's refusal leaves a slot in its corner with a wall. | A | 326 |
 | Sheet metal | A wall that covers a leaning flange's end stops at its own top, where solidcore leaves a nib above it. | C | 329 |
+| Messages | A step that needs more work than one step may take says so, in place of "the operation failed". | B | 305 |
+| Features | A body the kernel's check refuses fails the feature at once; the second, certified run is gone. | C | 315 |
+| Sweep | A sweep round a closed path starts at its profile, whichever curve the path is listed from. | A | 316 |
+| Features | A feature whose kernel result is a body with nothing in it is refused with a message. | A | 320 |
+| Surfaces | A surface offset from a hollow's wall looks away from the material, as the picked face does. | B | 323 |
+| Files | A saved body that is open at a corner is shown as rebuilt, and the open says so; no other saved body gives way. | C | 328 |
+| Fillet | Two rounds over a bevel they take whole stay one round where the side is lower than the radius; main goes back to two. | C | 330 |
