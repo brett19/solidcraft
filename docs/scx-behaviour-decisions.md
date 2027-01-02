@@ -2718,6 +2718,15 @@ Each entry says:
 - **Saved designs:** a design saved by an earlier test build with such an offset thickened changes shape when it is rebuilt: the wall lies on the other side of the sheet. The step says that it came out differently. There is no special rule to keep the old side.
 - **Tests:** `the_offset_of_a_hollows_wall_thickens_away_from_the_material`, `a_bore_and_the_round_at_its_mouth_offset_to_one_side`, `an_emboss_in_a_hollow_stands_on_its_wall_and_a_deboss_goes_into_it`, `a_liner_round_60_grew_back_to_the_block_is_rebuilt_into_the_bore_and_says_so`.
 
+### 324. A hatch runs up to round holes wherever they are
+- **The case:** a hatch over a region with a round hole: a plate with a bore in a drawing, the cut face of a section, a sketch region. Or a ring whose hole is off its centre.
+- **Before, on scx:** refused ("hatch_boundary", or "hatch_eccentric_hole" for the ring), and a section's cut face came out without its hatch. scx takes straight sides, or a circle with one round hole about the same centre. SolidCraft hands round holes over as circles since it stopped cutting them into short sides.
+- **Now:** scx hatches the region without its round holes, and what lies inside each hole is taken out of the lines. They end on the circle itself, as on solidcore. Dashes and dots go on behind a hole as if the line went through it. A line that only touches a hole stays whole.
+- **Unchanged:** what scx hatches by itself is its own answer as before. A hole that touches or crosses the outline is still refused, and an outline with arcs is still cut into short sides by the drawing.
+- **Until scx does it:** this goes once scx takes a region with round holes anywhere.
+- **Decided:** the port coordinator, 2027-01-02.
+- **Tests:** math `a_stroke_loses_what_lies_inside_the_circles`; kernel `a_hatch_runs_up_to_round_holes_wherever_they_are`, `a_line_that_touches_a_round_hole_stays_whole`, `dashes_and_dots_go_on_behind_a_round_hole_in_step`, `five_hundred_round_holes_are_hatched_exactly`, `a_region_scx_hatches_is_left_to_it`; engine `a_rectangle_with_a_round_hole_takes_a_hatch`, `a_cut_only_section_keeps_holes_and_shows_only_the_bodies_it_cuts`.
+
 ### 301. The rebuild of a design another version saved can be stopped, and the design stays savable (APP-271)
 - **The case:** a design saved by another version, or by SolidCraft on solidcore, shows at once with the shapes in its file, and is rebuilt beside the window once that is idle. The rebuild had no row in the operations panel and no Cancel, and every save waited for it. With a star swept with a full turn of twist and rounded on all edges, round 57 took over 25 minutes.
 - **Now:** the rebuild has the row "Rebuilding the design" in the operations panel, with its progress and an X. A save that waits for it can be cancelled: it ends at once, writes nothing, and the rebuild goes on.
