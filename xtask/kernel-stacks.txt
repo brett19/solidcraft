@@ -18,6 +18,7 @@ apps/solidcraft/src/lib.rs:usage_http sends usage statistics over HTTP
 apps/solidcraft/src/nav_bridge.rs talks to the 3D mouse bridge process
 apps/solidcraft/src/open_with.rs waits for the default app's child process
 apps/solidcraft/src/openaxis.rs reads a 3D mouse device
+apps/solidcraft/src/settings_writer.rs:start writes the settings file
 apps/solidcraft/src/single_instance.rs forwards a second launch's files to the running window
 apps/solidcraft/src/space_mouse.rs reads a 3D mouse device
 apps/solidcraft/src/system_quit.rs listens for the system's quit request
@@ -31,6 +32,7 @@ crates/kernel/src/lib.rs:catch_worker_panic one thread that only panics, to test
 crates/mcp/src/backend/remote.rs subscribes to the app's control stream on a socket
 crates/mcp/src/server.rs reads and writes the MCP streams; tool calls run on the caller's thread (8 MiB main thread), side calls go to the app over its socket
 crates/sketch/src/fonts/fallback.rs searches the system's fonts
+crates/sketch/src/text.rs:fonts_with searches the system's fonts for the characters a text lacks
 crates/ui-egui/src/agent_chat/ talks to agent processes and HTTP endpoints; their tool calls come back through the control channel
 crates/ui-egui/src/ai_connect.rs writes an agent's connection settings
 crates/ui-egui/src/browser/point_cloud_tracks.rs sorts a point cloud's tracks for the Browser

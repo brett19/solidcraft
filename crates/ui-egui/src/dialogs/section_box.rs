@@ -47,7 +47,7 @@ impl<K, T: Send + Sync + 'static> Job<K, T> {
         };
         // The browser has no threads, and a machine may have none left: it is done here then.
         #[cfg(not(target_arch = "wasm32"))]
-        if std::thread::Builder::new().name(name.into()).spawn(run.clone()).is_err() {
+        if solidcraft_engine::kernel::kernel_thread(name).spawn(run.clone()).is_err() {
             run();
         }
         #[cfg(target_arch = "wasm32")]

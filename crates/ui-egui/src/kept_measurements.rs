@@ -263,7 +263,7 @@ fn start(app: &mut SolveApp, design: Design) {
         let _ = tx.send(list.map_err(|e| e.to_string()));
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let started = std::thread::Builder::new().name("kept measurements".into()).spawn(measure).is_ok();
+    let started = solidcraft_engine::kernel::kernel_thread("kept measurements").spawn(measure).is_ok();
     #[cfg(target_arch = "wasm32")]
     let started = {
         measure();

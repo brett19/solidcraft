@@ -138,7 +138,7 @@ fn launch(app: &mut SolveApp, ctx: &egui::Context) {
         let (tx, done) = std::sync::mpsc::channel();
         let progress = Arc::new(Progress::default());
         let (watching, ctx) = (progress.clone(), ctx.clone());
-        let spawned = std::thread::Builder::new().name("STEP PMI preview".into()).spawn(move || {
+        let spawned = solidcraft_engine::kernel::kernel_thread("STEP PMI preview").spawn(move || {
             let answer = solidcraft_engine::doc::progress::watch(watching, || find(&mut copy, options, &language));
             let _ = tx.send(answer);
             ctx.request_repaint();
