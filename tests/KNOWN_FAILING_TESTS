@@ -8,6 +8,7 @@
 # and junit-gpu-1..4), run `cargo xtask known-failing --junit <dir>`, then drop each FIXED line and
 # add each REGRESSION line with its cause, from the test's failure message.
 solidcraft-doc::midsurface::tests::a_sheets_bound_is_read_from_the_kind_of_each_face scx has no proved bound yet for a sheet of a free-form face, so Midsurface refuses a free-form wall by name
+solidcraft-engine::cmd::surface::edge_pick_tests::a_second_extension_saved_on_another_side_stays_there_with_its_warning the saved name numbers the sheet's edges as solidcore orders them (the left edge), and here that number is the bottom edge: the saved body is kept and said to differ, 7024.463 mm2 rebuilt for 6966.298. The one-time lookup of saved picks (#45119) finds the edge the step used
 solidcraft-engine::integration::sheet_3d_first::check_1_two_free_form_panels_build_and_part_along_their_curved_edge Convert refuses a body with no plane, cylinder or cone (#6748; step 56 of the sheet metal plan, #34174)
 solidcraft-engine::integration::sheet_3d_first::check_1_two_panels_curved_both_ways_build_and_part_along_their_curved_edge Convert refuses a body with no plane, cylinder or cone (#6748; step 56)
 solidcraft-engine::integration::sheet_3d_first::check_2_a_closed_tube_is_whole_with_a_warning_and_unfolds_once_slit Convert slits the closed tube by itself, 36,249.14 mm3 instead of 36,442.47 (#6748; step 56)
