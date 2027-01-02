@@ -2711,7 +2711,11 @@ fn keep_bodies(
         // size said to be the saved one's. Undo gives it ([`keep_but_now_built`]).
         if let Some(gap) = now_built_then.open.get(&body.name).filter(|_| still_built) {
             let why = Differs::Changed(format!("the saved shape is not closed: one of its edges stops {gap:.3} mm short of a corner"));
-            warnings.push(not_kept(&body.name, &why, "the file does not say what closes it there"));
+            warnings.push(format!(
+                "{}{}",
+                not_kept(&body.name, &why, "the file does not say what closes it there, and states no volume for it"),
+                said_size(&body.name, &rebuilt)
+            ));
             continue;
         }
         match freeze_as_saved(s, body) {
