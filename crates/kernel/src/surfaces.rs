@@ -199,12 +199,17 @@ fn faced(brep: scx_brep::Brep, roles: Roles, sides: Option<&[Side]>) -> Result<(
             break;
         }
     }
+    turned_over(brep, roles, &turn)
+}
+
+/// The sheet `brep` with its faces `turn` turned over, and the roles of its faces.
+fn turned_over(brep: scx_brep::Brep, roles: Roles, turn: &[FaceId]) -> Result<(scx_brep::Brep, Roles)> {
     if turn.is_empty() {
         return Ok((brep, roles));
     }
     with_cx(|cx| {
         let mut draft = brep.edit();
-        draft.turn_over(cx.doc, &turn).map_err(|e| scx_err("facing the sheet's faces", format!("{e:?}")))?;
+        draft.turn_over(cx.doc, turn).map_err(|e| scx_err("facing the sheet's faces", format!("{e:?}")))?;
         let (turned, changes) = draft.finish(cx.doc).map_err(|e| scx_err("facing the sheet's faces", format!("{e:?}")))?;
         let roles = carried(&turned, &changes, &[&roles]);
         Ok((turned, roles))
@@ -1465,13 +1470,42 @@ pub fn emboss_slab_under(
     let res = body.scx()?.resolution();
     let profiles = regions.iter().map(|r| crate::prism::loose::checked(r, res)).collect::<Result<Vec<_>>>()?;
     let at = crate::scx::point([at.x, at.y, at.z]);
-    let slab = with_cx(|cx| scx_offset::slab_under(body.scx()?, id, at, &frame, &profiles, lo, hi, cx).map_err(|e| scx_err("emboss", e)))?;
-    Ok(match slab {
-        Ok(brep) => Ok(Body::of_brep(brep)),
-        Err(scx_offset::NoCroppedSlab::Pole) => Err(NoCroppedSlab::Pole),
-        Err(scx_offset::NoCroppedSlab::TwoSides) => Err(NoCroppedSlab::TwoSides),
-        Err(scx_offset::NoCroppedSlab::NoPiece) => Err(NoCroppedSlab::NoPiece),
-    })
+    let between = |from: f64, to: f64| -> Result<std::result::Result<Body, NoCroppedSlab>> {
+        let slab = with_cx(|cx| scx_offset::slab_under(body.scx()?, id, at, &frame, &profiles, from, to, cx).map_err(|e| scx_err("emboss", e)))?;
+        Ok(match slab {
+            Ok(brep) => Ok(Body::of_brep(brep)),
+            Err(scx_offset::NoCroppedSlab::Pole) => Err(NoCroppedSlab::Pole),
+            Err(scx_offset::NoCroppedSlab::TwoSides) => Err(NoCroppedSlab::TwoSides),
+            Err(scx_offset::NoCroppedSlab::NoPiece) => Err(NoCroppedSlab::NoPiece),
+        })
+    };
+    // scx offsets the piece by the first height and thickens it along its surface's own normal, which
+    // may look back at the body, as in `offset_faces`: such a slab ends at `lo`, not at `hi`. From
+    // `hi`, as thick, it ends at `lo` and is the one asked for.
+    match between(lo, hi)? {
+        Ok(slab) if !rises_past(&slab, body, face, f64::midpoint(lo, hi))? => between(hi, hi + (hi - lo)),
+        made => Ok(made),
+    }
+}
+
+/// Whether a face of `slab` has a point inside it more than `height` from face `face` of `body`, along
+/// that face's outward normal at the foot of that point.
+///
+/// # Errors
+/// Where the height of no face of `slab` can be told: the slab may then lie on the wrong side.
+fn rises_past(slab: &Body, body: &Body, face: usize, height: f64) -> Result<bool> {
+    let mut told = false;
+    for f in 0..slab.face_count() {
+        let at = slab.point_inside_face(f)?;
+        let Some(foot) = crate::distance::point_closest(at, body, crate::distance::Members::Faces(&[face]))? else { continue };
+        // (a face has a normal only at a point on it: `at` itself is off it)
+        let Some(out) = body.face_normal_at(face, foot.to)? else { continue };
+        if (at - foot.to).dot(out) > height {
+            return Ok(true);
+        }
+        told = true;
+    }
+    if told { Ok(false) } else { Err(failed("emboss: which side of the face the raised part lies on could not be told")) }
 }
 
 /// The faces of edge `e`'s uses in `sewn`, one per use.
@@ -2452,7 +2486,8 @@ pub fn offset_faces(body: &Body, picked: &[usize], distance: f64, tolerance: f64
     }
     let asks = picked.iter().map(|f| Ok((body.face_id(*f)?, Length::from_mm(distance)))).collect::<Result<Vec<_>>>()?;
     let aim = if tolerance.is_finite() && tolerance > 0.0 { tolerance } else { 1e-3 };
-    let s = with_cx(|cx| scx_offset::offset_sheets(body.scx()?, &asks, aim, cx).map_err(|e| scx_err("offset faces", e)))?;
+    let brep = body.scx()?;
+    let s = with_cx(|cx| scx_offset::offset_sheets(brep, &asks, aim, cx).map_err(|e| scx_err("offset faces", e)))?;
     crate::scx::warned::say_all("offset", Some(body), &s.done.report.warnings);
     // scx's changes are over the sheets it stitched, one a face, not over `body`: the faces it
     // says each asked face went to give the history.
@@ -2460,7 +2495,36 @@ pub fn offset_faces(body: &Body, picked: &[usize], distance: f64, tolerance: f64
     for (made, &face) in s.faces.iter().zip(picked) {
         roles.entry(made.face).or_default().push(FaceOrigin::Offset { operand: 0, face });
     }
-    Ok(fresh(s.done.body, &roles, &[body]))
+    // scx moves each face away from the material but leaves it on its surface's own side: the wall of a
+    // bore can come out facing back at the block, and Thicken and Emboss would grow it that way. Faces
+    // that close up are a solid, which knows its outside.
+    let mut turn: Vec<FaceId> = Vec::new();
+    if !s.closed {
+        for (made, &face) in s.faces.iter().zip(picked) {
+            if faces_back(body, face, distance, &s.done.body, made.face)? {
+                turn.push(made.face);
+                turn.extend(&made.caps);
+            }
+        }
+    }
+    let (sheet, roles) = turned_over(s.done.body, roles, &turn)?;
+    Ok(fresh(sheet, &roles, &[body]))
+}
+
+/// Whether the face `made` of `sheet`, face `face` of `body` moved by `distance` along its outward
+/// normal, looks the other way than that face does: by scx's normals of both at a point inside the face
+/// and where that point moved to.
+fn faces_back(body: &Body, face: usize, distance: f64, sheet: &scx_brep::Brep, made: FaceId) -> Result<bool> {
+    let untold = || {
+        let shown = solidcraft_values::numbering::shown(face);
+        failed(format!("offset faces: which side the offset of face {shown} looks to could not be told"))
+    };
+    let at = body.point_inside_face(face)?;
+    let out = body.face_normal_at(face, at)?.ok_or_else(untold)?;
+    let mut budget = crate::scx::budget();
+    let stop = crate::scx::call_stop();
+    let moved = scx_bodyq::face_normal_at(sheet, made, xp(at + out * distance), &mut budget, &stop).map_err(|e| scx_err("offset faces", e))?;
+    Ok(crate::loft_shape::sv(moved.ok_or_else(untold)?).dot(out) < 0.0)
 }
 
 /// [`offset_faces`] with the picked faces' sharp edges kept joined (main #32959,

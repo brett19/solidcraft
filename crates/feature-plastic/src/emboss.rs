@@ -4493,6 +4493,62 @@ mod tests {
         assert_eq!(e.to_string(), format!("{top} (profile 1 of 1 runs past the top)"));
     }
 
+    /// An emboss in a hollow that is no cylinder's stands on its wall and a deboss goes into the
+    /// material, as on a wall that bulges out. A trough whose floor is the parabola z = 20 + x² / 40,
+    /// drawn as a spline, with a hump of the same shape upside down for the bulging side, each raised
+    /// and sunk by 1. By hand: over each x the
+    /// floor moved by `d` along its normal is at the height of the point `u` with
+    /// `x = u - d s(u)`, `s` the sine of the floor's slope there.
+    #[test]
+    fn an_emboss_in_a_hollow_stands_on_its_wall_and_a_deboss_goes_into_it() {
+        let trough = |sign: f64| {
+            let [b, p1, p2, a] = [(-20., 30.), (-20. / 3., 50. / 3.), (20. / 3., 50. / 3.), (20., 30.)]
+                .map(|(x, z)| Vec2::new(x, if sign > 0. { z } else { 50. - z }));
+            let floor = Seg2::Cubic { p0: b, p1, p2, p3: a };
+            let far = if sign > 0. { 60. } else { 0. };
+            let line = |a: Vec2, b: Vec2| Seg2::Line { a, b };
+            let (c, d) = (Vec2::new(a.x, far), Vec2::new(b.x, far));
+            let outline = Loop2 { segs: vec![floor, line(a, c), line(c, d), line(d, b)] };
+            let region = Region2 { outer: if sign > 0. { outline } else { outline.reversed() }, holes: vec![] };
+            let plane = Plane::new(Vec3::ZERO, Vec3::X, Vec3::Z).unwrap();
+            let bar = solidcraft_kernel::extrude(&plane, &[region], -30., 30.).unwrap().remove(0);
+            if sign < 0. {
+                return bar;
+            }
+            let block = solidcraft_kernel::box_solid(Vec3::new(-30., -30., 0.), Vec3::new(30., 30., 40.)).unwrap();
+            solidcraft_kernel::boolean(&block, &bar, solidcraft_kernel::BoolOp::Cut).unwrap().unwrap()
+        };
+        let rect = |x0: f64, x1: f64| Region2 {
+            outer: Loop2::polygon(&[Vec2::new(x0, -5.), Vec2::new(x1, -5.), Vec2::new(x1, 5.), Vec2::new(x0, 5.)]),
+            holes: vec![],
+        };
+        let above = Plane::new(Vec3::new(0., 0., 70.), Vec3::X, Vec3::Y).unwrap();
+        // Over x from 2 to 8 and 10 across: `bulge` is 1 for the trough's floor, -1 for the hump's.
+        let between = |bulge: f64, d: f64| {
+            let n = 4000;
+            let rise = |x: f64| {
+                let mut u = x;
+                for _ in 0..60 {
+                    let s = bulge * u / 20.;
+                    u = x + d * s / (1. + s * s).sqrt();
+                }
+                let s = bulge * u / 20.;
+                bulge * (u * u - x * x) / 40. + d / (1. + s * s).sqrt()
+            };
+            (0..n).map(|k| rise(2. + 6. * (f64::from(k) + 0.5) / f64::from(n))).sum::<f64>() * 6. / f64::from(n) * 10.
+        };
+        for (name, body, bulge, z) in [("trough", trough(1.), 1., 20.625), ("hump", trough(-1.), -1., 29.375)] {
+            let at = Vec3::new(5., 0., z);
+            let (distance, floor) = body.nearest_face(at).unwrap();
+            assert!(distance < 1e-9, "{name}: the pick is {distance} off the floor");
+            for depth in [1., -1.] {
+                let made = emboss_project_face(&body, floor, at, &above, &[rect(2., 8.)], depth).unwrap();
+                let (change, want) = (volume(&made) - volume(&body), between(bulge, depth));
+                assert!((change - want).abs() < 1e-5 * want.abs(), "{name}, depth {depth}: changed by {change}, by hand {want}");
+            }
+        }
+    }
+
     /// #21567, on a face that is no cylinder: the side of a cone of radius 30 at z = 0 and 15 at
     /// z = 40, so `r(z) = 30 - 0.375 z`, leaning from the axis by the angle whose cosine is
     /// `40 / sqrt(40² + 15²)`. The side offset by `d` along its normal is the cone of radius
@@ -4538,7 +4594,7 @@ mod tests {
         // On the cone the raised shape lies outside the face and the cut inside it; in the hole
         // the raised shape lies inside the hole's face, as the cone's cut does.
         for (body, name, depth, offset) in
-            [(&cone, "cone", 1., 1.), (&cone, "cone", -1., -1.), (&cone, "cone", -1.5, -1.5), (&holed, "hole", 1., -1.)]
+            [(&cone, "cone", 1., 1.), (&cone, "cone", -1., -1.), (&cone, "cone", -1.5, -1.5), (&holed, "hole", 1., -1.), (&holed, "hole", -1., 1.)]
         {
             let (change, want) = (embossed(body, &[rect(-20., 20.)], depth).unwrap(), between(offset) * depth.signum());
             assert!((change - want).abs() < 1e-4 * want.abs(), "{name}, depth {depth}: changed by {change}, want {want}");

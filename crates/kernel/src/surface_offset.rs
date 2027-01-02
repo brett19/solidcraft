@@ -357,6 +357,87 @@ mod tests {
         assert!((m.bbox.min.z + 5.0).abs() < 1e-9 && (m.bbox.max.z + 5.0).abs() < 1e-9, "{m:?}");
     }
 
+    /// The offset of a hollow's wall faces the way the wall does, away from the material: thickened, it
+    /// grows further into the hollow, by a negative thickness back to the block. A bore of radius 20, a
+    /// conical hole (30 to 15 over 40) and half a ball of radius 20, in a block 80 x 80 x 40, and the same
+    /// walls on the plug that fills each, where outward is away from the axis. Offset by `d` and thickened
+    /// by `t`, the wall lies between `d` and `d + t` along the outward normal.
+    #[test]
+    fn the_offset_of_a_hollows_wall_thickens_away_from_the_material() {
+        use solidcraft_values::{Plane, Vec2};
+        use std::f64::consts::PI;
+        let cos = 40.0 / 1825f64.sqrt();
+        // What lies between the plug's wall and that wall moved by `w` away from the axis. The cone's ends
+        // are square to its side, 40 / cos long and 22.5 from the axis in the middle (Pappus).
+        let bore = |w: f64| PI * 40.0 * (40.0 * w + w * w);
+        let cone = |w: f64| 2.0 * PI * (40.0 / cos) * (22.5 * w + w * w * cos / 2.0);
+        let ball = |w: f64| 2.0 / 3.0 * PI * ((20.0 + w) * (20.0 + w) * (20.0 + w) - 8000.0);
+        let block = box_solid(Vec3::new(-40.0, -40.0, 0.0), Vec3::new(40.0, 40.0, 40.0)).unwrap();
+        let side = solidcraft_values::Region2 {
+            outer: solidcraft_values::Loop2::polygon(&[Vec2::ZERO, Vec2::new(30.0, 0.0), Vec2::new(15.0, 40.0), Vec2::new(0.0, 40.0)]),
+            holes: vec![],
+        };
+        let upright = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
+        let frustum = crate::revolve(&upright, &[side], Vec2::ZERO, Vec2::new(0.0, 1.0), 2.0 * PI).unwrap().remove(0);
+        let bowl = sphere(Vec3::new(0.0, 0.0, 40.0), 20.0).unwrap();
+        let bowl = crate::boolean(&bowl, &block, crate::BoolOp::Intersect).unwrap().unwrap();
+        let plugs: [(&str, Body, Vec3, &dyn Fn(f64) -> f64); 3] = [
+            ("bore", cylinder(Vec3::ZERO, Vec3::Z, 20.0, 40.0).unwrap(), Vec3::new(20.0, 0.0, 20.0), &bore),
+            ("cone", frustum, Vec3::new(22.5, 0.0, 20.0), &cone),
+            ("ball", bowl, Vec3::new(12.0, 0.0, 24.0), &ball),
+        ];
+        for (name, plug, at, moved) in plugs {
+            let holed = crate::boolean(&block, &plug, crate::BoolOp::Cut).unwrap().unwrap();
+            for (part, body, away) in [("hole", &holed, -1.0), ("plug", &plug, 1.0)] {
+                for d in [1.0, -1.0, 0.0] {
+                    let sheet = offset_surface(body, &[face_at(body, at)], d, 0.01).unwrap();
+                    for t in [1.0, -1.0] {
+                        let wall = crate::surfaces::thicken(&sheet, t, false).unwrap();
+                        let want = (moved(away * (d + t)) - moved(away * d)).abs();
+                        let got = wall.volume_at(1e-9).unwrap();
+                        assert!((got - want).abs() < 1e-6 * want, "{name}, {part}, offset {d}, thickened {t}: {got}, by hand {want}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The wall of a bore (radius 20, concave) and the round of 3 at its mouth (convex), offset together,
+    /// are one sheet that looks out of the block everywhere, and thickened it grows away from the block
+    /// along both. By hand: the bore's ring is 37 high, the round's a quarter of a ring about the circle
+    /// of radius 23, so its area's distance from the axis is 23 less the quarter ring's own (Pappus).
+    #[test]
+    fn a_bore_and_the_round_at_its_mouth_offset_to_one_side() {
+        use std::f64::consts::PI;
+        let block = box_solid(Vec3::new(-40.0, -40.0, 0.0), Vec3::new(40.0, 40.0, 40.0)).unwrap();
+        let holed = crate::boolean(&block, &cylinder(Vec3::ZERO, Vec3::Z, 20.0, 40.0).unwrap(), crate::BoolOp::Cut).unwrap().unwrap();
+        let part = crate::fillet(&holed, &[Vec3::new(20.0, 0.0, 40.0)], 3.0).unwrap();
+        let h = 3.0 / 2f64.sqrt();
+        let on = [(Vec3::new(20.0, 0.0, 15.0), -Vec3::X), (Vec3::new(23.0 - h, 0.0, 37.0 + h), Vec3::new(-h, 0.0, h) / 3.0)];
+        let faces = on.map(|(p, _)| face_at(&part, p));
+        // What lies between the two faces and the same moved out by `w`.
+        let ring = |w: f64| PI * 37.0 * (400.0 - (20.0 - w) * (20.0 - w));
+        let round = |w: f64| {
+            let r = 3.0 + w;
+            2.0 * PI * (23.0 * PI / 4.0 * (r * r - 9.0) - (r * r * r - 27.0) / 3.0)
+        };
+        for d in [1.0, -1.0, 0.0] {
+            let sheet = offset_surface(&part, &faces, d, 0.01).unwrap();
+            assert_eq!(sheet.face_count(), 2, "offset {d}");
+            for (p, out) in on {
+                let p = p + out * d;
+                let n = sheet.face_normal_at(face_at(&sheet, p), p).unwrap().unwrap();
+                assert!(n.x * out.x + n.y * out.y + n.z * out.z > 1.0 - 1e-9, "offset {d} looks to {n:?} at {p:?}");
+            }
+            for t in [1.0, -1.0] {
+                let wall = crate::surfaces::thicken(&sheet, t, false).unwrap();
+                let want = (ring(d + t) + round(d + t) - ring(d) - round(d)).abs();
+                let got = wall.volume_at(1e-9).unwrap();
+                assert!((got - want).abs() < 1e-6 * want, "offset {d}, thickened {t}: {got}, by hand {want}");
+            }
+        }
+    }
+
     /// A sphere (fitted faces) moved out by 2: area 4π·12², within the tolerance; moved in to
     /// its centre, refused.
     #[test]
