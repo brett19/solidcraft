@@ -144,7 +144,7 @@ pub fn beside_clear(body: &Body, seat: &SeatFrame, radius: f64, within: f64) -> 
 /// refuses.
 pub fn whole_band(body: &Body, seat: &SeatFrame, radius: f64) -> std::result::Result<bool, RoundFaceRefusal> {
     let view = body.view().map_err(|_| RoundFaceRefusal::Faces)?;
-    let mut faces = convert::band_faces(&view);
+    let mut faces = convert::band_faces(&view).ok_or(RoundFaceRefusal::Faces)?;
     for face in faces.iter_mut().filter(|f| f.cylinder.is_some()) {
         for edge in face.edges.iter_mut().filter(|e| e.circle.is_none() && !e.line) {
             edge.points = edge_points(body, edge.index, BAND_EDGE_POINTS).ok_or(RoundFaceRefusal::Faces)?;
