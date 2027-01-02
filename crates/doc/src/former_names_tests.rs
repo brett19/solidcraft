@@ -1748,6 +1748,9 @@ fn a_piece_is_widened_only_where_the_release_made_the_round_without_a_word() {
     let lost = "1 edge is no longer there and was left out";
     let reduced = "the radius is reduced to 0.999 mm, the largest that fits these edges";
     let some_reduced = "the radius is reduced to 0.5, 1.707 mm on 2 of 4 edges, the largest that fits them";
+    // What 0.78.0 to 0.80.0 wrote of a round that kept the radius it was saved with.
+    let kept = "the radius is reduced to 0.999 mm, as it was saved; change its radius or its fit to get the largest that fits now";
+    let some_kept = "the radius is reduced to 0.5 mm on 2 of 4 edges, as it was saved; change its radius or its fit to get the largest that fits now";
     let mut wrong = Vec::new();
     for (what, model, asks) in [
         ("made", release_model(&file, &PIECES), false),
@@ -1760,6 +1763,11 @@ fn a_piece_is_widened_only_where_the_release_made_the_round_without_a_word() {
         ("a pick lost, then reduced", with(2, "warning", json!(format!("{lost}; {reduced}"))), true),
         ("reduced, then a pick lost", with(2, "warning", json!(format!("{reduced}; {lost}"))), true),
         ("some reduced, then a pick lost", with(2, "warning", json!(format!("{some_reduced}; {lost}"))), true),
+        ("kept as reduced", with(2, "warning", json!(kept)), false),
+        ("some kept as reduced", with(2, "warning", json!(some_kept)), false),
+        ("a pick lost, then kept as reduced", with(2, "warning", json!(format!("{lost}; {kept}"))), true),
+        ("kept as reduced, then a pick lost", with(2, "warning", json!(format!("{kept}; {lost}"))), true),
+        ("some kept as reduced, then a pick lost", with(2, "warning", json!(format!("{some_kept}; {lost}"))), true),
         ("a warning of a newer kind", with(2, "warning", json!({"key": "blend.lost"})), true),
         ("the round failed", with(2, "errored", json!(true)), true),
     ] {
@@ -1843,6 +1851,34 @@ fn a_blend_on_a_piece_solidcore_cut_at_a_seam_is_on_the_whole_edge() {
             let made = model.results.last().unwrap();
             assert!(made.error.is_none(), "{what}: {:?}", made.error);
             assert!(only_body(&opened).body.validity().is_empty(), "{what}");
+        }
+    }
+}
+
+/// A copy of the round's face, saved by the name of the rim's piece that the round was picked on,
+/// follows that pick to the whole rim. One saved by another piece of the rim is asked for again, as is
+/// one whose point is not on the round. The flat y = 6 leaves the disc of radius 10 one arc, its round
+/// of 1 has its middle line at 45 degrees up.
+#[test]
+fn a_face_of_a_round_follows_the_piece_the_round_was_picked_on() {
+    let disc = || design(vec![cylinder([0.0, 0.0, 0.0], "10", "new_body"), cut_through([-20.0, 6.0, -5.0], "40")]);
+    let up = std::f64::consts::FRAC_1_SQRT_2;
+    let (on, off) = ([0.0, -9.0 - up, 9.0 + up], [0.0, -10.0, 5.0]);
+    for (face, at, want) in [
+        ("F3:blend(F1:side#1|F1:top)", on, "F3:blend(F1:side|F1:top)"),
+        ("F3:blend(F1:side#2|F1:top)", on, "??F3:blend(F1:side#2|F1:top)"),
+        ("F3:blend(F1:side#1|F1:top)", off, "??F3:blend(F1:side#1|F1:top)"),
+    ] {
+        let mut doc = blended(disc(), "fillet", &[("F1:side#1|F1:top", [0.0, -10.0, 10.0])]);
+        doc.add_feature(kind(json!({"type": "surface_offset", "faces": [at], "distance": "0"})), None).unwrap();
+        let mut file = saved(&doc, By::Release);
+        file["features"][3]["face_names"] = json!([face]);
+        let mut opened = open_release(&file, &PIECES);
+        for turn in ["opened", "saved and opened again"] {
+            assert_eq!(opened.features[2].edge_names, ["F1:side|F1:top"], "{face} at {at:?}, {turn}");
+            let text: Value = serde_json::from_str(&opened.to_json()).unwrap();
+            assert_eq!(text["features"][3]["face_names"], json!([want]), "{face} at {at:?}, {turn}");
+            opened = reopened(&opened);
         }
     }
 }

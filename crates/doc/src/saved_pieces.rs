@@ -114,18 +114,23 @@ impl SavedNames {
     }
 }
 
-/// Whether a round's whole warning is the sentence the releases wrote for a radius reduced to fit.
-/// They joined whatever else a round had to say, a lost pick too, to the same text, so this
+/// Whether a round's whole warning is a sentence the releases wrote for a radius reduced to fit: the
+/// first time, or of a round that kept its reduced radius when a later release opened the design.
+/// They joined whatever else a round had to say, a lost pick too, to the same text, so such a
 /// sentence alone says that no pick was lost.
 fn only_reduced(warning: &serde_json::Value) -> bool {
+    const KEPT: &str = ", as it was saved; change its radius or its fit to get the largest that fits now";
     let sizes = |s: &str| s.split(", ").all(|n| n.parse::<f64>().is_ok_and(|n| n.is_finite() && n > 0.0));
     let count = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let Some(rest) = warning.as_str().and_then(|w| w.strip_prefix("the radius is reduced to ")) else { return false };
-    if let Some(size) = rest.strip_suffix(" mm, the largest that fits these edges") {
-        return sizes(size);
-    }
-    let some = rest.strip_suffix(" edges, the largest that fits them").and_then(|r| r.split_once(" mm on "));
-    some.is_some_and(|(size, edges)| sizes(size) && edges.split_once(" of ").is_some_and(|(n, all)| count(n) && count(all)))
+    let one = |r: &str| r.strip_suffix(" mm").is_some_and(sizes);
+    let some = |r: &str| {
+        let told = r.strip_suffix(" edges").and_then(|r| r.split_once(" mm on "));
+        told.is_some_and(|(size, edges)| sizes(size) && edges.split_once(" of ").is_some_and(|(n, all)| count(n) && count(all)))
+    };
+    rest.strip_suffix(", the largest that fits these edges").is_some_and(one)
+        || rest.strip_suffix(", the largest that fits them").is_some_and(some)
+        || rest.strip_suffix(KEPT).is_some_and(|r| one(r) || some(r))
 }
 
 /// Whether a round's whole warning is what 0.67.1 and 0.69.0 wrote of a varying radius that failed along

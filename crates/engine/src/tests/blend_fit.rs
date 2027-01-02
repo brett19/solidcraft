@@ -2062,6 +2062,36 @@ fn a_reduced_foot_round_saved_by_0_69_0_keeps_its_size_though_a_new_one_is_reduc
     stays_as_saved_until_its_size_changes("boss-foot-round-reduce-0.69.0.sc", "Foot round", 0.999, saved, now);
 }
 
+/// `boss-foot-round-reduce-0.80.0.sc`: that design opened and saved again by SolidCraft 0.80.0, whose
+/// round says that it is 0.999 "as it was saved". The edge picked is a piece of the foot there and the
+/// whole foot here, so the round is found and not asked for again. What is shown is the round of 0.999.
+/// At the distance `r - r sin t` from the boss a round of `r` is `r - r cos t` high, and the small boss
+/// takes `acos((R^2 + 33) / 14R)` off the circle of radius `R` on each side.
+#[test]
+fn a_reduced_foot_round_saved_again_by_0_80_0_finds_its_edge() {
+    let (mut s, said) = opened_as_saved("boss-foot-round-reduce-0.80.0.sc");
+    assert!(!said.contains("pick it again") && !said.contains("no longer exists"), "{said}");
+    let (r, steps) = (0.999, 20000);
+    let dt = PI / 2.0 / f64::from(steps);
+    let mut round = 0.0;
+    for i in 0..steps {
+        let t = (f64::from(i) + 0.5) * dt;
+        let out = 10.0 + r - r * t.det_sin();
+        let inside = ((out * out + 33.0) / (14.0 * out)).min(1.0).det_acos();
+        round += (r - r * t.det_cos()) * out * (2.0 * PI - 2.0 * inside) * r * t.det_cos() * dt;
+    }
+    // The bosses' outline is both discs less the lens they share.
+    let (big, small) = ((133.0_f64 / 140.0).det_acos(), (-35.0_f64 / 56.0).det_acos());
+    let lens = 100.0 * big + 16.0 * small - 70.0 * big.det_sin();
+    let want = 128000.0 + 10.0 * (116.0 * PI - lens) + round;
+    has_volume(&mut s, want, "shown as saved");
+    run(&mut s, "timeline.compute_all", json!({}));
+    let failed: Vec<_> = s.model.results.iter().filter_map(|r| Some((&r.name, r.error.as_ref()?))).collect();
+    assert!(failed.is_empty(), "{failed:?}");
+    let pick = s.doc.find_feature("Foot round").map(|f| f.edge_names.clone());
+    assert_eq!(pick, Some(vec!["F1:+z|F2:side".to_string()]));
+}
+
 /// A new round on the part of `boss-foot-round-reduce-0.69.0.sc` is made as asked, whatever became of the saved
 /// one of 0.999: 1.5 once the saved size is taken out of the design, and 1.6 where the radius parameter is
 /// changed. Neither is reduced.
