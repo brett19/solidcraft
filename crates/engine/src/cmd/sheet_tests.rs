@@ -21017,9 +21017,9 @@ fn a_wall_covers_a_leaning_flange_that_ends_a_little_higher() {
         s
     };
     for wall_first in [false, true] {
-        for (angle, height, solidcore) in
-            [(134.0, 42.43, 68871.938_121), (134.9, 42.43, 68605.317_734), (135.0, 42.43, 68575.090_007), (135.0, 43.0, 68856.653_752)]
-        {
+        let cases: [(f64, f64, f64); 4] =
+            [(134.0, 42.43, 68_871.938_121), (134.9, 42.43, 68_605.317_734), (135.0, 42.43, 68_575.090_007), (135.0, 43.0, 68_856.653_752)];
+        for (angle, height, solidcore) in cases {
             let what = format!("{angle}°, {height} mm, wall first {wall_first}");
             let (sin, cos) = (180.0 - angle).to_radians().det_sin_cos();
             let s = 2.5 - (30.0 - (height * sin - 2.5 * cos)) / cos;
