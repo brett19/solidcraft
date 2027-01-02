@@ -1748,6 +1748,9 @@ fn a_piece_is_widened_only_where_the_release_made_the_round_without_a_word() {
     let lost = "1 edge is no longer there and was left out";
     let reduced = "the radius is reduced to 0.999 mm, the largest that fits these edges";
     let some_reduced = "the radius is reduced to 0.5, 1.707 mm on 2 of 4 edges, the largest that fits them";
+    // What 0.78.0 to 0.80.0 wrote of a round that kept the radius it was saved with.
+    let kept = "the radius is reduced to 0.999 mm, as it was saved; change its radius or its fit to get the largest that fits now";
+    let some_kept = "the radius is reduced to 0.5 mm on 2 of 4 edges, as it was saved; change its radius or its fit to get the largest that fits now";
     let mut wrong = Vec::new();
     for (what, model, asks) in [
         ("made", release_model(&file, &PIECES), false),
@@ -1760,6 +1763,11 @@ fn a_piece_is_widened_only_where_the_release_made_the_round_without_a_word() {
         ("a pick lost, then reduced", with(2, "warning", json!(format!("{lost}; {reduced}"))), true),
         ("reduced, then a pick lost", with(2, "warning", json!(format!("{reduced}; {lost}"))), true),
         ("some reduced, then a pick lost", with(2, "warning", json!(format!("{some_reduced}; {lost}"))), true),
+        ("kept as reduced", with(2, "warning", json!(kept)), false),
+        ("some kept as reduced", with(2, "warning", json!(some_kept)), false),
+        ("a pick lost, then kept as reduced", with(2, "warning", json!(format!("{lost}; {kept}"))), true),
+        ("kept as reduced, then a pick lost", with(2, "warning", json!(format!("{kept}; {lost}"))), true),
+        ("some kept as reduced, then a pick lost", with(2, "warning", json!(format!("{some_kept}; {lost}"))), true),
         ("a warning of a newer kind", with(2, "warning", json!({"key": "blend.lost"})), true),
         ("the round failed", with(2, "errored", json!(true)), true),
     ] {
