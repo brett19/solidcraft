@@ -725,6 +725,7 @@ fn sweep_schemas_and_the_key_check_agree() {
         "path_sketch",
         "profiles",
         "sketch",
+        "starts_at_crossing",
         "target_features",
         "targets",
         "touching",

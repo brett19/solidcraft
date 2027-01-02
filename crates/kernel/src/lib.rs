@@ -60,6 +60,7 @@ mod chamfer_first_tests;
 #[cfg(test)]
 mod chamfer_sides_curved_tests;
 mod checks;
+mod closed_path;
 #[cfg(test)]
 mod contact_meshes_tests;
 mod continuity;
@@ -686,6 +687,7 @@ pub use oversize::{BeadFit, Oversize};
 // split lines), its watch's cancel and its profiler span; it runs `route::boolean` inside.
 pub use bead::RunArc;
 pub use build::loft_sections_to_point;
+pub use closed_path::{path_at_profile, point_path_at_profile};
 pub use ops::apart;
 pub use ops::behind_planes;
 pub use ops::boolean;

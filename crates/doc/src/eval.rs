@@ -20769,6 +20769,7 @@ fn apply_traced_with(
     seed_names: &[String],
     cut_slots: usize,
 ) -> Result<()> {
+    something_made(tools.iter().map(|t| &t.body))?;
     // Participants: the feature's own targets, else its explicit participants, else the bodies
     // of its component (and what it made itself): other components are left alone.
     let targets: &[String] = if targets.is_empty() { &f.participants } else { targets };
@@ -44101,7 +44102,12 @@ fn chamfer_with_placed(
             Err(e) if e.failed_or_refused() && refusal_names_fit() => match chamfer_fit_search(|| kernel::chamfer_max_why(b, edges, d, None)) {
                 Ok(kernel::FitSearch { found: Some((largest, _)), .. }) => {
                     let fits = kernel::found_fit_note("distance", largest);
-                    let why = e.failed_words().filter(|w| !w.is_empty()).map(|w| format!(" ({w})")).unwrap_or_default();
+                    let why = e
+                        .failed_words()
+                        .map(|w| why_at_this_size(&w).to_string())
+                        .filter(|w| !w.is_empty())
+                        .map(|w| format!(" ({w})"))
+                        .unwrap_or_default();
                     return Err(kernel::KernelError::TooLarge(
                         format!("the chamfer is larger than the faces beside its edges allow{why}; {fits}").into(),
                     )
@@ -44119,6 +44125,24 @@ fn chamfer_with_placed(
             other => other?,
         },
     })
+}
+
+/// A chamfer's refusal as it is quoted where a smaller distance builds: without the words that the
+/// chamfer is not supported yet, as it is at that distance.
+fn why_at_this_size(words: &str) -> &str {
+    let words = words.strip_prefix("not supported yet: ").unwrap_or(words);
+    let words = words.strip_prefix("this chamfer: ").unwrap_or(words);
+    words.strip_prefix("the overflow is not built: ").unwrap_or(words)
+}
+
+#[cfg(test)]
+mod why_at_this_size_tests {
+    #[test]
+    fn a_size_too_large_is_not_called_unsupported() {
+        let quoted = super::why_at_this_size("not supported yet: this chamfer: the overflow is not built: the edge is not a line (blend_unrolled)");
+        assert_eq!(quoted, "the edge is not a line (blend_unrolled)");
+        assert_eq!(super::why_at_this_size("the chamfer: it can't be told"), "the chamfer: it can't be told");
+    }
 }
 
 #[cfg(test)]
@@ -44717,6 +44741,18 @@ fn merged_pieces_resolved(doc: &Document, st: &ModelState, f: &Feature) -> Optio
     Some(g)
 }
 
+/// Refuses a body with nothing in it ([`Body::holds_nothing`]): no feature ends without a body and
+/// without a message (behaviour decision 320). Asked at the two places every feature passes,
+/// whatever it makes and with the checks on or off: of the tools it joins, cuts or intersects with
+/// ([`apply_traced`]), where an empty one would leave the bodies as they were without a word, and of
+/// the bodies it leaves, at its end ([`eval_feature`]).
+fn something_made<'b>(bodies: impl IntoIterator<Item = &'b Body>) -> Result<()> {
+    if bodies.into_iter().any(Body::holds_nothing) {
+        return Err(kernel::KernelError::Failed("the kernel gave a body with nothing in it, which is a fault of the kernel".into()).into());
+    }
+    Ok(())
+}
+
 /// Evaluate one feature into its scratch state; the caller commits it only after validation.
 #[allow(clippy::too_many_arguments)]
 fn eval_feature(
@@ -44761,6 +44797,8 @@ fn eval_feature_on_any(
     // (an op sink a composition root set; nothing without one).
     let _reported = kernel::held_kernel::feature_scope(&f.name);
     JOINED_TARGETS.with(|n| n.borrow_mut().clear());
+    // Bodies that hold nothing already are not this feature's.
+    let empty: Vec<String> = st.bodies.iter().filter(|b| b.body.holds_nothing()).map(|b| b.name.clone()).collect();
     st.first_box_pick = doc.first_box_picks.contains(&f.id);
     st.exact_box_pick = f.exact_box_pick;
     // A part scope (`*component:<id>`, T-6296) is read once, here, as the plain names every
@@ -45104,7 +45142,9 @@ fn eval_feature_on_any(
     {
         append_warning(warning, crate::CHAMFER_CORNER_EQUAL_ONLY.to_string());
     }
-    let result = result.map_err(|e| crate::bump_note::with_bump_note(f, st, e));
+    let result = result
+        .and_then(|()| something_made(st.bodies.iter().filter(|b| !empty.contains(&b.name)).map(|b| &b.body)))
+        .map_err(|e| crate::bump_note::with_bump_note(f, st, e));
     let Err(error @ DocError::WorldRevolveAxisOutsideSketchPlane { axis: world @ ("X" | "Y") }) = &result else {
         return result;
     };
@@ -52475,6 +52515,52 @@ mod state_digest_tests {
         assert!(kept.len() >= 3, "{} digests kept", kept.len());
         for (state, digest) in kept {
             assert_eq!(state.digest(), digest);
+        }
+    }
+}
+
+#[cfg(test)]
+mod something_made_tests {
+    use super::*;
+
+    /// The rectangle 40 x 30 swept from (0, 30) along its side in the profile's plane is a body with
+    /// no faces on scx 0.11.0. No feature takes one: not as a new body, nor as the tool of a join, a
+    /// cut or an intersection, which would leave the bodies as they were without a word; and with the
+    /// checks off too. A body with faces passes.
+    #[test]
+    fn a_body_with_nothing_in_it_is_refused_whatever_takes_it() {
+        let at = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+        let corners = [at(0.0, 30.0), at(0.0, 0.0), at(40.0, 0.0), at(40.0, 30.0), at(0.0, 30.0)];
+        let path: Vec<kernel::PathSeg> = corners.windows(2).map(|w| kernel::PathSeg::Line { a: w[0], b: w[1] }).collect();
+        let plane = Plane::new(Vec3::ZERO, Vec3::Y, Vec3::Z).unwrap();
+        let outline = [Vec2::new(-4.0, 0.0), Vec2::new(0.0, 0.0), Vec2::new(0.0, 4.0), Vec2::new(-4.0, 4.0)];
+        let segs = (0..4).map(|i| solidcraft_values::Seg2::Line { a: outline[i], b: outline[(i + 1) % 4] }).collect();
+        let region = Region2 { outer: solidcraft_values::Loop2 { segs }, holes: Vec::new() };
+        let empty = kernel::sweep(&plane, &region, &path).unwrap();
+        assert!(empty.holds_nothing());
+        let block = kernel::box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
+        assert!(!block.holds_nothing());
+        assert!(something_made([&block]).is_ok() && something_made([&block, &empty]).is_err());
+
+        let mut doc = Document::default();
+        let make = |operation| crate::FeatureKind::Box {
+            corner: crate::point_expr(Vec3::ZERO),
+            length: "10".into(),
+            width: "10".into(),
+            height: "10".into(),
+            operation,
+            centred: false,
+            turn: None,
+        };
+        let id = doc.add_feature(make(Operation::NewBody), Some("Block")).unwrap();
+        let mut model = Model::new();
+        model.evaluate(&doc);
+        let st = model.state();
+        let f = doc.feature(id).unwrap();
+        for op in [Operation::NewBody, Operation::Join, Operation::Cut, Operation::Intersect] {
+            let mut after = (*st).clone();
+            let refused = apply_traced(&doc, &mut after, f, vec![Traced::unnamed(empty.clone())], op, &[]).unwrap_err().to_string();
+            assert!(refused.contains("nothing in it"), "{op:?}: {refused}");
         }
     }
 }

@@ -32,6 +32,7 @@ pub(super) fn tools(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature,
         rails,
         rail_fit,
         whole_curves,
+        starts_at_crossing,
         ..
     } = &f.kind
     else {
@@ -62,14 +63,17 @@ pub(super) fn tools(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature,
         let start = regions.first().map(|r| ss.plane.to_world(r.centroid())).unwrap_or_default();
         let tool = |r: &Region2, body: Body| crate::lineage::ProfileRoles::swept(Some(ss), Some(r)).tool(body, None);
         let segs = edge_path_segments(doc, st, f.component, body, path_edges, &f.edge_names, start, Some(&ss.plane))?;
-        let path_start = segs.first().map(kernel::PathSeg::start).unwrap_or(start);
-        let Some(rails) = rails_for(path_start, &segs)? else { return Ok(None) };
-        let turn = sweep_faces::turn(doc, st, vals, f.component, orientation, twist.as_ref(), PathOn::Segs(&segs))?;
-        return along_rails(doc, st, rails, f.component, path_start, &[rail_plane(&ss.plane)], RAIL_CHORD, |rails| {
-            let ctl = sweep_control(vals, &turn, scale, rails, *rail_fit)?;
-            regions.iter().map(|r| Ok(tool(r, swept_region(ss, r, &segs, &ctl, *whole_curves)?).with_half_walls(&ctl, segments_of(r)))).collect()
-        })
-        .map(Some);
+        let crossing = kernel::path_at_profile(&segs, &ss.plane, start);
+        return swept_from(*starts_at_crossing, segs, crossing, |segs| {
+            let path_start = segs.first().map(kernel::PathSeg::start).unwrap_or(start);
+            let Some(rails) = rails_for(path_start, segs)? else { return Ok(None) };
+            let turn = sweep_faces::turn(doc, st, vals, f.component, orientation, twist.as_ref(), PathOn::Segs(segs))?;
+            along_rails(doc, st, rails, f.component, path_start, &[rail_plane(&ss.plane)], RAIL_CHORD, |rails| {
+                let ctl = sweep_control(vals, &turn, scale, rails, *rail_fit)?;
+                regions.iter().map(|r| Ok(tool(r, swept_region(ss, r, segs, &ctl, *whole_curves)?).with_half_walls(&ctl, segments_of(r)))).collect()
+            })
+            .map(Some)
+        });
     }
     // Each path curve in the sketch it is in, mapped into the feature's frame: the path
     // may join the curves of several sketches (#16168). The profile and the path are read
@@ -88,27 +92,67 @@ pub(super) fn tools(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature,
     let regions = solidcraft_sketch::merge_regions(&select_profiles(ss, profiles)?);
     let start = regions.first().map(|r| ss.plane.to_world(r.centroid())).unwrap_or_default();
     let tool = |r: &Region2, body: Body| crate::lineage::ProfileRoles::swept(Some(ss), Some(r)).tool(body, None);
-    let points = path_points(&curves, start)?;
-    let segs = match points {
-        Some(_) => Vec::new(),
-        None => path_segments_at(&curves, start, Some(&ss.plane))?,
-    };
-    let path_start = points.as_ref().and_then(|p| p.points().first().copied()).or_else(|| segs.first().map(kernel::PathSeg::start)).unwrap_or(start);
-    let Some(rails) = rails_for(path_start, &segs)? else { return Ok(None) };
-    let on = points.as_ref().map_or(PathOn::Segs(&segs), PathOn::Points);
-    let turn = sweep_faces::turn(doc, st, vals, f.component, orientation, twist.as_ref(), on)?;
-    along_rails(doc, st, rails, f.component, path_start, &[rail_plane(&ss.plane)], RAIL_CHORD, |rails| {
-        let ctl = sweep_control(vals, &turn, scale, rails, *rail_fit)?;
-        // A path through 3D sketch curves: its drawn splines exactly, the rest as points.
-        if let Some(path) = &points {
-            return regions
-                .iter()
-                .map(|r| Ok(tool(r, kernel::sweep_point_path_with(&ss.plane, r, path, &ctl)?).with_half_walls(&ctl, segments_of(r))))
-                .collect();
-        }
-        regions.iter().map(|r| Ok(tool(r, swept_region(ss, r, &segs, &ctl, *whole_curves)?).with_half_walls(&ctl, segments_of(r)))).collect()
+    // A path through 3D sketch curves: its drawn splines exactly, the rest as points.
+    if let Some(path) = path_points(&curves, start)? {
+        let crossing = kernel::point_path_at_profile(&path, &ss.plane, start);
+        return swept_from(*starts_at_crossing, path, crossing, |path| {
+            let path_start = path.points().first().copied().unwrap_or(start);
+            let Some(rails) = rails_for(path_start, &[])? else { return Ok(None) };
+            let turn = sweep_faces::turn(doc, st, vals, f.component, orientation, twist.as_ref(), PathOn::Points(path))?;
+            along_rails(doc, st, rails, f.component, path_start, &[rail_plane(&ss.plane)], RAIL_CHORD, |rails| {
+                let ctl = sweep_control(vals, &turn, scale, rails, *rail_fit)?;
+                regions
+                    .iter()
+                    .map(|r| Ok(tool(r, kernel::sweep_point_path_with(&ss.plane, r, path, &ctl)?).with_half_walls(&ctl, segments_of(r))))
+                    .collect()
+            })
+            .map(Some)
+        });
+    }
+    let segs = path_segments_at(&curves, start, Some(&ss.plane))?;
+    let crossing = kernel::path_at_profile(&segs, &ss.plane, start);
+    swept_from(*starts_at_crossing, segs, crossing, |segs| {
+        let path_start = segs.first().map(kernel::PathSeg::start).unwrap_or(start);
+        let Some(rails) = rails_for(path_start, segs)? else { return Ok(None) };
+        let turn = sweep_faces::turn(doc, st, vals, f.component, orientation, twist.as_ref(), PathOn::Segs(segs))?;
+        along_rails(doc, st, rails, f.component, path_start, &[rail_plane(&ss.plane)], RAIL_CHORD, |rails| {
+            let ctl = sweep_control(vals, &turn, scale, rails, *rail_fit)?;
+            regions.iter().map(|r| Ok(tool(r, swept_region(ss, r, segs, &ctl, *whole_curves)?).with_half_walls(&ctl, segments_of(r)))).collect()
+        })
+        .map(Some)
     })
-    .map(Some)
+}
+
+/// A Sweep's tools along its path: `crossing`, a closed path begun where it crosses the profile's
+/// plane nearest the profile ([`kernel::path_at_profile`]), or `listed`, the path as sweeps saved
+/// before `starts_at_crossing` began it. Those keep their shape: they take `crossing` only where
+/// `listed` gives no body (behaviour decision 316). `sweep` reads everything that goes by the
+/// path's start from the path it is given: its rails, its lean and its turn over faces.
+fn swept_from<P: PartialEq>(
+    at_crossing: bool,
+    listed: P,
+    crossing: Option<P>,
+    sweep: impl Fn(&P) -> Result<Option<Vec<Traced>>>,
+) -> Result<Option<Vec<Traced>>> {
+    let Some(crossing) = crossing.filter(|c| *c != listed) else { return sweep(&listed) };
+    if at_crossing {
+        return sweep(&crossing);
+    }
+    let was = sweep(&listed);
+    match &was {
+        Ok(None) => return was,
+        Ok(Some(tools)) if !tools.iter().any(|t| t.body.holds_nothing()) => return was,
+        Err(e) if cut_short(e) => return was,
+        _ => {}
+    }
+    match sweep(&crossing) {
+        Ok(Some(tools)) => {
+            kernel::failure::clear();
+            Ok(Some(tools))
+        }
+        Err(e) if cut_short(&e) => Err(e),
+        Ok(None) | Err(_) => was,
+    }
 }
 
 /// A sweep along guide rails that the kernel `refused` to combine with the bodies it goes into,
@@ -222,6 +266,7 @@ mod tests {
             operation: Operation::NewBody,
             targets: Vec::new(),
             whole_curves: false,
+            starts_at_crossing: false,
         };
         let sweep = doc.add_feature(kind, None).unwrap();
         let mut model = Model::new();

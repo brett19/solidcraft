@@ -367,3 +367,29 @@ fn hostile_options_are_refused() {
         assert!(strip(&plane, &path, &ctl).is_err(), "{:?}", ctl.lean);
     }
 }
+
+/// The port's own, as [`hostile_options_are_refused`] gets no stations to spoil where the kernel has no sweep
+/// over faces: a wrong lean or station is refused for what is wrong with it, on a solid and a sheet alike.
+#[test]
+fn wrong_stations_and_leans_are_refused_in_their_own_words() {
+    use crate::{KernelError, SweepStation};
+    let plane = Plane { origin: v(10.0, 0.0, 0.0), x: Vec3::X, y: Vec3::Z };
+    let path = helix();
+    let station = |along: f64| SweepStation { along, at: v(10.0, along, 0.0), tangent: Vec3::Y, normal: Vec3::X };
+    let spoilt = SweepStation { normal: v(f64::NAN, 0.0, 0.0), ..station(1.0) };
+    let with = |stations| SweepOptions { orientation: SweepOrientation::Stations(stations), ..SweepOptions::default() };
+    let good = with(vec![vec![station(0.0), station(1.0)]]);
+    let square = Region2 { outer: Loop2::polygon(&[Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0)]), holes: Vec::new() };
+    for (ctl, why) in [
+        (with(vec![vec![]]), "stations on the faces are out of range"),
+        (with(vec![vec![station(0.0), spoilt]]), "stations on the faces are out of range"),
+        (SweepOptions { lean: f64::NAN, ..good.clone() }, "within a whole turn"),
+        (SweepOptions { lean: 7.0, ..good }, "within a whole turn"),
+        (SweepOptions { lean: 1.0, ..SweepOptions::default() }, "needs an orientation"),
+    ] {
+        for made in [strip(&plane, &path, &ctl), crate::sweep_with(&plane, &square, &path, &ctl)] {
+            let refused = made.map(|_| ()).unwrap_err();
+            assert!(matches!(&refused, KernelError::Invalid(m) if m.contains(why)), "{why}: {refused}");
+        }
+    }
+}

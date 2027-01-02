@@ -33,6 +33,7 @@ Drag a sketched profile along a path to make a solid of the same section all the
 #### Tips and common mistakes
 
 - **Do** start the profile on the path, square to it. A profile away from the path sweeps offset from it.
+- A closed path starts at the profile: where the path passes through the profile's plane nearest the profile. It makes no difference which of its curves you pick first. The same goes for a U-shaped path with the profile at the end of either leg.
 - **Do** keep bend radii bigger than the profile's half-width, or the inside of the bend folds into itself.
 - **Do** use Cut for a groove of constant section along a curve, such as an O-ring face groove: sketch the groove's section where the path starts and sweep it around.
 - **Do** type the unit with the number when the print uses another unit. In a millimetre design, typing 0.5 in enters 12.7 mm.

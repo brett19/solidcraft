@@ -407,6 +407,12 @@ impl Body {
         self.ids()?.vertex_index(v)
     }
 
+    /// Whether the body is there in name only: it has no faces, so no volume, and nothing can be done
+    /// with it. Never so for a mesh body.
+    pub fn holds_nothing(&self) -> bool {
+        self.mesh.is_none() && self.scx().is_ok_and(|b| b.faces().next().is_none())
+    }
+
     /// Whether the body is a mesh body.
     pub fn is_mesh(&self) -> bool {
         self.mesh.is_some()

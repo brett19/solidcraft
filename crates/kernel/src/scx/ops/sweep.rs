@@ -334,7 +334,32 @@ pub(crate) fn sweep(
 /// free-form path): `joins[l][i]` true where segment `i` of loop `l` (outer loop first, then the
 /// holes, as the region holds them) goes on the curve of the one before it. Empty `joins` is
 /// [`sweep`].
+///
+/// A rail given from its far end is the same rail (main's #12106): where the sweep is refused as
+/// given, each rail that ends nearer the path's start than it begins is followed the other way
+/// round, and a rail that goes neither way is refused as it runs from there.
 pub(crate) fn sweep_joined(
+    plane: &Plane,
+    region: &Region2,
+    joins: &[Vec<bool>],
+    path: &[PathSpan],
+    options: &solidcraft_kernel_api::SweepOptions,
+) -> Result<Arc<dyn HeldBody>, BackendError> {
+    let as_given = sweep_from_rails_starts(plane, region, joins, path, options);
+    let (Err(BackendError::Invalid(_)), Some(first)) = (&as_given, path.first()) else { return as_given };
+    let start = space_seg(first)?.start();
+    let start = solidcraft_kernel_api::Vec3::new(start.x, start.y, start.z);
+    let mut turned = options.clone();
+    let mut any = false;
+    for rail in turned.rails.iter_mut().filter(|r| solidcraft_math::polyline::ends_nearer(r, start)) {
+        rail.reverse();
+        any = true;
+    }
+    if any { sweep_from_rails_starts(plane, region, joins, path, &turned) } else { as_given }
+}
+
+/// [`sweep_joined`], each rail followed from its first point.
+fn sweep_from_rails_starts(
     plane: &Plane,
     region: &Region2,
     joins: &[Vec<bool>],

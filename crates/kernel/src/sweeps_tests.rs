@@ -372,6 +372,13 @@ fn a_sweep_round_a_closed_path_has_no_caps() {
     assert!(o.iter().all(|x| x.contains("Profile")), "no caps round a closed path: {o:?}");
 }
 
+/// The closed `path` begun at the profile `pieces` on `plane`, as the Sweep feature begins it (behaviour
+/// decision 316): here the feature finds the corner, in main the kernel's sweep does.
+fn begun_at(plane: &Plane, pieces: &[Piece], path: &[crate::PathSeg]) -> Vec<crate::PathSeg> {
+    let middle = pieces.iter().fold(Vec3::ZERO, |s, p| s + plane.to_world(p.seg.point_at(0.5))) * (1.0 / pieces.len() as f64);
+    crate::path_at_profile(path, plane, middle).unwrap_or_else(|| path.to_vec())
+}
+
 /// #38472: a profile on a corner of a closed path gives one body, whichever side the path is given
 /// from. A regular octagon of side 40, its first corner at 0 degrees: the outline `d` outside it
 /// holds `320 d + S d^2` more than the octagon and the one `d` inside it `320 d - S d^2` less, with
@@ -399,7 +406,8 @@ fn a_profile_on_a_corner_of_a_closed_path_sweeps_one_body_from_any_first_side() 
     let side = |i: usize| (corner(i + 1) - corner(i)).normalized().unwrap();
     let at = |i: usize, x: Vec3| Plane { origin: corner(i), x, y: Vec3::Z };
     let swept = |plane: &Plane, pieces: &[Piece], path: &[crate::PathSeg], want: f64, what: &str| {
-        let b = sweeps::sweep(plane, pieces, path, false).unwrap_or_else(|e| panic!("{what}: {e}"));
+        // Test change: the path is begun at the profile first.
+        let b = sweeps::sweep(plane, pieces, &begun_at(plane, pieces, path), false).unwrap_or_else(|e| panic!("{what}: {e}"));
         assert_eq!(b.validity(), Vec::<String>::new(), "{what}");
         close(volume(&b), want, 1e-6, what);
     };
@@ -469,6 +477,8 @@ fn a_profile_on_a_corner_between_a_line_and_an_arc_sweeps_one_body_from_any_firs
             ("square to the arc", &square, 0.0, 272.0 * root + 352.0 * PI),
             ("beside the chord", &beside, -4.0, 3.0 * (4.0 * PI / 3.0 * (8.0 + 40.0 * root) + 120.0 + 8.0 * root)),
         ] {
+            // Test change: the path is begun at the profile first.
+            let path = begun_at(plane, &wide(from), &path);
             let body = sweeps::sweep(plane, &wide(from), &path, false).unwrap_or_else(|e| panic!("{what}, from {k}: {e}"));
             assert_eq!(body.validity(), Vec::<String>::new(), "{what}, from {k}");
             close(volume(&body), want, 1e-6, &format!("{what}, from {k}"));
@@ -513,6 +523,8 @@ fn an_angle_to_the_faces_holds_from_a_corner_of_a_closed_path() {
     let ctl = crate::SweepOptions { orientation: crate::SweepOrientation::Direction(Vec3::Z), lean: PI / 2.0, ..Default::default() };
     for k in 0..8 {
         let path: Vec<crate::PathSeg> = (k..k + 8).map(|i| crate::PathSeg::Line { a: corner(i), b: corner(i + 1) }).collect();
+        // Test change: the path is begun at the profile first.
+        let path = begun_at(&plane, &sweeps::pieces(flat.loops()), &path);
         let b = sweeps::sweep_controlled(&plane, &flat, &path, &ctl).unwrap_or_else(|e| panic!("from {k}: {e}"));
         close(volume(&b), 2560.0, 1e-6, &format!("leaned, from {k}"));
         let bb = b.exact_bounds().unwrap();
@@ -2053,7 +2065,11 @@ fn a_sweep_meets_beside_an_arc_that_bends_away_and_between_two_arcs() {
 
 /// The path's second run disappears within the profile's width, 29.7315 inward, after the two beside
 /// it did before the profile starts. By hand the sweep has 21,797.295 mm^3. One path past the lost
-/// runs gave 22,688.884, so the sweep stays refused.
+/// runs gave 22,688.884, so main refuses the sweep.
+/// Test change: scx builds it, so the body is asked for, one closed solid with a clean full check and
+/// the volume by hand: the height times the area the profile's width covers. Moved `u` inward the path
+/// is the lines of its first, second and last runs, cut where they cross, and past the second run's end
+/// those of the first and last alone. Its length falls in a straight line with `u` in each of the two.
 #[test]
 fn a_sweep_past_consumed_runs_stays_refused_where_another_is_consumed_within_the_profile() {
     let points = [(0.0, 0.0), (86.173, 0.0), (109.5397, -7.6815), (115.7723, -13.8328), (116.0042, -35.7935), (62.5072, -95.0043)];
@@ -2063,8 +2079,32 @@ fn a_sweep_past_consumed_runs_stays_refused_where_another_is_consumed_within_the
         let plane = Plane { origin: Vec3::ZERO, x: Vec3::Y * mirror, y: Vec3::Z };
         let (far, near, height) = (-44.3573, -29.1717, 12.95);
         let bar = region(Loop2::polygon(&[Vec2::new(far, 0.0), Vec2::new(near, 0.0), Vec2::new(near, height), Vec2::new(far, height)]));
-        let made = sweeps::sweep(&plane, &pieces_of(&bar), &path, false).map(|b| volume(&b));
-        assert!(made.is_err(), "mirror {mirror}: {made:?}");
+        let made = sweeps::sweep(&plane, &pieces_of(&bar), &path, false).unwrap_or_else(|e| panic!("mirror {mirror}: {e}"));
+        assert_eq!((made.shell_count(), made.validity()), (1, Vec::<String>::new()), "mirror {mirror}");
+        let full = crate::validity(&made);
+        assert!(full.ok(), "mirror {mirror}: {full:?}");
+        // The line of run `i` moved `u` inward (a point, its direction), and how far along line `a` line `b` crosses it.
+        let line = |i: usize, u: f64| {
+            let (a, b) = (Vec2::new(points[i].0, points[i].1), Vec2::new(points[i + 1].0, points[i + 1].1));
+            let t = (b - a) * (1.0 / (b - a).len());
+            (a + Vec2::new(t.y, -t.x) * u, t, (b - a).len())
+        };
+        let crossing = |a: (Vec2, Vec2, f64), b: (Vec2, Vec2, f64)| (b.0 - a.0).cross(b.1) / a.1.cross(b.1);
+        let lengths = |runs: &[usize], u: f64| -> Vec<f64> {
+            let lines: Vec<_> = runs.iter().map(|&i| line(i, u)).collect();
+            let from = |k: usize| if k == 0 { 0.0 } else { crossing(lines[k], lines[k - 1]) };
+            let to = |k: usize| if k + 1 == lines.len() { lines[k].2 } else { crossing(lines[k], lines[k + 1]) };
+            (0..lines.len()).map(|k| to(k) - from(k)).collect()
+        };
+        let second = |u: f64| lengths(&[0, 1, 4], u)[1];
+        let lost = -near + second(-near) / (second(-near) - second(1.0 - near));
+        assert!((lost - 29.7315).abs() < 1e-3, "{lost}");
+        let area = |runs: &[usize], from: f64, to: f64| {
+            (lengths(runs, from).iter().sum::<f64>() + lengths(runs, to).iter().sum::<f64>()) / 2.0 * (to - from)
+        };
+        let want = height * (area(&[0, 1, 4], -near, lost) + area(&[0, 4], lost, -far));
+        let made = crate::measure(&made).unwrap();
+        assert!((made.volume - want).abs() <= solidcraft_geom::LINEAR_TOL * made.area, "mirror {mirror}: {} for {want}", made.volume);
     }
 }
 
