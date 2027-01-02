@@ -313,6 +313,7 @@ crates/engine/src/tests/blend_fit.rs::an_equal_chamfer_wider_than_its_wall_is_re
 crates/engine/src/tests/blend_fit.rs::assert_shallow_boss_fillet_refusal D181 a refusal names a size that builds, not the largest that fits
 crates/engine/src/tests/blend_fit.rs::blends_crossing_each_other_build_their_ridge_and_crease D39+PF3326+PF3953 at 3 both were refused as too large, naming 2 mm
 crates/engine/src/tests/blend_fit.rs::chamfering_a_plate_and_a_hole_past_where_their_chamfers_meet_takes_the_overlap_once D26 main refused 0.8 mm as too large, naming 0.7781
+crates/engine/src/tests/blend_fit.rs::chamfers_beside_a_flat_that_leans_more_never_leave_the_strip D99 the ends stand the distance from the edge along each face; volumes integrated anew apart from the kernel
 crates/engine/src/tests/blend_fit.rs::chamfers_beside_a_leaning_flat_that_ran_past_its_end_have_their_size D99 the ends stand the distance from the edge along each face; volumes integrated anew apart from the kernel
 crates/engine/src/tests/blend_fit.rs::crease_round_too_large_for_a_narrow_round_reduces_to_fit unknown the pin refused 0.5 (its rail leaves the strip) and reduced it to between 0.38 and 0.41, taking off about...
 crates/engine/src/tests/blend_fit.rs::crease_round_too_large_for_a_narrow_round_rolls_onto_the_side_wall D39+PF3745 0.5 was refused naming a fit between 0.38 and 0.4, as the pin refuses it (its rail leaves the strip)
