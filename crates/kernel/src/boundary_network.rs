@@ -388,14 +388,20 @@ pub fn boundary_surface(u: &[BoundaryCurve], v: &[BoundaryCurve]) -> Result<Body
 }
 
 /// `made` (a boundary surface) sewn into `target` along the edges they share: one body, a solid
-/// when it closes the gap (`scx_surfacing::bridge::boundary_join`). Refused when they share no
-/// edge.
+/// when it closes the gap. Refused when they share no edge.
+///
+/// The stitch is `scx_surfacing::bridge::boundary_join`'s, asked for here because that one also
+/// takes two sheets for joined that only touch at a corner.
 pub fn boundary_join(target: &Body, made: &Body) -> Result<Body> {
     target.require_brep("join")?;
     made.require_brep("join")?;
     let (t, m) = (target.scx_held()?, made.scx_held()?);
-    let joined = crate::scx::with_cx(|cx| scx_surfacing::bridge::boundary_join(t.brep(), m.brep(), cx)).map_err(|e| describe(e, &[], &[]))?;
-    Ok(Body::of_scx(ScxBody::hold(joined)))
+    let sewn = crate::scx::with_cx(|cx| scx_stitch::stitch(&[t.brep(), m.brep()], scx_stitch::Want::Sheets, cx).map_err(BridgeError::Stitch))
+        .map_err(|e| describe(e, &[], &[]))?;
+    if sewn.report.joined.is_empty() {
+        return Err(describe(BridgeError::NoSharedEdge, &[], &[]));
+    }
+    Ok(Body::of_scx(ScxBody::hold(sewn.done.body)))
 }
 
 #[cfg(test)]
