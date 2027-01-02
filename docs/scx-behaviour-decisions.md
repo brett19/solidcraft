@@ -2762,9 +2762,10 @@ Each entry says:
 - **By example:** a box 30 x 22.5 x 12 with one long top edge rounded 2.4, shelled 0.6 to the outside with the round open. scx's own shell gives a body there whose faces don't close.
 - **Before:** that body was taken, and the check after the feature refused it, so the whole shell failed.
 - **Now:** it is taken only if that same check passes it. Otherwise the first body stays, and the shell says where metal stands over the opening or the wall is thin. A rebuild that is stopped during the check stops.
+- **Where the walls can't be checked:** if the kernel can't tell whether they are whole, the shell stays and says so, with the kernel's reason. Before, nothing was said. SolidCraft's main refuses such a shell on any kernel but solidcore.
 - **Cost:** one more check, only where the second way was taken.
 - **Decided:** the port coordinator, 2027-01-02.
-- **Tests:** engine `metal_over_an_opening_is_never_silent`.
+- **Tests:** engine `metal_over_an_opening_is_never_silent`, doc `walls_that_could_not_be_checked_are_said`.
 
 ### 326. A flange says so when the kernel leaves a slot in its corner
 - **The case:** a 90 degree wall beside a 45 or 135 degree flange runs on over the flange's end (#34869), so that no slot as deep as the sheet is thick is left there. SolidCraft tries it on the corner it has just closed.

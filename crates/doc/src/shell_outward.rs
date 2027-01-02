@@ -409,6 +409,24 @@ pub fn over_opening_notice(p: Vec3) -> String {
     format!("metal stands over the opening near [{:.3}, {:.3}, {:.3}]; direction Inside keeps the opening clear", p.x, p.y, p.z)
 }
 
+/// What was asked of a Shell's walls ([`thin_beside`], [`runs_over`]). Where the kernel couldn't tell,
+/// nothing is known of them: `unasked` says so, so that a thin wall is never kept in silence.
+///
+/// # Errors
+/// A rebuild that is stopped.
+pub(crate) fn told(asked: crate::Result<Option<Vec3>>, unasked: &mut Option<String>) -> crate::Result<Option<Vec3>> {
+    match asked {
+        Err(stop) if crate::eval::rebuild_stopped(&stop) => Err(stop),
+        Err(why) => {
+            unasked.get_or_insert_with(|| {
+                format!("whether the walls beside the opening are whole could not be checked ({why}); look at them, or use direction Inside")
+            });
+            Ok(None)
+        }
+        asked => asked,
+    }
+}
+
 /// The box round the faces `open` of `b` and where they are in `clear`, pushed out of the way: what
 /// the push goes through lies between. `None` if a face came or went, or has no box.
 fn passed(b: &Body, clear: &Body, open: &[usize]) -> Option<Aabb3> {
@@ -533,6 +551,24 @@ pub(crate) fn not_solid() -> DocError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Walls the kernel couldn't tell about are said once, with its reason, and a stop is passed on.
+    #[test]
+    fn walls_that_could_not_be_checked_are_said() {
+        let failed = |why: &str| Err(DocError::Kernel(KernelError::Failed(why.into())));
+        let mut unasked = None;
+        let p = Vec3::new(1.0, 2.0, 3.0);
+        assert_eq!(told(Ok(Some(p)), &mut unasked).unwrap(), Some(p));
+        assert_eq!(told(Ok(None), &mut unasked).unwrap(), None);
+        assert_eq!(unasked, None);
+        assert_eq!(told(failed("no normal there"), &mut unasked).unwrap(), None);
+        assert_eq!(told(failed("another"), &mut unasked).unwrap(), None);
+        let said = unasked.clone().unwrap();
+        assert!(said.contains("could not be checked") && said.contains("no normal there") && !said.contains("another"), "{said}");
+        let mut unasked = None;
+        assert!(told(Err(DocError::Kernel(KernelError::Stopped("stopped".into()))), &mut unasked).is_err());
+        assert_eq!(unasked, None);
+    }
 
     /// A curved edge is asked about at points of its own, whatever their number: one between two of
     /// them lies off the curve, and the face there has no normal to give. A straight edge, given by

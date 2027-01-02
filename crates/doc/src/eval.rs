@@ -46549,16 +46549,13 @@ fn eval_feature_kind(
                                 };
                             }
                         };
-                        // (what can't be asked of it is no reason to refuse it)
-                        let thin = match crate::shell_outward::thin_beside(&mb.body, &cut, &open_whole, out, inn) {
-                            Err(stop) if rebuild_stopped(&stop) => return Err(stop),
-                            asked => asked.unwrap_or_default(),
-                        };
+                        // (what can't be asked of it is no reason to refuse it, but it is said)
+                        let mut unasked = None;
+                        let thin = crate::shell_outward::thin_beside(&mb.body, &cut, &open_whole, out, inn);
+                        let thin = crate::shell_outward::told(thin, &mut unasked)?;
                         // On a small part the flats beside an opened round can run on over it instead.
-                        let over = match crate::shell_outward::runs_over(&mb.body, &cut, &open_whole, out) {
-                            Err(stop) if rebuild_stopped(&stop) => return Err(stop),
-                            asked => asked.unwrap_or_default(),
-                        };
+                        let over = crate::shell_outward::runs_over(&mb.body, &cut, &open_whole, out);
+                        let over = crate::shell_outward::told(over, &mut unasked)?;
                         if thin.is_some() || over.is_some() {
                             match stepped() {
                                 Ok(Some(made)) => return Ok(made),
@@ -46569,7 +46566,7 @@ fn eval_feature_kind(
                         let note = |p, what: fn(Vec3) -> String| kernel::warned_at(what(p), kernel::failure::location::Site::point(p));
                         let thin = thin.map(|p| note(p, crate::shell_outward::thin_wall_notice));
                         let over = over.map(|p| note(p, crate::shell_outward::over_opening_notice));
-                        (cut, vec![outer, cavity], thin.into_iter().chain(over).collect())
+                        (cut, vec![outer, cavity], thin.into_iter().chain(over).chain(unasked).collect())
                     }
                     o => return Err(DocError::Invalid(format!("unknown shell direction `{o}` (inside, outside or both)"))),
                 })
