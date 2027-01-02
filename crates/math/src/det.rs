@@ -231,8 +231,6 @@ pub fn ln_gamma(x: f64) -> f64 {
     fmath::ln_gamma(x)
 }
 
-pub(crate) use scx_num::eft::two_sum;
-
 /// `det`'s functions as methods of `f64` and `f32`, so `a.det_atan2(b)` reads as `a.atan2(b)` did.
 pub trait DetMath: Copy {
     /// [`sin`].
