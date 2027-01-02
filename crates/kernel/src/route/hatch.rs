@@ -8,8 +8,8 @@ use scx_num::units::Resolution;
 use scx_num::vector2d::Point2;
 use solidcraft_math::loop_lines::loop_circle;
 use solidcraft_math::prelude::*;
-use solidcraft_math::strokes_past_circles::stroke_past_circles;
-use solidcraft_values::{Region2, Vec2};
+use solidcraft_math::strokes_past_circles::{stroke_in_circle, stroke_past_circles};
+use solidcraft_values::{Loop2, Region2, Vec2};
 
 pub use scx_drawing::line_family::{Dash, HatchError, LineFamily, LineFamilyError, MAX_ANGLE, MAX_DASHES, MAX_FAMILIES, MAX_LENGTH, Mark};
 
@@ -21,6 +21,10 @@ pub use scx_drawing::line_family::{Dash, HatchError, LineFamily, LineFamilyError
 /// without them, and what lies inside each is taken out of the strokes and dots ([`past_holes`]): the
 /// strokes end on the circles themselves, and dashes go on behind a hole as if the line went through it.
 ///
+/// It doesn't decide a slanting line that touches a round outline (one 10 from the centre of a circle of
+/// radius 10). There the lines are clipped to a square round the circle, and what lies inside the circle is
+/// kept ([`inside_outline`]): the line that touches it leaves nothing.
+///
 /// # Errors
 /// The kernel's refusal: too many families, a boundary it does not take, arithmetic it cannot
 /// settle, or the work budget spent. A region scx cannot build reads as
@@ -28,8 +32,10 @@ pub use scx_drawing::line_family::{Dash, HatchError, LineFamily, LineFamilyError
 pub fn clip_line_family(families: &[LineFamily], region: &Region2) -> Result<Vec<Mark>, HatchError> {
     // (the whole region's check: a hole that crosses or touches the outline or another hole is refused)
     let whole = super::planar::checked_region(region).map_err(|_| HatchError::Undecided)?;
+    let outline = loop_circle(&region.outer);
     let refused = match clip(families, &whole) {
         Err(e @ (HatchError::Boundary { .. } | HatchError::EccentricHole)) => e,
+        Err(HatchError::Undecided) if outline.is_some() => HatchError::Undecided,
         done => return done,
     };
     let (mut round, mut holes) = (Vec::new(), Vec::new());
@@ -39,11 +45,42 @@ pub fn clip_line_family(families: &[LineFamily], region: &Region2) -> Result<Vec
             None => holes.push(hole.clone()),
         }
     }
-    if round.is_empty() {
+    if round.is_empty() && refused != HatchError::Undecided {
         return Err(refused);
     }
+    let disk = outline.filter(|_| holes.is_empty());
     let rest = super::planar::checked_region(&Region2 { outer: region.outer.clone(), holes }).map_err(|_| HatchError::Undecided)?;
-    past_holes(&clip(families, &rest)?, &round)
+    let marks = match (clip(families, &rest), disk) {
+        (Err(HatchError::Undecided), Some(circle)) => inside_outline(families, circle)?,
+        (done, _) => done?,
+    };
+    past_holes(&marks, &round)
+}
+
+/// The lines of `families` inside the circle of a centre and a radius, out of those in a square round it.
+fn inside_outline(families: &[LineFamily], (centre, radius): (Vec2, f64)) -> Result<Vec<Mark>, HatchError> {
+    let half = radius * 1.3;
+    let corner = |x: f64, y: f64| Vec2::new(centre.x + x * half, centre.y + y * half);
+    let square = Loop2::polygon(&[corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)]);
+    let square = super::planar::checked_region(&Region2 { outer: square, holes: Vec::new() }).map_err(|_| HatchError::Undecided)?;
+    let stop = crate::scx::call_stop();
+    let point = |p: Vec2| Point2::new(p.x, p.y);
+    let mut inside = Vec::new();
+    for mark in clip(families, &square)? {
+        stop.check().map_err(|_| HatchError::Stopped)?;
+        match mark {
+            Mark::Line { a, b } => {
+                let kept = stroke_in_circle(Vec2::new(a.x, a.y), Vec2::new(b.x, b.y), centre, radius);
+                inside.extend(kept.map(|[a, b]| Mark::Line { a: point(a), b: point(b) }));
+            }
+            Mark::Dot { at } => {
+                if radius - Vec2::new(at.x, at.y).dist(centre) > solidcraft_math::EPS {
+                    inside.push(mark);
+                }
+            }
+        }
+    }
+    Ok(inside)
 }
 
 /// scx's own clip of `families` to `region`.
@@ -188,6 +225,32 @@ mod tests {
         let want: f64 = (-5..5).map(|k| 2.0 * f64::from(k) + 1.0).map(|y| chord(10.0, y) - chord(4.0, y - 0.5)).sum();
         let got = inked(&clip_line_family(&[family(0.0, [0.0, 1.0], 2.0, &[])], &ring).unwrap());
         assert!((got - want).abs() < 1e-9, "a ring whose hole is off its centre: {got} of {want}");
+    }
+
+    /// Lines at 45 degrees, 2.5 apart through the centre of a circle of radius 10: the two at 10 touch it, and
+    /// the seven between them are chords. In a disk, in rings about its centre and a hair off it, and in dots
+    /// and dashes, whose ink in the disk is what a wider square has of them inside the circle.
+    #[test]
+    fn slanting_lines_that_touch_a_round_outline_are_hatched() {
+        let angle = std::f64::consts::FRAC_PI_4;
+        let sin = std::f64::consts::FRAC_1_SQRT_2;
+        let lines = [family(angle, [0.0, 0.0], 2.5, &[])];
+        let at = || (-3..=3).map(|k| 2.5 * f64::from(k));
+        let disk = |holes: &[(f64, f64)]| Region2 {
+            outer: Loop2::circle(Vec2::ZERO, 10.0),
+            holes: holes.iter().map(|&(off, radius)| Loop2::circle(Vec2::new(off, 0.0), radius).reversed()).collect(),
+        };
+        // a line d to the left of the centre passes the centre of a hole (off, 0) at d + off sin 45
+        for hole in [None, Some((0.0, 8.0)), Some((0.005, 9.98)), Some((0.02, 9.95))] {
+            let want: f64 = at().map(|d| chord(10.0, d) - hole.map_or(0.0, |(off, radius)| chord(radius, d + off * sin))).sum();
+            let marks = clip_line_family(&lines, &disk(hole.as_slice())).unwrap();
+            assert!((inked(&marks) - want).abs() < 1e-9, "{hole:?}: {} of {want}", inked(&marks));
+            assert_eq!(marks.len(), if hole.is_some() { 14 } else { 7 }, "{hole:?}");
+        }
+        // dots 1 apart along each line from the foot of the centre on it
+        let (strokes, dots) = read(&clip_line_family(&[family(angle, [0.0, 0.0], 2.5, &[0.0, -1.0])], &disk(&[])).unwrap());
+        let want: usize = at().map(|d| (-9..=9).filter(|k| d * d + f64::from(k * k) < 100.0).count()).sum();
+        assert!(strokes.is_empty() && dots.len() == want, "{} dots of {want}", dots.len());
     }
 
     /// A hole of radius 7.5 about (30, 20) is touched by the lines at 12.5 and 27.5: they stay whole. A hole
