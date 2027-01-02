@@ -2230,9 +2230,10 @@ fn a_closed_path_with_two_runs_in_the_profiles_plane_is_swept_from_either() {
     let plane = Plane { origin: Vec3::new(-30.0, 0.0, 0.0), x: Vec3::Y, y: Vec3::Z };
     for (lo, hi) in [(16.0, 18.0), (-18.0, -16.0)] {
         let bar = region(Loop2::polygon(&[Vec2::new(lo, 0.0), Vec2::new(hi, 0.0), Vec2::new(hi, 3.0), Vec2::new(lo, 3.0)]));
-        // Test change: the path is begun at the profile first.
+        // Test change: the path is begun at the profile first, and the profile turns with the path, as the
+        // Sweep feature has it unless asked otherwise. Only moved along, it runs within its own plane twice.
         let path = begun_at(&plane, &pieces_of(&bar), &path);
-        let b = sweeps::sweep(&plane, &pieces_of(&bar), &path, true).unwrap_or_else(|e| panic!("{lo}..{hi}: {e}"));
+        let b = sweeps::sweep(&plane, &pieces_of(&bar), &path, false).unwrap_or_else(|e| panic!("{lo}..{hi}: {e}"));
         assert_eq!(b.validity(), Vec::<String>::new(), "{lo}..{hi}");
         close(volume(&b), 1176.0, 1e-9, "once round");
     }
