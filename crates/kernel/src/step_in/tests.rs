@@ -5707,7 +5707,7 @@ fn a_solid_without_some_of_its_faces_says_how_many_and_that_it_is_open() {
         let text = format!("{HEAD}{cube}{brep}\n{}{TAIL}", context(20, "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))"));
         let imp = step_import(&text).unwrap();
         assert_eq!((imp.bodies.len(), imp.bodies[0].body.face_count(), imp.bodies[0].closed), (1, 6 - lost, false), "{:?}", imp.warnings);
-        let said = format!("({lost} of its 6 faces left out: the body is open)");
+        let said = format!("(the body is open: {lost} of its 6 faces left out)");
         assert!(imp.warnings.iter().any(|w| w.contains("'Cube': imported as surfaces: ") && w.ends_with(&said)), "{lost}: {:?}", imp.warnings);
     }
 }

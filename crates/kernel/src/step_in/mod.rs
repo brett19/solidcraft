@@ -1865,8 +1865,8 @@ impl Reading {
                 let lost = b.surfaces.as_ref().map_or(0, |s| s.left_out.len());
                 let short = match (lost, shut) {
                     (0, _) | (_, true) => String::new(),
-                    (1, false) => format!(" (1 of its {} faces left out: the body is open)", b.faces.len() + 1),
-                    (n, false) => format!(" ({n} of its {} faces left out: the body is open)", b.faces.len() + n),
+                    (1, false) => format!(" (the body is open: 1 of its {} faces left out)", b.faces.len() + 1),
+                    (n, false) => format!(" (the body is open: {n} of its {} faces left out)", b.faces.len() + n),
                 };
                 self.note(IssueKind::ImportedAsSurfaces, Some(item), 0, format!("{label}: imported as surfaces: {s}{short}"));
             }
