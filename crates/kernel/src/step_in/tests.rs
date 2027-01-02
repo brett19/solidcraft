@@ -5689,6 +5689,29 @@ fn unsupported_face_is_left_out_and_reported() {
     assert!(!imp.warnings.iter().any(|w| w.contains("open body")), "{:?}", imp.warnings);
 }
 
+/// The note of a solid some of whose faces cannot be read says how many of them are missing and that
+/// the body is open: the notes that name each face come after it, and a feature's warning shows only
+/// the first three.
+#[test]
+fn a_solid_without_some_of_its_faces_says_how_many_and_that_it_is_open() {
+    let unread = |t: String, plane: &str| {
+        let broken = t.replace(plane, &plane.replace("=PLANE('',", "=CURVE_BOUNDED_SURFACE('',").replace(");", ",(),.F.);"));
+        assert_ne!(broken, t);
+        broken
+    };
+    let planes: Vec<String> = cube_entities().lines().filter(|l| l.contains("=PLANE('',")).map(str::to_string).collect();
+    assert_eq!(planes.len(), 6, "a cube has six planes");
+    for lost in 1..=4 {
+        let cube = planes.iter().take(lost).fold(cube_entities(), |t, plane| unread(t, plane));
+        let brep = "#60=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#101),#20);";
+        let text = format!("{HEAD}{cube}{brep}\n{}{TAIL}", context(20, "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))"));
+        let imp = step_import(&text).unwrap();
+        assert_eq!((imp.bodies.len(), imp.bodies[0].body.face_count(), imp.bodies[0].closed), (1, 6 - lost, false), "{:?}", imp.warnings);
+        let said = format!("({lost} of its 6 faces left out: the body is open)");
+        assert!(imp.warnings.iter().any(|w| w.contains("'Cube': imported as surfaces: ") && w.ends_with(&said)), "{lost}: {:?}", imp.warnings);
+    }
+}
+
 /// `text` with each edge on a CIRCLE, also one under a SURFACE_CURVE, written as the LINE between its vertices.
 fn arcs_as_chords(text: &str) -> String {
     let ex = p21::parse(text).unwrap().exchange;
